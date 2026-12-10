@@ -815,6 +815,10 @@ pub const Executor = struct {
     drv_modify: ?*const ast.Stmt = null,
     driver_stmt: ?*const ast.Stmt = null, // resolved post-scan by buildDriver's priority
     split_pc: ?usize = null, // op index where driver_stmt's ops begin (compileProgram)
+    // IN=/END= flags of the source statements, recorded when seedSourceAutos
+    // places them (before the declare walk's special lists snapshot).
+    src_flag_vars: std.ArrayList([]const u8) = .empty,
+    read_at_node: bool = false, // BUG-conditionalset: driver_stmt reads when control reaches it (driverRead)
     // BUG-linkacrossset: the LINK return stack is executor-wide (was local to
     // runProgramRange) so a LINK issued in one half of the split op stream can
     // run its label block in the OTHER half and RETURN — Language Reference: Concepts p.485 Table
@@ -938,9 +942,10 @@ pub const Executor = struct {
     // `_INFILE_` was referenced this step (BUG-infilebufvar): maybeNoteUninit
     // defines it as a char automatic; execInput then publishes each record.
     refs_infile: bool = false,
-    /// An INPUT executed in the current iteration (the .lines driver's
-    /// looping check, BUG-eofiteration).
-    input_ran: bool = false,
+    /// A reading statement (SET/MERGE/UPDATE/MODIFY/INPUT) read data in the
+    /// current iteration — an iteration that read nothing ends the step
+    /// after its output ("DATA STEP stopped due to looping.").
+    read_ran: bool = false,
     // Instream `_INFILE_` length after an `_infile_ = …` write (null → none):
     // SAS keeps the written length as the card buffer's length, so a later
     // record no longer than it pads only to it (see infileRecord).
@@ -1060,6 +1065,14 @@ pub const Executor = struct {
             self.special_snap_gap = "a LENGTH or ATTRIB statement after another declaring statement";
         };
         try self.declareVars(program[0..declare_split]);
+        // A SET inside a DO loop: the loop's index is defined by its DO
+        // statement, ahead of the SET's columns (SAS 9.4: `do i=1 to 2; set x
+        // end=e; end;` -> i e v).
+        if (declare_split < program.len and program[declare_split] == .do_) switch (program[declare_split].do_.header) {
+            .iter => |it| _ = try self.pdv.reserve(it.name),
+            .list => |l| _ = try self.pdv.reserve(l.name),
+            else => {},
+        };
 
         // Then the SET/MERGE input columns, in schema order — SAS orders output
         // variables by first appearance, and the input dataset (which SET names
@@ -1380,98 +1393,62 @@ pub const Executor = struct {
             self.ev.state_arena = saved_state;
         }
 
-        // BUG-setstmtorder: statements textually BEFORE the driving SET/MERGE/
-        // UPDATE/MODIFY execute BEFORE its read (Language Reference: Concepts Ch.24 — the read happens
-        // where the statement sits; p.616 Example 2's hash priming is the
-        // canonical victim). The flattened op stream splits at the driver's
-        // statement index: each iteration runs the prefix, then loadNext, then
-        // the suffix. Only a DIRECT top-level driver splits (driver_stmt/
-        // split_pc stay null otherwise): a nested one — IF branch, DO body,
-        // DOW, POINT= — keeps read-first (BUG-nestedsetdriver / BUG-setpoint /
-        // DOWLOOP depend on it), and the .once/.lines drivers have no read to
-        // split around. SET-source vars are auto-retained (buildDriver), so a
-        // prefix sees missing on iteration 1 and the last-read values on later
-        // ones, like SAS.
-        const split: ?usize = if (self.split_pc != null and self.dow_set == null)
-            switch (driver) {
-                .sets, .merge, .update, .modify => self.split_pc,
-                else => null,
-            }
-        else
-            null;
+        // BUG-setstmtorder / BUG-conditionalset: the driving SET/MERGE/UPDATE/
+        // MODIFY reads WHERE the statement sits (Language Reference: Concepts
+        // Ch.24; p.616 Example 2's hash priming is the canonical victim), and
+        // ONLY when control reaches it: the statements before it run first, and
+        // a DELETE / RETURN / GOTO that leaves the iteration before the node
+        // skips the read altogether (`if _n_=2 then delete; set x;` reads
+        // nothing on iteration 2, and that iteration ends the step on the
+        // looping rule below). So a DIRECT top-level driver reads at its node
+        // (driverRead, fired from runProgramRange). A nested one — DOW, POINT= —
+        // keeps its own node read / read-first path, and the .once/.lines
+        // drivers have no driver read. SET-source vars are auto-retained
+        // (buildDriver), so statements before the read see missing on
+        // iteration 1 and the last-read values on later ones, like SAS.
+        self.read_at_node = self.split_pc != null and self.dow_set == null and switch (driver) {
+            .sets, .merge, .update, .modify => true,
+            else => false,
+        };
+        // A step whose iterations may read nothing: the looping rule applies.
+        // POINT=-driven steps keep their own stop rules (DEC-pointrepeatstop).
+        const looping_rule = !self.point_driven and switch (driver) {
+            .sets, .merge, .update, .modify, .lines => true,
+            .once => self.extra_sets.items.len > 0 or self.nested_source_nodes.count() > 0,
+        };
 
         while (true) {
             for (self.pdv.vars.items) |*v| {
                 if (!self.isRetained(v.name)) v.value = missingOf(v.type);
             }
-            // The pre-driver prefix runs BEFORE the read, with `_N_`/`_ERROR_`
-            // already live — `if _n_=1 then …` priming blocks are the point of
-            // the prefix (p.613/p.616's hash boilerplate). STOP in the prefix
-            // ends the step with no read and no output; DELETE/RETURN suppress
-            // the suffix like an unsplit runProgramRange, but the read still
-            // happens — SAS halts neither at DELETE/RETURN, and the driver
-            // must advance or the loop never terminates.
-            var prefix_flow: Flow = .normal;
-            if (split) |sp| {
-                self.n_iter += 1;
-                try self.pdv.set("_n_", .{ .num = @floatFromInt(self.n_iter) });
-                try self.pdv.set("_error_", .{ .num = 0 });
-                self.obs_handled = false;
-                prefix_flow = try self.runProgramRange(0, sp);
-                if (prefix_flow == .stop) break;
-            }
-            if (!try self.loadNext(&driver)) break;
+            self.read_ran = false;
+            // The node-read path gates nothing here: every iteration starts and
+            // the driver's own statement stops the step at end of file.
+            if (!self.read_at_node and !try self.loadNext(&driver)) break;
             // `_N_` — the automatic DATA-step iteration counter (1-based), set
             // after the reset so `if _n_=1 then …` (declare-once idioms) works.
-            // (The split path bumped these before the prefix already.)
-            if (split == null) {
-                self.n_iter += 1;
-                try self.pdv.set("_n_", .{ .num = @floatFromInt(self.n_iter) });
-                // `_ERROR_` — automatic error flag, reset to 0 at the top of each
-                // iteration (SAS); pdv.set raises it to 1 the moment an invalid
-                // char→num conversion happens during the step (CHARNUM-errorvar).
-                try self.pdv.set("_error_", .{ .num = 0 });
-                self.obs_handled = false; // MODIFY REPLACE/REMOVE reset (FEAT-datamodify-rest)
-            }
-            // UPDATE detects duplicate master keys during loadNext, before the
-            // per-iteration _ERROR_ reset above. SAS flags each extra master row.
-            if (driver == .update and driver.update.duplicate_master)
-                try self.pdv.set("_error_", .{ .num = 1 });
-            // `_IORC_` (BUG-modifybynomatch / BUG-modifybymasterdriven): MODIFY
-            // return-code automatic — 0 (_SOK) on a matched read, _DSENMR
-            // (1230015) when modifyNext flagged this obs as a transaction with
-            // no master match, and a DISTINCT non-SAS sentinel for _DSEMTR
-            // (consecutive repeats of the same unmatched key, p.599 Table 23.4):
-            // _DSEMTR's numeric value is oracle-blocked (NOTE-modifydsemtr —
-            // %sysrc(_dsemtr) fails loud by design, GAP-sysrcmacro), so a
-            // negative stand-in no %SYSRC comparison can silently match is used
-            // rather than a guessed number (a wrong code compared against %SYSRC
-            // silently takes the wrong branch — this ticket's failure class).
-            // _ERROR_ is re-raised post-reset so the program sees the condition
-            // and can clear it (Language Reference: Concepts p.601 revised program); obs_handled blocks
-            // the implicit REPLACE from fabricating the unmatched row into the
-            // rebuilt master.
-            if (self.modify_names != null) {
-                const iorc: f64 = switch (self.modify_nomatch) {
-                    .none => 0,
-                    .first => 1230015,
-                    .subsequent => -1230015, // _DSEMTR sentinel — see above
-                };
-                try self.pdv.set("_iorc_", .{ .num = iorc });
-                if (self.modify_nomatch != .none) {
-                    try self.pdv.set("_error_", .{ .num = 1 });
-                    self.obs_handled = true;
+            self.n_iter += 1;
+            try self.pdv.set("_n_", .{ .num = @floatFromInt(self.n_iter) });
+            // `_ERROR_` — automatic error flag, reset to 0 at the top of each
+            // iteration (SAS); pdv.set raises it to 1 the moment an invalid
+            // char→num conversion happens during the step (CHARNUM-errorvar).
+            try self.pdv.set("_error_", .{ .num = 0 });
+            self.obs_handled = false; // MODIFY REPLACE/REMOVE reset (FEAT-datamodify-rest)
+            if (!self.read_at_node) {
+                // A top-of-iteration read (POINT=-driven .once, DOW gate, .lines
+                // gate) counts as this iteration's read only for the real
+                // dataset drivers; the DOW gate reads nothing (dowRead does).
+                switch (driver) {
+                    .sets => if (self.dow_set == null) {
+                        self.read_ran = true;
+                    },
+                    .merge, .update, .modify => self.read_ran = true,
+                    else => {},
                 }
-            }
-            // first./last. flags: peek-based applyBy for SET; MERGE sets its own
-            // inside mergeNext from the group machinery (BUG-mergefirstlast). A DOW
-            // SET computes first./last. at each inner read (dowRead), not here.
-            if (self.by_vars) |bys| {
-                if (driver == .sets and self.dow_set == null) try self.applyBy(&driver, bys);
+                try self.afterDriverRead(&driver);
             }
 
-            self.input_ran = false;
-            const flow = if (prefix_flow != .normal) prefix_flow else try self.runProgramRange(if (split) |sp| sp else 0, self.ops.len);
+            const flow = try self.runProgramRange(0, self.ops.len);
             // BUG-modifybynomatch: an unhandled no-match (the program left _ERROR_
             // set) is the Language Reference: Concepts p.600 ERROR. Reported per iteration, but the step
             // CONTINUES: halting mid-rebuild would truncate the re-emitted master,
@@ -1521,10 +1498,12 @@ pub const Executor = struct {
             // dump could repeat.
             try self.dumpErrorObs();
 
-            // An INPUT-driven iteration that executed no INPUT would repeat
-            // forever: SAS ends the step after it, its observation written
-            // (`n + 1; if n <= 2 then input x;` over 3 records writes 3 obs).
-            if (driver == .lines and !self.input_ran) {
+            // An iteration that executed no reading statement would repeat
+            // forever: SAS ends the step after it, its observation already
+            // written (`if _n_<=2 then set x;` writes 3 observations; `if
+            // _n_=2 then delete; set x;` writes 1; `n + 1; if n <= 2 then input
+            // x;` over 3 records writes 3, SAS 9.4) and notes it.
+            if (looping_rule and !self.read_ran) {
                 self.diags.report(.note, 0, "DATA STEP stopped due to looping.", .{}) catch {};
                 break;
             }
@@ -1697,12 +1676,12 @@ pub const Executor = struct {
             try self.guardInertDow(s);
             switch (s.*) {
                 .do_ => {
+                    // Any DO form: an iterative `do i=1 to 2; set a; end;`
+                    // reads one observation per DO iteration exactly like the
+                    // DOW form (BUG-conditionalset: SAS 9.4 writes (i=3, 2nd
+                    // obs), (i=3, 4th obs) over 5 observations, the third
+                    // iteration's second read stopping the step).
                     const inner = findSetStmt(s) orelse continue;
-                    if (s.do_.header != .until_ and s.do_.header != .while_) {
-                        diag.markGap(); // `do i=1 to n; set a; end;` is valid SAS — our gap, rc 2 (D-009)
-                        self.diags.report(.err, 0, "a SET inside an iterative DO loop (without POINT=) is not supported; use DO UNTIL/WHILE (a DOW loop) or POINT=", .{}) catch {};
-                        return error.ExecError;
-                    }
                     var total: usize = 0;
                     for (program) |*ps| total += countSetsStmt(ps);
                     if (total != 1) {
@@ -2341,6 +2320,7 @@ pub const Executor = struct {
     /// (SAS 9.4: `set one(in=ina) end=eof; array nn{*} _numeric_;` -> dim 2).
     fn isFlagVar(self: *Executor, name: []const u8) bool {
         for (self.uninit_exempt.items) |n| if (eqi(n, name)) return true;
+        for (self.src_flag_vars.items) |n| if (eqi(n, name)) return true;
         if (self.set_end_var) |e| if (eqi(e, name)) return true;
         for (self.infile_specs.items) |sp| {
             if (sp.spec.end_var) |e| if (eqi(e, name)) return true;
@@ -3131,8 +3111,9 @@ pub const Executor = struct {
         var seen_driver = !set_is_point_lookup and
             (self.merge_names != null or self.update_names != null or self.modify_names != null);
         for (program) |*s| {
-            const dow = s.* == .do_ and (s.do_.header == .until_ or s.do_.header == .while_);
-            try self.extractNestedSetOpts(s, &seen_driver, false, dow);
+            // Any top-level DO drives its SET at the node (detectDowSet) —
+            // DO UNTIL/WHILE and the iterative forms alike.
+            try self.extractNestedSetOpts(s, &seen_driver, false, s.* == .do_);
         }
         // MODIFY: POINT=/END= direct-access is NOT implemented in the modify
         // driver. Without this guard the parser's `\x00opt=var` sentinel stayed
@@ -3325,6 +3306,9 @@ pub const Executor = struct {
                     self.set_point_var = body[eq + 1 ..];
                     continue;
                 }
+                // nobs= rides only for its PDV position (seedSourceAutos); the
+                // value comes from the desugared `v = _setobs_` assignment.
+                if (eqi(body[0..eq], "nobs")) continue;
             }
             try real.append(self.arena, nm);
         }
@@ -3409,7 +3393,7 @@ pub const Executor = struct {
     /// column reads don't advance it, so mixing a column read with a trailing-@ hold
     /// across statements can misalign — list/formatted input composes cleanly.
     fn execInput(self: *Executor, items: []const ast.InputItem) Error!Flow {
-        self.input_ran = true;
+        self.read_ran = true;
         const full = self.li.lines;
         if (full.len == 0) {
             // BUG-inputnosourcefabricates: NO INFILE and NO DATALINES at all —
@@ -3623,6 +3607,7 @@ pub const Executor = struct {
         // for order/typing, it only preserves that runtime registration path.
         if (self.merge_names != null or self.update_names != null or self.modify_names != null) {
             if (firstInputStmt(program)) |i| try self.seedSetColumnsInStmt(&program[i]);
+            if (self.driver_stmt) |ds| try self.seedSourceAutos(ds);
             const drv = self.merge_names orelse self.update_names orelse self.modify_names.?;
             for (drv) |name| {
                 if (try self.resolveDataset(name, false, null)) |ds| {
@@ -3633,18 +3618,53 @@ pub const Executor = struct {
         }
         const names = self.set_names orelse self.merge_names orelse
             self.update_names orelse self.modify_names orelse return;
+        // A conditional SET textually before the driving one owns the earlier
+        // slots too (SAS 9.4: `if _n_=1 then set y; set x;` -> w v).
+        if (firstInputStmt(program)) |i| try self.seedSetColumnsInStmt(&program[i]);
+        if (self.driver_stmt) |ds| try self.seedSourceAutos(ds);
         for (names) |name| {
             if (try self.resolveDataset(name, false, null)) |ds| try self.seedColumnsOf(ds);
+        }
+    }
+
+    /// The variables a source statement creates itself — IN= flags (data set
+    /// order), then END=/POINT=/NOBS= in written order — take their PDV slots
+    /// ahead of the statement's data set columns (SAS 9.4: `k=1; set x(in=a)
+    /// end=last nobs=nn;` -> PUT _ALL_ lists k a last nn v; `merge x(in=a)
+    /// y(in=b) end=e;` -> a b e v w). Position only: no value is written.
+    fn seedSourceAutos(self: *Executor, s: *const ast.Stmt) Error!void {
+        const raw: []const []const u8 = switch (s.*) {
+            .set, .merge, .update, .modify => |n| n,
+            else => return,
+        };
+        for (raw) |nm| {
+            if (nm.len > 0 and nm[0] == 0) {
+                const body = nm[1..];
+                const eq = std.mem.indexOfScalar(u8, body, '=') orelse continue;
+                const opt = body[0..eq];
+                if (eqi(opt, "end") or eqi(opt, "point") or eqi(opt, "nobs"))
+                    _ = try self.pdv.define(body[eq + 1 ..], .num);
+                if (eqi(opt, "end")) try self.src_flag_vars.append(self.arena, body[eq + 1 ..]);
+                continue;
+            }
+            if (try self.inVarOf(nm)) |iv| {
+                _ = try self.pdv.define(iv, .num);
+                try self.src_flag_vars.append(self.arena, iv);
+            }
         }
     }
 
     fn seedSetColumnsInStmt(self: *Executor, s: *const ast.Stmt) Error!void {
         switch (s.*) {
             .set => |node_names| {
-                const names = if (s == self.drv_set)
-                    (self.set_names orelse node_names)
-                else
-                    (self.extra_src_names.get(s) orelse node_names);
+                // Not an extra: the SET driver, or a nested source promoted to
+                // it (DO loop, POINT=) — its own variables go here, its columns
+                // right after (seedInputColumns' driver loop). Beside a MERGE/
+                // UPDATE/MODIFY driver such a SET (a POINT= lookup) seeds here.
+                try self.seedSourceAutos(s);
+                const set_drives = self.merge_names == null and self.update_names == null and self.modify_names == null;
+                const names = self.extra_src_names.get(s) orelse
+                    (if (set_drives) return else (self.set_names orelse node_names));
                 for (names) |name| {
                     if (try self.resolveDataset(name, false, null)) |ds| try self.seedColumnsOf(ds);
                 }
@@ -3857,6 +3877,7 @@ pub const Executor = struct {
                 // extractSetOptions walk — the raw node list still carries
                 // `\x00end=e`, which leaked into "File  end=e does not exist".
                 const names = self.extra_src_names.get(s) orelse node_names;
+                try self.seedSourceAutos(s);
                 var dss: std.ArrayList(*Dataset) = .empty;
                 var invs: std.ArrayList(?[]const u8) = .empty;
                 for (names) |name| {
@@ -4031,6 +4052,7 @@ pub const Executor = struct {
                 try io.loadRow(self.pdv, ds, es.ri, es.slots[es.di]);
                 try self.stampObs(ds);
                 es.ri += 1;
+                self.read_ran = true;
                 for (es.in_vars, 0..) |iv, d| if (iv) |v|
                     try self.pdv.set(v, .{ .num = if (d == es.di) 1 else 0 });
                 // end= (BUG-nestedsetopts): 1 when this read was the last obs.
@@ -4713,10 +4735,13 @@ pub const Executor = struct {
                 // INPUT ends the step after its output (BUG-eofiteration).
                 return !self.li.eof;
             },
-            // DOWLOOP-impl: a DOW SET reads at its node (dowRead) each DO iteration,
-            // so the outer loop only GATES on remaining rows — never consume here.
+            // DOWLOOP-impl: a DOW SET reads at its node (dowRead) each DO
+            // iteration, so the outer loop never consumes here — and never
+            // gates either: SAS runs the statements before the loop on the
+            // iteration whose SET finds end of file (BUG-conditionalset), and
+            // dowRead's .stop ends the step there.
             .sets => |*sd| {
-                if (self.dow_set != null) return setsHasMore(sd);
+                if (self.dow_set != null) return true;
                 return self.setsConsume(sd);
             },
             .merge => |*md| return self.mergeNext(md),
@@ -4819,6 +4844,58 @@ pub const Executor = struct {
         }
     }
 
+    /// BUG-conditionalset: the direct top-level driver's read, fired when
+    /// control reaches its statement. End of file ends the step there (.stop:
+    /// the statements before it ran, the observation is not written).
+    fn driverRead(self: *Executor) Error!Flow {
+        const d = self.driver_ptr orelse return .normal;
+        if (!try self.loadNext(d)) return .stop;
+        self.read_ran = true;
+        try self.afterDriverRead(d);
+        return .normal;
+    }
+
+    /// The per-read automatics a driver read publishes: UPDATE's duplicate
+    /// master flag, MODIFY's `_IORC_`, and SET's BY first./last. flags.
+    fn afterDriverRead(self: *Executor, driver: *Driver) Error!void {
+        // UPDATE detects duplicate master keys during loadNext, before the
+        // per-iteration _ERROR_ reset. SAS flags each extra master row.
+        if (driver.* == .update and driver.update.duplicate_master)
+            try self.pdv.set("_error_", .{ .num = 1 });
+        // `_IORC_` (BUG-modifybynomatch / BUG-modifybymasterdriven): MODIFY
+        // return-code automatic — 0 (_SOK) on a matched read, _DSENMR
+        // (1230015) when modifyNext flagged this obs as a transaction with
+        // no master match, and a DISTINCT non-SAS sentinel for _DSEMTR
+        // (consecutive repeats of the same unmatched key, p.599 Table 23.4):
+        // _DSEMTR's numeric value is oracle-blocked (NOTE-modifydsemtr —
+        // %sysrc(_dsemtr) fails loud by design, GAP-sysrcmacro), so a
+        // negative stand-in no %SYSRC comparison can silently match is used
+        // rather than a guessed number (a wrong code compared against %SYSRC
+        // silently takes the wrong branch — this ticket's failure class).
+        // _ERROR_ is re-raised post-reset so the program sees the condition
+        // and can clear it (Language Reference: Concepts p.601 revised program); obs_handled blocks
+        // the implicit REPLACE from fabricating the unmatched row into the
+        // rebuilt master.
+        if (self.modify_names != null) {
+            const iorc: f64 = switch (self.modify_nomatch) {
+                .none => 0,
+                .first => 1230015,
+                .subsequent => -1230015, // _DSEMTR sentinel — see above
+            };
+            try self.pdv.set("_iorc_", .{ .num = iorc });
+            if (self.modify_nomatch != .none) {
+                try self.pdv.set("_error_", .{ .num = 1 });
+                self.obs_handled = true;
+            }
+        }
+        // first./last. flags: peek-based applyBy for SET; MERGE sets its own
+        // inside mergeNext from the group machinery (BUG-mergefirstlast). A DOW
+        // SET computes first./last. at each inner read (dowRead), not here.
+        if (self.by_vars) |bys| {
+            if (driver.* == .sets and self.dow_set == null) try self.applyBy(driver, bys);
+        }
+    }
+
     /// DOWLOOP-impl: the DOW SET's read, fired at the SET node on each DO-loop
     /// iteration. SAS 9.4: the inner SET reads the NEXT obs, and BY first./last.
     /// are computed here (so `do until(last.grp)` can terminate the group). EOF at
@@ -4828,6 +4905,7 @@ pub const Executor = struct {
         switch (d.*) {
             .sets => |*sd| {
                 if (!try self.setsConsume(sd)) return .stop;
+                self.read_ran = true;
                 if (self.by_vars) |bys| try self.applyBy(d, bys);
                 return .normal;
             },
@@ -5790,7 +5868,8 @@ pub const Executor = struct {
                 .stmt => |s| {
                     // stamp FORMAT/INFORMAT/LABEL onto vars defined so far (EXEC-varattr)
                     self.maybeApplyAttrs();
-                    switch (try self.runStmt(s)) {
+                    const is_driver = self.read_at_node and self.driver_stmt == s;
+                    switch (if (is_driver) try self.driverRead() else try self.runStmt(s)) {
                         .normal => pc += 1,
                         .returned => {
                             if (self.link_stack.items.len > base) {
@@ -6093,6 +6172,7 @@ pub const Executor = struct {
                             const ds = self.set_point_dss[si];
                             try io.loadRow(self.pdv, ds, local - 1, self.set_point_slots[si]);
                             try self.stampObs(ds);
+                            self.read_ran = true;
                         }
                     }
                 } else if (self.dow_set == s) {
@@ -11246,20 +11326,55 @@ test "DOWLOOP-impl: `do until(last.grp); set x; by grp; ...` sums per group, one
     try t.expectEqual(@as(f64, 30), out.row(1)[ti].num); // 30
 }
 
-test "DOWLOOP-impl: a SET in an ITERATIVE DO (no POINT=) still fails LOUD, not silent/hang" {
+test "BUG-conditionalset: a SET in an iterative DO reads once per DO iteration; EOF at the SET stops the step" {
+    // data o; do i=1 to 2; set a; end; run; over 5 obs — SAS 9.4 writes
+    // (i=3, v=2) and (i=3, v=4); the third pass reads obs 5, then its second
+    // read finds end of file and stops the step without output.
     var f = fixture();
     defer f.deinit();
     f.prime();
     var x = f.exec();
-    const nx = [_][]const u8{"x"};
-    const body = [_]ast.Stmt{.{ .set = &nx }};
+    const a_ds = f.newDs("a");
+    _ = try a_ds.addColumn("v", .num);
+    for (1..6) |k| try a_ds.appendRow(&.{.{ .num = @floatFromInt(k) }});
+    try f.lib.put("a", a_ds);
+    const na = [_][]const u8{"a"};
+    const body = [_]ast.Stmt{.{ .set = &na }};
     const prog = [_]ast.Stmt{.{ .do_ = .{
-        .header = .{ .iter = .{ .name = "i", .start = f.num(1), .stop = f.num(3), .by = null } },
+        .header = .{ .iter = .{ .name = "i", .start = f.num(1), .stop = f.num(2), .by = null } },
         .body = &body,
     } }};
-    var out = Dataset.init(f.a(), "work.out");
-    try t.expectError(error.ExecError, x.run(&prog, &out));
-    try t.expect(diagsHave(&f.diags, "iterative DO"));
+    var out = Dataset.init(f.a(), "o");
+    try x.run(&prog, &out);
+    try t.expect(!f.diags.hasErrors());
+    try t.expectEqual(@as(usize, 2), out.rowCount());
+    try t.expectEqual(@as(f64, 2), out.row(0)[out.indexOf("v").?].num);
+    try t.expectEqual(@as(f64, 4), out.row(1)[out.indexOf("v").?].num);
+    try t.expectEqual(@as(f64, 3), out.row(1)[out.indexOf("i").?].num);
+}
+
+test "BUG-conditionalset: a DELETE before the driving SET skips its read; that iteration ends the step on looping" {
+    // data o; if _n_=2 then delete; set a; run; — iteration 2 reads nothing,
+    // so SAS 9.4 stops there: 1 observation, "DATA STEP stopped due to looping."
+    var f = fixture();
+    defer f.deinit();
+    f.prime();
+    var x = f.exec();
+    const a_ds = f.newDs("a");
+    _ = try a_ds.addColumn("v", .num);
+    for (1..6) |k| try a_ds.appendRow(&.{.{ .num = @floatFromInt(k) }});
+    try f.lib.put("a", a_ds);
+    const na = [_][]const u8{"a"};
+    const del: ast.Stmt = .delete;
+    const prog = [_]ast.Stmt{
+        .{ .if_ = .{ .cond = f.bin(.eq, f.vbl("_n_"), f.num(2)), .then_branch = &del, .else_branch = null } },
+        .{ .set = &na },
+    };
+    var out = Dataset.init(f.a(), "o");
+    try x.run(&prog, &out);
+    try t.expect(!f.diags.hasErrors());
+    try t.expectEqual(@as(usize, 1), out.rowCount());
+    try t.expect(diagsNote(&f.diags, "DATA STEP stopped due to looping."));
 }
 
 test "BUG-dowinsideifhang: SET in an IF-wrapped DO UNTIL terminates (reads at the node, EOF stops the step)" {
@@ -11403,9 +11518,10 @@ test "BUG-setstmtorder: a nested driver (IF-branch SET) keeps read-first — no 
     try t.expectEqual(@as(f64, 99), out.row(1)[out.indexOf("p").?].num);
 }
 
-test "BUG-setstmtorder: a GOTO crossing the driving SET fails LOUD (no silent jump-drop)" {
-    // The split cannot model a transfer over the read (SAS would skip/re-run
-    // it) — D-002: a visible ERROR, never a silently truncated jump.
+test "BUG-conditionalset: a GOTO over the driving SET skips its read; that iteration ends the step on looping" {
+    // goto skid; set a; skid: x=1; — the driver reads at its node, so the
+    // jump reads nothing: SAS 9.4 writes the iteration (k missing, x=1) and
+    // stops with "DATA STEP stopped due to looping."
     var f = fixture();
     defer f.deinit();
     f.prime();
@@ -11424,8 +11540,11 @@ test "BUG-setstmtorder: a GOTO crossing the driving SET fails LOUD (no silent ju
         .{ .assign = .{ .target = "x", .value = f.num(1) } },
     };
     var out = Dataset.init(f.a(), "o");
-    try t.expectError(error.ExecError, x.run(&prog, &out));
-    try t.expect(diagsHave(&f.diags, "crosses the driving"));
+    try x.run(&prog, &out);
+    try t.expect(!f.diags.hasErrors());
+    try t.expectEqual(@as(usize, 1), out.rowCount());
+    try t.expect(std.math.isNan(out.row(0)[out.indexOf("k").?].num));
+    try t.expect(diagsNote(&f.diags, "DATA STEP stopped due to looping."));
 }
 
 test "BUG-controlflownesting: a LINK from INSIDE a DO loop resumes at the call site, not after the loop (F1)" {
@@ -16631,12 +16750,14 @@ test "POINT= out-of-range obs is a NOTE + _ERROR_=1 and the step CONTINUES (NOTE
         // Both failing passes still note (the pass-5 one for obs 5 is the last
         // POINT= NOTE) — and ISS-errordump now appends the end-of-iteration PDV
         // dump after them: the whole DO loop is ONE DATA-step iteration, so the
-        // dump fires once, holding the retained (stale) last-read k, the
-        // exhausted index (real SAS leaves i at 6), and the automatics last.
+        // dump fires once, holding the exhausted index (real SAS leaves i at
+        // 6), the retained (stale) last-read k, and the automatics last. PDV
+        // order: the DO index, then the SET's columns (SAS 9.4: `do i=1 to 2;
+        // set x end=e; end; put _all_;` -> i e v).
         try t.expect(diagsNote(&f.diags, "SET POINT= invalid observation number 5: a has 3 observations"));
         const last = f.diags.list.items[f.diags.list.items.len - 1];
         try t.expectEqual(diag.Severity.note, last.severity);
-        try t.expectEqualStrings("k=30 i=6 _ERROR_=1 _N_=1", last.message);
+        try t.expectEqualStrings("i=6 k=30 _ERROR_=1 _N_=1", last.message);
     }
 }
 
@@ -17473,23 +17594,6 @@ test "D-009 §5c: the closed doc lists that SPLIT a gap from a typo are exactly 
 }
 
 test "D-009 §5c: a valid-SAS DATA-step shape exec.zig doesn't model exits 2, not 1" {
-    // `do i=1 to 3; set a; end;` — real SAS reads one obs per iteration.
-    {
-        diag.resetGap();
-        var f = fixture();
-        defer f.deinit();
-        f.prime();
-        var x = f.exec();
-        const nx = [_][]const u8{"a"};
-        const body = [_]ast.Stmt{.{ .set = &nx }};
-        const prog = [_]ast.Stmt{.{ .do_ = .{
-            .header = .{ .iter = .{ .name = "i", .start = f.num(1), .stop = f.num(3), .by = null } },
-            .body = &body,
-        } }};
-        var out = Dataset.init(f.a(), "o");
-        try t.expectError(error.ExecError, x.run(&prog, &out));
-        try t.expectEqual(@as(u8, 2), rcOf(&f));
-    }
     // A DOW loop plus a second SET — several SET statements in one step is
     // ordinary SAS; opensas models exactly one DOW read.
     {
@@ -17550,28 +17654,6 @@ test "D-009 §5c: a valid-SAS DATA-step shape exec.zig doesn't model exits 2, no
         const n1 = [_][]const u8{ "a", "\x00point=p" };
         const n2 = [_][]const u8{ "b", "\x00point=q" };
         const prog = [_]ast.Stmt{ .{ .set = &n1 }, .{ .set = &n2 } };
-        var out = Dataset.init(f.a(), "o");
-        try t.expectError(error.ExecError, x.run(&prog, &out));
-        try t.expectEqual(@as(u8, 2), rcOf(&f));
-    }
-    // A GOTO that jumps over the driving SET — legal SAS control flow.
-    {
-        diag.resetGap();
-        var f = fixture();
-        defer f.deinit();
-        f.prime();
-        var x = f.exec();
-        const a_ds = f.newDs("a");
-        _ = try a_ds.addColumn("k", .num);
-        try a_ds.appendRow(&.{.{ .num = 1 }});
-        try f.lib.put("a", a_ds);
-        const nx = [_][]const u8{"a"};
-        const prog = [_]ast.Stmt{
-            .{ .goto = "skip" },
-            .{ .set = &nx },
-            .{ .label = "skip" },
-            .{ .assign = .{ .target = "y", .value = f.num(1) } },
-        };
         var out = Dataset.init(f.a(), "o");
         try t.expectError(error.ExecError, x.run(&prog, &out));
         try t.expectEqual(@as(u8, 2), rcOf(&f));

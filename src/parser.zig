@@ -2691,6 +2691,12 @@ pub const Parser = struct {
                     const rhs = try self.p.arena.create(ast.Expr);
                     rhs.* = .{ .variable = "_setobs_" };
                     try self.pending.append(self.p.arena, .{ .assign = .{ .target = optvar, .value = rhs } });
+                    // The SET's options define their variables in written
+                    // order, ahead of the data set's columns (SAS 9.4: `set x
+                    // nobs=nn end=last;` -> PUT _ALL_ lists nn last v): a
+                    // position-only sentinel exec drops with end=/point=.
+                    if (std.mem.eql(u8, kw, "set"))
+                        try names.append(self.p.arena, try std.fmt.allocPrint(self.p.arena, "\x00nobs={s}", .{optvar}));
                 } else if (optvar.len > 0 and
                     (std.ascii.eqlIgnoreCase(base, "end") or std.ascii.eqlIgnoreCase(base, "point")))
                 {
@@ -4798,8 +4804,9 @@ test "SET nobs= desugars to `v = _setobs_`; end= rides the name list as a sentin
     try testing.expect(p[0] == .drop); // prepended _setobs_ drop
     try testing.expectEqualStrings("_setobs_", p[0].drop[0]);
     try testing.expectEqualStrings("a", p[1].set[0]); // options are not dataset names
-    try testing.expectEqual(@as(usize, 2), p[1].set.len); // "a" + the end= sentinel
-    try testing.expectEqualStrings("\x00end=e", p[1].set[1]); // exec pulls this out
+    try testing.expectEqual(@as(usize, 3), p[1].set.len); // "a" + the nobs= and end= sentinels
+    try testing.expectEqualStrings("\x00nobs=n", p[1].set[1]); // written order (PDV position)
+    try testing.expectEqualStrings("\x00end=e", p[1].set[2]); // exec pulls this out
     // nobs= injected right after the set
     try testing.expectEqualStrings("n", p[2].assign.target);
     try testing.expectEqualStrings("_setobs_", p[2].assign.value.variable);
@@ -4842,7 +4849,7 @@ test "SET/MERGE unknown option (KEY=/CUROBS=) fails LOUD; supported ones stay qu
     var diags3 = diag.Diagnostics.init(a);
     const p = try prog(a, &diags3, "set m(keep=id where=(id > 1)) nobs=n end=e point=p;");
     try testing.expect(!diags3.hasErrors());
-    try testing.expectEqualStrings("\x00point=p", p[1].set[2]); // sentinel still rides along
+    try testing.expectEqualStrings("\x00point=p", p[1].set[3]); // sentinel still rides along (after nobs=, end=)
 }
 
 test "sum statement desugars to retain 0 + var = sum(var, expr)" {
