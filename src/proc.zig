@@ -12316,13 +12316,13 @@ fn isPictureGapOption(kw: []const u8) bool {
 
 /// The PICTURE statement's POSITION-1 `(format-options)` — "The DEFAULT,
 /// FUZZ, MAX, MIN, MULTILABEL, NOTSORTED, and ROUND options are valid before
-/// the value range specification" (printed p. 1098, === pdf 1147 ===). None
-/// are honoured → the gap arm (rc 2); any other name in that paren group is
+/// the value range specification" (printed p. 1098, === pdf 1147 ===). FUZZ=
+/// is honoured (parsePicture); the rest → the gap arm (rc 2); any other name in that paren group is
 /// the user's error (rc 1). Corrects the entry catch-all's USER-ERROR
 /// verdict: that reasoning covered ENTRIES, but the position-1 group is not
 /// an entry and the doc allows it there (§5b own-slice find).
 fn isPicturePos1Option(kw: []const u8) bool {
-    inline for (.{ "default", "fuzz", "max", "min", "multilabel", "notsorted", "round" }) |opt|
+    inline for (.{ "default", "max", "min", "multilabel", "notsorted", "round" }) |opt|
         if (eqi(kw, opt)) return true;
     return false;
 }
@@ -12402,17 +12402,28 @@ pub fn runFormat(cx: ProcCtx, toks: []const Token) diag.Error!void {
         const fname = toks[i].text;
         const def_line = toks[i].line;
         i += 1;
-        // VALUE statement options live in parens — `(multilabel)`, `(notsorted)`.
+        // VALUE statement options live in parens — `(fuzz=n)`, `(multilabel)`.
+        // FUZZ= is honoured (BUG-fmtfuzz; numeric default 1E-12, character 0).
         // MULTILABEL changes overlap semantics, NOTSORTED lookup order: installing
         // an ordinary single-label format would silently mis-resolve, so error
         // (BUG-fmtmultilabel).
+        var fuzz: f64 = if (is_char) 0 else format.default_fuzz;
         if (atTag(toks, i, .lparen)) {
-            const opt = if (i + 1 < toks.len) toks[i + 1].text else "";
-            // MULTILABEL/NOTSORTED are the two valid SAS 9.4 VALUE options — a
-            // gap (rc 2); any other paren option is the user's typo (rc 1).
-            if (eqi(opt, "multilabel") or eqi(opt, "notsorted"))
-                return failGap(diags, toks[i].line, "PROC FORMAT: VALUE option ({s}) is not supported", .{opt});
-            return diags.fail(error.ParseError, toks[i].line, "PROC FORMAT: VALUE option ({s}) is not supported", .{opt});
+            i += 1;
+            while (i < toks.len and toks[i].tag != .rparen and toks[i].tag != .semicolon and toks[i].tag != .eof) {
+                if (tkKw(toks[i], "fuzz") and atTag(toks, i + 1, .eq)) {
+                    fuzz = try parseFuzzValue(diags, toks, &i);
+                    continue;
+                }
+                const opt = toks[i].text;
+                // DEFAULT=/MAX=/MIN=/MULTILABEL/NOTSORTED are the other valid
+                // SAS 9.4 VALUE options — a gap (rc 2); anything else in the
+                // paren group is the user's typo (rc 1).
+                inline for (.{ "multilabel", "notsorted", "default", "max", "min" }) |o|
+                    if (eqi(opt, o)) return failGap(diags, toks[i].line, "PROC FORMAT: VALUE option ({s}) is not supported", .{opt});
+                return diags.fail(error.ParseError, toks[i].line, "PROC FORMAT: VALUE option ({s}) is not supported", .{opt});
+            }
+            if (atTag(toks, i, .rparen)) i += 1;
         }
         var entries: std.ArrayList(format.UserFmtEntry) = .empty;
         var label_start = entries.items.len;
@@ -12483,7 +12494,7 @@ pub fn runFormat(cx: ProcCtx, toks: []const Token) diag.Error!void {
             label_start = entries.items.len;
         }
         if (!is_char) try checkValueOverlap(diags, fname, entries.items, def_line);
-        try cats.append(arena, .{ .name = fname, .is_char = is_char, .entries = try entries.toOwnedSlice(arena) });
+        try cats.append(arena, .{ .name = fname, .is_char = is_char, .fuzz = fuzz, .entries = try entries.toOwnedSlice(arena) });
     }
     // Accumulate across PROC FORMAT steps (all share the program arena). A
     // format defined again — in a later step, by CNTLIN= or twice in one step —
@@ -12513,6 +12524,24 @@ pub fn runFormat(cx: ProcCtx, toks: []const Token) diag.Error!void {
         }
         try dumpCntlout(arena, lib, diags, cntlout_line, name, picked.items);
     }
+}
+
+/// `FUZZ=<number>` inside a VALUE/PICTURE `( … )` option group, `i` on the
+/// FUZZ keyword; leaves `i` past the number. A negative factor is legal SAS
+/// (it narrows every range); a missing number fails loud.
+fn parseFuzzValue(diags: *diag.Diagnostics, toks: []const Token, ip: *usize) diag.Error!f64 {
+    var i = ip.* + 2; // past `fuzz =`
+    var sign: f64 = 1;
+    if (atTag(toks, i, .minus)) {
+        sign = -1;
+        i += 1;
+    }
+    if (i >= toks.len or toks[i].tag != .number)
+        return diags.fail(error.ParseError, toks[ip.*].line, "PROC FORMAT: FUZZ= requires a number", .{});
+    const v = std.fmt.parseFloat(f64, toks[i].text) catch
+        return diags.fail(error.ParseError, toks[i].line, "PROC FORMAT: FUZZ= requires a number, got '{s}'", .{toks[i].text});
+    ip.* = i + 1;
+    return sign * v;
 }
 
 /// Parse a nested-format label `[fmtname<w><.d>]` (SAS directed formatting:
@@ -12631,7 +12660,7 @@ fn parseFmtSelect(arena: std.mem.Allocator, diags: *diag.Diagnostics, toks: []co
 /// and **OTHER** for OTHER; LABEL (a nested-format label as its upper-case
 /// spec with HLO 'F'); MIN 1, MAX max(40, DEFAULT), DEFAULT = LENGTH = the
 /// longest label (a picture's template plus prefix) unless CNTLIN= set them;
-/// FUZZ 1E-12 numeric / 0 character; PREFIX, MULT (a picture's effective
+/// FUZZ the format's FUZZ= factor (default 1E-12 numeric, 0 character); PREFIX, MULT (a picture's effective
 /// multiplier, 0 for a VALUE format), FILL, NOEDIT 0; TYPE N/C/P; SEXCL/EEXCL
 /// Y/N; HLO R(ound) L(ow) H(igh) O(ther) F(ormat label); DECSEP '.' and
 /// DIG3SEP ',' for a picture; DATATYPE/LANGUAGE blank (both unsupported).
@@ -12699,7 +12728,7 @@ fn dumpCntlout(arena: std.mem.Allocator, lib: *Library, diags: *diag.Diagnostics
             try rows.append(arena, .{ .cells = .{
                 strV(fname),                                     strV(start),                                 strV(end),
                 strV(label),                                     numV(@floatFromInt(min_w)),                  numV(@floatFromInt(max_w)),
-                numV(@floatFromInt(default_w)),                  numV(@floatFromInt(longest)),                numV(if (uf.is_char) 0 else 1e-12),
+                numV(@floatFromInt(default_w)),                  numV(@floatFromInt(longest)),                numV(uf.fuzz),
                 strV(e.prefix),                                  numV(mult),                                  strV(""),
                 numV(0),                                         strV(ty),                                    strV(if (e.lo_excl) "Y" else "N"),
                 strV(if (e.hi_excl) "Y" else "N"),               strV(hlo.items),                             strV(if (uf.is_picture) "." else ""),
@@ -12753,9 +12782,11 @@ const cntloutCols = .{
 /// a nested format spec). SEXCL/EEXCL='Y' mark an exclusive start/end endpoint
 /// (`0-<5`). Rows sharing a FMTNAME group into one format (GAP-permformat).
 /// The other CNTLOUT= columns (BUG-cntloutcolumns): DEFAULT is honoured (the
-/// width-less width), PREFIX/MULT build a picture; LENGTH is ignored (SAS
-/// recomputes it). Values opensas cannot honour fail loud (gap, rc 2): MIN
-/// other than 1, MAX under 40, a FUZZ other than 0/1E-12, FILL, NOEDIT,
+/// width-less width), PREFIX/MULT build a picture, FUZZ sets the FUZZ= factor
+/// from the format's FIRST row (later rows' values are ignored, as SAS does;
+/// missing → 1E-12 numeric/picture, 0 character — stored, never applied, for
+/// a character format); LENGTH is ignored (SAS recomputes it). Values opensas cannot honour fail loud (gap, rc 2): MIN
+/// other than 1, MAX under 40, FILL, NOEDIT,
 /// DECSEP/DIG3SEP other than '.'/',', DATATYPE, LANGUAGE, PREFIX/MULT on a
 /// non-picture, other TYPE (informats) or HLO letters.
 fn appendCntlin(arena: std.mem.Allocator, lib: *Library, diags: *diag.Diagnostics, line_no: usize, name: []const u8, cats: *std.ArrayList(format.UserFmt)) diag.Error!void {
@@ -12792,7 +12823,7 @@ fn appendCntlin(arena: std.mem.Allocator, lib: *Library, diags: *diag.Diagnostic
     const i_datatype = ds.indexOf("datatype");
     const i_language = ds.indexOf("language");
 
-    const Group = struct { name: []const u8, is_char: bool, is_picture: bool, default_w: usize = 0, min_w: usize = 0, max_w: usize = 0, entries: std.ArrayList(format.UserFmtEntry) };
+    const Group = struct { name: []const u8, is_char: bool, is_picture: bool, fuzz: f64, default_w: usize = 0, min_w: usize = 0, max_w: usize = 0, entries: std.ArrayList(format.UserFmtEntry) };
     var groups: std.ArrayList(Group) = .empty;
     for (ds.rows.items) |row| {
         const fname = std.mem.trimEnd(u8, cellStr(row, i_fmt), " ");
@@ -12811,7 +12842,7 @@ fn appendCntlin(arena: std.mem.Allocator, lib: *Library, diags: *diag.Diagnostic
             break;
         };
         if (gi == groups.items.len)
-            try groups.append(arena, .{ .name = try arena.dupe(u8, fname), .is_char = is_char, .is_picture = is_picture, .entries = .empty });
+            try groups.append(arena, .{ .name = try arena.dupe(u8, fname), .is_char = is_char, .is_picture = is_picture, .fuzz = cellNum(row, i_fuzz) orelse if (is_char) 0 else format.default_fuzz, .entries = .empty });
         const g = &groups.items[gi];
 
         // Format-level widths: DEFAULT honoured; MIN/MAX only at values that
@@ -12830,8 +12861,6 @@ fn appendCntlin(arena: std.mem.Allocator, lib: *Library, diags: *diag.Diagnostic
                 return failGap(diags, line_no, "PROC FORMAT: CNTLIN= MAX={d} for format {s} is not supported (only MAX>=40)", .{ m, fname });
             if (g.max_w == 0) g.max_w = @intFromFloat(m);
         }
-        if (cellNum(row, i_fuzz)) |f| if (!(f == 0 or (!is_char and @abs(f - 1e-12) < 1e-20)))
-            return failGap(diags, line_no, "PROC FORMAT: CNTLIN= FUZZ={d} for format {s} is not supported (only 0 or the default 1E-12)", .{ f, fname });
         if (cellNum(row, i_noedit)) |v| if (v != 0)
             return failGap(diags, line_no, "PROC FORMAT: CNTLIN= NOEDIT={d} for format {s} is not supported (PICTURE NOEDIT is not implemented)", .{ v, fname });
         inline for (.{
@@ -12882,7 +12911,7 @@ fn appendCntlin(arena: std.mem.Allocator, lib: *Library, diags: *diag.Diagnostic
         try g.entries.append(arena, e);
     }
     for (groups.items) |*g| {
-        var uf: format.UserFmt = .{ .name = g.name, .is_char = g.is_char, .is_picture = g.is_picture, .min_w = g.min_w, .max_w = g.max_w, .entries = try g.entries.toOwnedSlice(arena) };
+        var uf: format.UserFmt = .{ .name = g.name, .is_char = g.is_char, .is_picture = g.is_picture, .fuzz = g.fuzz, .min_w = g.min_w, .max_w = g.max_w, .entries = try g.entries.toOwnedSlice(arena) };
         // DEFAULT equal to the computed longest label is the ordinary format;
         // only a different one is kept as the width-less width. A picture
         // renders at its template width, so a different DEFAULT is a gap.
@@ -12980,9 +13009,14 @@ fn parsePicture(arena: std.mem.Allocator, diags: *diag.Diagnostics, toks: []cons
     // NAMED. A name right after `=` is a VALUE, not an option — skip it.
     // ROUND is honoured: it rounds every range of the format (CNTLOUT= HLO 'R').
     var fmt_round = false;
+    var fuzz: f64 = format.default_fuzz;
     if (atTag(toks, i, .lparen)) {
         i += 1;
         while (i < toks.len and toks[i].tag != .rparen and toks[i].tag != .semicolon and toks[i].tag != .eof) {
+            if (tkKw(toks[i], "fuzz") and atTag(toks, i + 1, .eq)) { // honoured, as for VALUE (BUG-fmtfuzz)
+                fuzz = try parseFuzzValue(diags, toks, &i);
+                continue;
+            }
             if (toks[i].tag == .name and toks[i - 1].tag != .eq) {
                 if (tkKw(toks[i], "round")) {
                     fmt_round = true;
@@ -12990,8 +13024,8 @@ fn parsePicture(arena: std.mem.Allocator, diags: *diag.Diagnostics, toks: []cons
                     continue;
                 }
                 if (isPicturePos1Option(toks[i].text))
-                    return failGap(diags, toks[i].line, "PROC FORMAT: PICTURE format option {s} is not supported (position-1 options DEFAULT=/FUZZ=/MAX=/MIN=/MULTILABEL/NOTSORTED are not honoured)", .{toks[i].text});
-                return diags.fail(error.ParseError, toks[i].line, "PROC FORMAT: PICTURE format option {s} is not supported (position-1 options DEFAULT=/FUZZ=/MAX=/MIN=/MULTILABEL/NOTSORTED are not honoured)", .{toks[i].text});
+                    return failGap(diags, toks[i].line, "PROC FORMAT: PICTURE format option {s} is not supported (position-1 options DEFAULT=/MAX=/MIN=/MULTILABEL/NOTSORTED are not honoured)", .{toks[i].text});
+                return diags.fail(error.ParseError, toks[i].line, "PROC FORMAT: PICTURE format option {s} is not supported (position-1 options DEFAULT=/MAX=/MIN=/MULTILABEL/NOTSORTED are not honoured)", .{toks[i].text});
             }
             i += 1;
         }
@@ -13052,7 +13086,7 @@ fn parsePicture(arena: std.mem.Allocator, diags: *diag.Diagnostics, toks: []cons
         if (fmt_round) e.round = true;
         try entries.append(arena, e);
     }
-    try cats.append(arena, .{ .name = fname, .is_char = false, .is_picture = true, .entries = try entries.toOwnedSlice(arena) });
+    try cats.append(arena, .{ .name = fname, .is_char = false, .is_picture = true, .fuzz = fuzz, .entries = try entries.toOwnedSlice(arena) });
     ip.* = i;
 }
 
@@ -20349,6 +20383,38 @@ test "PROC MEANS bare documented flags warn the truth, unknown keywords keep not
     diag.resetGap();
 }
 
+test "PROC FORMAT VALUE (fuzz=) is honoured; other VALUE options split gap/typo (BUG-fmtfuzz)" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    format.clearUserFormats();
+    defer format.clearUserFormats();
+    var lib = Library.init(a);
+    {
+        diag.resetGap();
+        var d = diag.Diagnostics.init(a);
+        const toks = try lex.tokenize(a, "proc format; value lv (fuzz=.2) 1='A' 2='B'; value ng (fuzz=-1) 1='one'; value $c 'a'='x'; value n 1='one'; run;", &d);
+        try runFormat(.{ .arena = a, .lib = &lib, .diags = &d }, toks);
+        try t.expect(!d.hasErrors());
+        const cat = format.userFormats();
+        try t.expectEqual(@as(f64, 0.2), cat[0].fuzz);
+        try t.expectEqual(@as(f64, -1), cat[1].fuzz);
+        try t.expectEqual(@as(f64, 0), cat[2].fuzz); // character default
+        try t.expectEqual(format.default_fuzz, cat[3].fuzz);
+        try t.expectEqualStrings("B", try format.apply(a, .{ .num = 2.1 }, "lv."));
+        try t.expectEqualStrings("  1", try format.apply(a, .{ .num = 1 }, "ng.")); // negative fuzz empties the range
+    }
+    inline for (.{ .{ "(fuzz=)", 1 }, .{ "(max=5)", 2 }, .{ "(notsorted)", 2 }, .{ "(fuz=1)", 1 } }) |c| {
+        format.clearUserFormats();
+        diag.resetGap();
+        var d = diag.Diagnostics.init(a);
+        const toks = try lex.tokenize(a, "proc format; value v " ++ c[0] ++ " 1='A'; run;", &d);
+        try t.expectError(error.ParseError, runFormat(.{ .arena = a, .lib = &lib, .diags = &d }, toks));
+        try t.expectEqual(@as(u8, c[1]), diag.exitCode(diag.gapHit(), d.hasErrors()));
+    }
+    diag.resetGap();
+}
+
 test "PROC FORMAT PICTURE position-1 (format-options) split (BUG-picturepos1opts)" {
     var arena = std.heap.ArenaAllocator.init(t.allocator);
     defer arena.deinit();
@@ -20363,10 +20429,10 @@ test "PROC FORMAT PICTURE position-1 (format-options) split (BUG-picturepos1opts
     {
         diag.resetGap();
         var d = diag.Diagnostics.init(a);
-        const toks = try lex.tokenize(a, "proc format; picture p (fuzz=0.1) low-high='99'; run;", &d);
+        const toks = try lex.tokenize(a, "proc format; picture p (default=5) low-high='99'; run;", &d);
         try t.expectError(error.ParseError, runFormat(.{ .arena = a, .lib = &lib, .diags = &d }, toks));
         try t.expectEqual(@as(u8, 2), diag.exitCode(diag.gapHit(), d.hasErrors()));
-        try t.expect(std.mem.indexOf(u8, try d.render(), "PROC FORMAT: PICTURE format option fuzz is not supported") != null);
+        try t.expect(std.mem.indexOf(u8, try d.render(), "PROC FORMAT: PICTURE format option default is not supported") != null);
     }
     { // a name the doc does not put there → the user's rc 1, also NAMED.
         diag.resetGap();

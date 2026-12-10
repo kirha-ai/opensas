@@ -65,6 +65,11 @@ pub const UserFmt = struct {
     name: []const u8, // base name, no `$`/width/`.` (compared case-insensitively)
     is_char: bool, // defined as `$NAME` (character keys)
     is_picture: bool = false, // PICTURE format: labels are digit-selector templates
+    // FUZZ= factor: a numeric value within `fuzz` of a range's ends matches it
+    // (see fuzzCmp). SAS default 1E-12 for numeric/picture formats, 0 for
+    // character formats — where it is stored (CNTLOUT round-trip) but never
+    // applied: a character key matches exactly.
+    fuzz: f64 = default_fuzz,
     entries: []const UserFmtEntry,
     // Format-level widths from a CNTLIN= DEFAULT/MIN/MAX column (0 → computed:
     // DEFAULT the longest label, MIN 1, MAX max(40, DEFAULT)). DEFAULT is the
@@ -91,6 +96,9 @@ pub fn userFmtLongest(uf: UserFmt) ?usize {
     return w;
 }
 
+/// SAS's default FUZZ= for a numeric VALUE/PICTURE format.
+pub const default_fuzz: f64 = 1e-12;
+
 // ponytail: a single process-wide catalog — the interpreter runs one program at a
 // time; main clears it per program, proc.zig replaces it. Not threaded through
 // `apply`'s eight callers, which would be far more churn than the feature needs.
@@ -100,22 +108,26 @@ var user_catalog: []const UserFmt = &.{};
 // Without this, `put(x, $FMT.)` over N rows costs O(N × entries): lookupUserFmt
 // scans every entry per call. A controlled-terminology codelist has hundreds–
 // thousands of entries, so a real SDTM decode is quadratic. We index each
-// format's entries ONCE (at setUserFormats): discrete CHAR → key hashmap,
-// discrete NUMERIC (all-single-value formats) → numeric key hashmap, and true
-// low-high RANGE formats → entries sorted by `lo` for a binary search
-// (PERF-fmtrangescan) — kept only when the ranges are provably non-overlapping,
-// so the unique containing range IS the linear first-match and output is
-// byte-identical. Overlapping ranges (first-match-by-definition-order) keep the
-// linear scan. `fmt_index[i]`
+// format's entries ONCE (at setUserFormats): discrete CHAR → key hashmap, and
+// every NUMERIC (VALUE or PICTURE) format → entries sorted by `lo` for SAS's
+// fuzzed binary search (PERF-fmtrangescan, BUG-fmtfuzz) — kept only when the
+// ranges are provably non-overlapping. Overlapping ranges (only possible from
+// CNTLIN= or a catalog) keep the linear scan. `fmt_index[i]`
 // pairs with `user_catalog[i]`; borrowed key/label slices live as long as the
 // catalog does, so the index is rebuilt/dropped in lockstep with it.
 const FmtIndex = struct {
     char_map: std.StringHashMapUnmanaged(*const UserFmtEntry) = .empty,
-    num_map: std.AutoHashMapUnmanaged(u64, *const UserFmtEntry) = .empty,
+    // Numeric MISSING keys (.A=, .=) by NaN bit pattern: a missing value
+    // matches only its exact key, never through FUZZ.
+    nan_map: std.AutoHashMapUnmanaged(u64, *const UserFmtEntry) = .empty,
     other: ?*const UserFmtEntry = null, // precomputed OTHER= entry (first wins), so a miss is O(1)
-    indexed: bool = false, // false → lookupUserFmt uses the linear fallback (overlapping ranges / OOM)
-    // Numeric entries (ranges + any discrete singles) sorted by (lo,hi),
-    // VERIFIED pairwise non-overlapping at build. Empty → no range path.
+    // char: discrete keys only, served by char_map. numeric: `ranges` built
+    // (non-overlapping) and served by the fuzzed binary search. false → the
+    // linear fallback in lookupUserFmt (char ranges, overlapping numeric
+    // ranges, OOM).
+    indexed: bool = false,
+    // Non-missing numeric entries sorted by (lo,hi), VERIFIED pairwise
+    // non-overlapping at build — SAS's own lookup order (see rangeLookup).
     ranges: []const UserFmtEntry = &.{},
 };
 var fmt_index: []FmtIndex = &.{};
@@ -161,9 +173,7 @@ pub fn resetPerRun() void {
 
 /// Build `fmt_index` for `c`. Best-effort: on OOM the whole index is dropped and
 /// every format falls back to the linear scan (slower, but correct).
-/// ponytail: numeric keys hashed by IEEE bit-pattern — matches the `lo==hi` `==`
-/// the linear scan does for real codelist codes; a -0.0/0.0 mismatch (never in a
-/// codelist) or NaN (excluded by the caller) is the only gap. Owns its own page-
+/// Owns its own page-
 /// arena rather than threading proc.zig's allocator through setUserFormats.
 fn buildIndex(c: []const UserFmt) void {
     if (idx_arena) |*a| a.deinit();
@@ -178,7 +188,6 @@ fn buildIndex(c: []const UserFmt) void {
     };
     for (idx) |*fi| fi.* = .{};
     for (c, 0..) |uf, i| {
-        if (uf.is_picture) continue; // pictures render via renderPicture, never lookupUserFmt
         buildOne(a, uf, &idx[i]) catch {
             arena.deinit();
             return;
@@ -212,49 +221,37 @@ fn buildOne(a: std.mem.Allocator, uf: UserFmt, fi: *FmtIndex) !void {
         fi.indexed = !has_range;
         return;
     }
-    // Numeric: hash-index only if EVERY non-OTHER entry is a single discrete value.
-    var all_discrete = true;
-    for (uf.entries) |e| {
-        if (e.is_other) continue;
-        // BIT-compare, not `!=`: a special-missing key (.A=, from a sas7bcat
-        // catalog or CNTLIN START=.A — NOTE-sas7bcatspecialmiss) is a NaN whose
-        // lo==hi must still count as ONE discrete value (NaN != NaN by IEEE).
-        if (@as(u64, @bitCast(e.lo)) != @as(u64, @bitCast(e.hi)) or e.lo_excl or e.hi_excl) {
-            all_discrete = false;
-            break;
-        }
+    // Numeric (VALUE and PICTURE): missing keys hash by NaN bits; every other
+    // entry goes to the sorted range table the fuzzed binary search walks —
+    // discrete codes included, since FUZZ makes even `1=` a [1-f,1+f] range.
+    for (uf.entries, 0..) |e, k| {
+        if (e.is_other or !std.math.isNan(e.lo) or @as(u64, @bitCast(e.lo)) != @as(u64, @bitCast(e.hi))) continue;
+        const gop = try fi.nan_map.getOrPut(a, @bitCast(e.lo));
+        if (!gop.found_existing) gop.value_ptr.* = &uf.entries[k];
     }
-    if (all_discrete) {
-        for (uf.entries, 0..) |e, k| {
-            if (e.is_other) continue;
-            const gop = try fi.num_map.getOrPut(a, @bitCast(e.lo));
-            if (!gop.found_existing) gop.value_ptr.* = &uf.entries[k];
-        }
-        fi.indexed = true;
-        return;
-    }
-    // A true range is present: sort the non-OTHER entries by (lo,hi) once for an
-    // O(log R) lookup (PERF-fmtrangescan). Empty result → overlap/NaN → linear.
     fi.ranges = try sortedRanges(a, uf.entries);
+    // An all-OTHER/all-missing format has nothing to search but is still served.
+    var n_num: usize = 0;
+    for (uf.entries) |e| {
+        if (!e.is_other and !std.math.isNan(e.lo) and !std.math.isNan(e.hi)) n_num += 1;
+    }
+    fi.indexed = fi.ranges.len == n_num;
 }
 
-/// The non-OTHER entries sorted by (lo,hi) for the binary-search range path — or
-/// an empty slice when the format must keep the linear scan: NaN bounds, or any
-/// OVERLAP (sorted adjacent pair not provably disjoint), where SAS first-match
-/// by definition order is the tie-break a bsearch can't reproduce. When every
-/// adjacent pair is disjoint, at most ONE entry can contain any value, so the
-/// bsearch match is exactly the linear first-match (byte-identical output).
-/// Touching endpoints count as disjoint only when an exclusion flag separates
-/// them (`0-<5` and `<5-10` share no value).
+/// The non-OTHER, non-missing entries sorted by (lo,hi) for the binary-search
+/// path — or an empty slice when the format must keep the linear scan: any
+/// OVERLAP (sorted adjacent pair not provably disjoint; only a CNTLIN= or
+/// catalog format can carry one — PROC FORMAT VALUE rejects it). Touching
+/// endpoints count as disjoint only when an exclusion flag separates them
+/// (`0-<5` and `<5-10` share no value). Missing keys live in `nan_map`.
 fn sortedRanges(a: std.mem.Allocator, entries: []const UserFmtEntry) ![]const UserFmtEntry {
     var n: usize = 0;
-    for (entries) |e| if (!e.is_other) {
-        if (std.math.isNan(e.lo) or std.math.isNan(e.hi)) return &.{}; // unordered bound → linear
+    for (entries) |e| if (!e.is_other and !std.math.isNan(e.lo) and !std.math.isNan(e.hi)) {
         n += 1;
     };
     const s = try a.alloc(UserFmtEntry, n);
     n = 0;
-    for (entries) |e| if (!e.is_other) {
+    for (entries) |e| if (!e.is_other and !std.math.isNan(e.lo) and !std.math.isNan(e.hi)) {
         s[n] = e;
         n += 1;
     };
@@ -272,25 +269,67 @@ fn sortedRanges(a: std.mem.Allocator, entries: []const UserFmtEntry) ![]const Us
     return s;
 }
 
-/// Binary-search the sorted, verified-non-overlapping ranges for the entry whose
-/// [lo,hi] contains `x` (endpoint exclusions honoured); null on no match — the
-/// caller then applies OTHER=/default, exactly like the linear scan. The probe
-/// lands on the LAST entry with lo <= x, the only possible match — except at an
-/// exclusion-split boundary (`0-5` / `5<-10`, x=5) where the LEFT NEIGHBOUR
-/// holds it, so both are probed. Same lo_ok/hi_ok test as the linear scan.
-fn rangeLookup(r: []const UserFmtEntry, x: f64) ?UserFmtEntry {
-    var lo: usize = 0;
-    var hi: usize = r.len;
-    while (lo < hi) {
-        const mid = lo + (hi - lo) / 2;
-        if (r[mid].lo <= x) lo = mid + 1 else hi = mid;
+/// Where `x` sits relative to entry `e` under FUZZ factor `fuzz`: `.eq` a
+/// match, `.lt` left of it, `.gt` right of it. SAS 9.4 widens every range to
+/// [lo-fuzz, hi+fuzz] (computed in floating point, so `value (fuzz=.2) 2=`
+/// matches 2.2) — absolute, not relative to the magnitude, and a negative
+/// FUZZ narrows the range. A `<` exclusion removes ONLY the exact endpoint:
+/// under `0-<0.3` the value 0.3 misses but 0.3+1E-13 (and 0.1+0.2) match
+/// through the fuzz. FUZZ=0 is the exact test.
+fn fuzzCmp(e: UserFmtEntry, x: f64, fuzz: f64) std.math.Order {
+    if (x < e.lo - fuzz) return .lt;
+    if (x > e.hi + fuzz) return .gt;
+    if (e.lo_excl and x == e.lo) return .lt;
+    if (e.hi_excl and x == e.hi) return .gt;
+    return .eq;
+}
+
+/// SAS's lookup over a format's sorted ranges: a closed-interval binary search
+/// (mid = (lo+hi)/2 over [0, n-1]) whose probes use the fuzzed test, returning
+/// the FIRST probed range that matches. When fuzzed ranges overlap (a FUZZ=
+/// wider than half the gap between codes) the winner is the probe order's,
+/// not the nearest or the exact one: `value (fuzz=.2) 1='A' 1.1='B'` shows
+/// 1.1 as A; with codes 1,1.1,…,1.7 the value 1.7 shows as 1.5's label.
+/// Null on no match — the caller then applies OTHER=/default.
+fn rangeLookup(r: []const UserFmtEntry, x: f64, fuzz: f64) ?UserFmtEntry {
+    var lo: isize = 0;
+    var hi: isize = @as(isize, @intCast(r.len)) - 1;
+    while (lo <= hi) {
+        const mid = @divFloor(lo + hi, 2);
+        const e = r[@intCast(mid)];
+        switch (fuzzCmp(e, x, fuzz)) {
+            .eq => return e,
+            .lt => hi = mid - 1,
+            .gt => lo = mid + 1,
+        }
     }
-    var back: usize = 0;
-    while (back < 2 and back < lo) : (back += 1) {
-        const e = r[lo - 1 - back];
-        const lo_ok = if (e.lo_excl) x > e.lo else x >= e.lo;
-        const hi_ok = if (e.hi_excl) x < e.hi else x <= e.hi;
-        if (lo_ok and hi_ok) return e;
+    return null;
+}
+
+/// The numeric entry of format `uf` (catalog slot `i`) that `v` matches, OTHER
+/// excluded — the caller falls back to OTHER=. A numeric MISSING value matches
+/// only its exact missing KEY (bit-equal, so .A finds .A's label and never
+/// .B's — NOTE-sas7bcatspecialmiss); `v == .num` keeps a char value's failed
+/// numeric parse out of the missing path.
+fn numEntryFor(uf: UserFmt, i: usize, v: Value) ?UserFmtEntry {
+    const x = valToNum(v);
+    const fi: ?*const FmtIndex = if (i < fmt_index.len) &fmt_index[i] else null;
+    if (std.math.isNan(x)) {
+        if (v != .num) return null;
+        if (fi) |f| if (f.indexed) return if (f.nan_map.get(@bitCast(x))) |ep| ep.* else null;
+        for (uf.entries) |e| {
+            if (!e.is_other and @as(u64, @bitCast(e.lo)) == @as(u64, @bitCast(x)) and
+                @as(u64, @bitCast(e.hi)) == @as(u64, @bitCast(x))) return e;
+        }
+        return null;
+    }
+    if (fi) |f| if (f.indexed) return rangeLookup(f.ranges, x, uf.fuzz);
+    // Linear fallback (overlapping CNTLIN/catalog ranges, or no index): first
+    // fuzzed match in definition order.
+    // ponytail: SAS rejects overlapping ranges outright; this only keeps such a
+    // control dataset deterministic.
+    for (uf.entries) |e| {
+        if (!e.is_other and !std.math.isNan(e.lo) and !std.math.isNan(e.hi) and fuzzCmp(e, x, uf.fuzz) == .eq) return e;
     }
     return null;
 }
@@ -514,16 +553,10 @@ fn dateDefaultWidth(name: []const u8) usize {
 /// — a named-but-unmatched picture falls through to a raw render (isUserFmtName).
 fn pictureEntryFor(v: Value, spec: Spec) ?UserFmtEntry {
     if (user_catalog.len == 0 or spec.name.len == 0) return null;
-    for (user_catalog) |uf| {
+    for (user_catalog, 0..) |uf, i| {
         if (!uf.is_picture or !eqi(uf.name, spec.name)) continue;
-        const x = valToNum(v);
-        if (std.math.isNan(x)) return null;
-        for (uf.entries) |e| {
-            if (e.is_other) continue;
-            const lo_ok = if (e.lo_excl) x > e.lo else x >= e.lo;
-            const hi_ok = if (e.hi_excl) x < e.hi else x <= e.hi;
-            if (lo_ok and hi_ok) return e;
-        }
+        if (std.math.isNan(valToNum(v))) return null;
+        if (numEntryFor(uf, i, v)) |e| return e; // same fuzzed lookup as VALUE
         for (uf.entries) |e| if (e.is_other) return e;
         return null;
     }
@@ -633,76 +666,43 @@ fn lookupUserFmt(v: Value, spec: Spec) ?UserFmtEntry {
         // through to the default renderers.
         const type_ok = uf.is_char == spec.is_char or (uf.is_char and !spec.is_char and v == .str);
         if (!type_ok or !eqi(uf.name, spec.name)) continue;
+        if (!uf.is_char) {
+            // Numeric: the fuzzed binary search (PERF-fmtrangescan, O(log R)),
+            // or its linear twin; a miss → OTHER-or-null.
+            if (numEntryFor(uf, i, v)) |e| return e;
+            if (i < fmt_index.len and fmt_index[i].indexed) return if (fmt_index[i].other) |op| op.* else null;
+            for (uf.entries) |e| if (e.is_other) return e;
+            return null;
+        }
+        const s = switch (v) {
+            .str => |cs| std.mem.trimEnd(u8, cs, " "),
+            .num => return null, // a `$fmt` on a numeric value: leave to the default
+        };
         // Indexed fast path (PERF-fmtscan): O(1) discrete lookup, precomputed
-        // OTHER. Semantics match the linear scan below exactly — first-match
-        // (getOrPut kept the first duplicate), $fmt-on-numeric → null, miss →
-        // OTHER-or-null, numeric-missing → its exact missing key, else OTHER-or-null.
+        // OTHER. First-match (getOrPut kept the first duplicate), miss →
+        // OTHER-or-null, exactly like the linear scan below. Character keys
+        // match exactly — FUZZ never applies to them.
         if (i < fmt_index.len and fmt_index[i].indexed) {
             const fi = &fmt_index[i];
-            if (uf.is_char) {
-                const s = switch (v) {
-                    .str => |cs| std.mem.trimEnd(u8, cs, " "),
-                    .num => return null,
-                };
-                if (fi.char_map.get(s)) |ep| return ep.*;
-            } else {
-                const x = valToNum(v);
-                // A numeric MISSING value also consults the map: a special-missing
-                // KEY (.A=) is hashed by its NaN bits and matches only that exact
-                // missing (NOTE-sas7bcatspecialmiss). `v == .num` keeps a char
-                // value's failed num parse out of the missing path.
-                if (!std.math.isNan(x) or v == .num) if (fi.num_map.get(@bitCast(x))) |ep| return ep.*;
-            }
+            if (fi.char_map.get(s)) |ep| return ep.*;
             return if (fi.other) |op| op.* else null;
         }
-        // Sorted-range fast path (PERF-fmtrangescan): O(log R) bsearch over the
-        // verified-non-overlapping ranges. Same NaN-skip and OTHER-or-null miss
-        // semantics as the linear scan below.
-        if (i < fmt_index.len and !uf.is_char and fmt_index[i].ranges.len > 0) {
-            const fi = &fmt_index[i];
-            const x = valToNum(v);
-            if (!std.math.isNan(x)) if (rangeLookup(fi.ranges, x)) |e| return e;
-            return if (fi.other) |op| op.* else null;
-        }
-        // ── linear fallback: overlapping-range formats, or index unavailable (OOM) ──
-        if (uf.is_char) {
-            const s = switch (v) {
-                .str => |cs| std.mem.trimEnd(u8, cs, " "),
-                .num => return null, // a `$fmt` on a numeric value: leave to the default
-            };
-            for (uf.entries) |e| {
-                if (e.is_other) continue;
-                const lo = std.mem.trimEnd(u8, e.skey, " ");
-                if (e.skey_hi.len == 0) {
-                    if (std.mem.eql(u8, lo, s)) return e;
-                } else {
-                    // Char range 'A'-'C' (GAP-fmtcharrange): bytewise lexical match
-                    // on the trimmed value (SAS collating order); `<` excludes an
-                    // endpoint exactly like the numeric range path below.
-                    // ponytail: a value with bytes < 0x20 sorts differently than
-                    // SAS blank-padding — control chars never appear in codelists.
-                    const hi = std.mem.trimEnd(u8, e.skey_hi, " ");
-                    const lo_ok = if (e.lo_excl) std.mem.order(u8, s, lo) == .gt else std.mem.order(u8, s, lo) != .lt;
-                    const hi_ok = if (e.hi_excl) std.mem.order(u8, s, hi) == .lt else std.mem.order(u8, s, hi) != .gt;
-                    if (lo_ok and hi_ok) return e;
-                }
-            }
-        } else {
-            const x = valToNum(v);
-            if (std.math.isNan(x)) {
-                // A numeric MISSING value matches an exact missing KEY only
-                // (bit-equal, so .A finds .A's label and never .B's) —
-                // NOTE-sas7bcatspecialmiss. `v == .num` keeps a char value out.
-                if (v == .num) for (uf.entries) |e| {
-                    if (!e.is_other and @as(u64, @bitCast(e.lo)) == @as(u64, @bitCast(x)) and
-                        @as(u64, @bitCast(e.hi)) == @as(u64, @bitCast(x))) return e;
-                };
+        // ── linear fallback: char ranges, or index unavailable (OOM) ──
+        for (uf.entries) |e| {
+            if (e.is_other) continue;
+            const lo = std.mem.trimEnd(u8, e.skey, " ");
+            if (e.skey_hi.len == 0) {
+                if (std.mem.eql(u8, lo, s)) return e;
             } else {
-                for (uf.entries) |e| {
-                    const lo_ok = if (e.lo_excl) x > e.lo else x >= e.lo;
-                    const hi_ok = if (e.hi_excl) x < e.hi else x <= e.hi;
-                    if (!e.is_other and lo_ok and hi_ok) return e;
-                }
+                // Char range 'A'-'C' (GAP-fmtcharrange): bytewise lexical match
+                // on the trimmed value (SAS collating order); `<` excludes an
+                // endpoint exactly like the numeric range path.
+                // ponytail: a value with bytes < 0x20 sorts differently than
+                // SAS blank-padding — control chars never appear in codelists.
+                const hi = std.mem.trimEnd(u8, e.skey_hi, " ");
+                const lo_ok = if (e.lo_excl) std.mem.order(u8, s, lo) == .gt else std.mem.order(u8, s, lo) != .lt;
+                const hi_ok = if (e.hi_excl) std.mem.order(u8, s, hi) == .lt else std.mem.order(u8, s, hi) != .gt;
+                if (lo_ok and hi_ok) return e;
             }
         }
         for (uf.entries) |e| if (e.is_other) return e; // catch-all
@@ -2357,7 +2357,14 @@ fn applyNest(arena: std.mem.Allocator, v: Value, spec_text: []const u8, depth: u
         // NOTE-numfmtdefwidth: numeric twin of the CHAR path above — an unmatched
         // numeric value with no explicit width right-justifies in the format's
         // default (widest-label) width, the same source userFmtDefaultWidth feeds char.
-        .num => renderNum(arena, valToNum(v), if (spec.w == 0) userFmtDefaultWidth(v, spec) else spec.w, spec.d, false, false, false),
+        // The value renders as BESTw. (BUG-fmtfuzz): 0.3 in a 2-column format
+        // is `.3`, not the rounded `0` of a w.0 render.
+        .num => blk: {
+            const x = valToNum(v);
+            const w = if (spec.w == 0) userFmtDefaultWidth(v, spec) else spec.w;
+            if (std.math.isNan(x) or spec.d > 0 or w == 0) break :blk renderNum(arena, x, w, spec.d, false, false, false);
+            break :blk justRight(arena, try bestNumW(arena, x, w), w);
+        },
     };
     // An unrecognized/unsupported format name — fail loud (BUG-unknownfmtsilent),
     // then render a plain fallback so the remaining output still lands.
@@ -6861,6 +6868,72 @@ test "DT-prefixed formats write the date part of a datetime (GAP-dtformats)" {
     try t.expect(!formatErrored());
 }
 
+test "BUG-fmtfuzz: VALUE ranges match within FUZZ (default 1E-12), SAS's binary-search order" {
+    const dec = [_]UserFmtEntry{.{ .lo = 0.3, .hi = 0.3, .label = "x3" }};
+    const lvl = [_]UserFmtEntry{ // given unsorted: the index sorts
+        .{ .lo = 2, .hi = 2, .label = "B" },
+        .{ .lo = 1, .hi = 1, .label = "A" },
+        .{ .lo = 3, .hi = 3, .label = "C" },
+    };
+    const oct = [_]UserFmtEntry{
+        .{ .lo = 1, .hi = 1, .label = "A" },     .{ .lo = 1.1, .hi = 1.1, .label = "B" },
+        .{ .lo = 1.2, .hi = 1.2, .label = "C" }, .{ .lo = 1.3, .hi = 1.3, .label = "D" },
+        .{ .lo = 1.4, .hi = 1.4, .label = "E" }, .{ .lo = 1.5, .hi = 1.5, .label = "F" },
+        .{ .lo = 1.6, .hi = 1.6, .label = "G" }, .{ .lo = 1.7, .hi = 1.7, .label = "H" },
+    };
+    const exa = [_]UserFmtEntry{
+        .{ .lo = 0, .hi = 1, .hi_excl = true, .label = "a" },
+        .{ .lo = 1, .hi = 2, .label = "b" },
+    };
+    const ovl = [_]UserFmtEntry{ // overlapping (CNTLIN shape) → linear, still fuzzed
+        .{ .lo = 0, .hi = 5, .label = "lo" },
+        .{ .lo = 3, .hi = 9, .label = "hi" },
+    };
+    const chr = [_]UserFmtEntry{.{ .skey = "a", .label = "x" }};
+    const cat = [_]UserFmt{
+        .{ .name = "dec", .is_char = false, .entries = &dec },
+        .{ .name = "decz", .is_char = false, .fuzz = 0, .entries = &dec },
+        .{ .name = "lvl", .is_char = false, .fuzz = 0.2, .entries = &lvl },
+        .{ .name = "oct", .is_char = false, .fuzz = 0.2, .entries = &oct },
+        .{ .name = "exa", .is_char = false, .entries = &exa },
+        .{ .name = "ovl", .is_char = false, .entries = &ovl },
+        .{ .name = "chr", .is_char = true, .fuzz = 1, .entries = &chr },
+        .{ .name = "pic", .is_char = false, .is_picture = true, .fuzz = 0.2, .entries = &exa },
+    };
+    setUserFormats(&cat);
+    defer clearUserFormats();
+    const L = struct {
+        fn l(x: f64, name: []const u8) ?[]const u8 {
+            return if (lookupUserFmt(.{ .num = x }, .{ .name = name })) |e| e.label else null;
+        }
+    }.l;
+    var tenth: f64 = 0.1; // runtime: a comptime 0.1 + 0.2 folds to exactly 0.3
+    _ = &tenth;
+    const sum = tenth + 0.2; // 0.30000000000000004
+    try t.expect(sum != 0.3);
+    try t.expectEqualStrings("x3", L(sum, "dec").?);
+    try t.expectEqualStrings("x3", L(0.3 + 9e-13, "dec").?);
+    try t.expect(L(0.3 + 1.1e-12, "dec") == null);
+    try t.expect(L(sum, "decz") == null); // FUZZ=0 is exact
+    try t.expectEqualStrings("B", L(2.2, "lvl").?); // 2+0.2 in floating point
+    try t.expect(L(2.25, "lvl") == null);
+    // closed-interval bsearch probe order, not nearest / exact
+    try t.expectEqualStrings("F", L(1.55, "oct").?);
+    try t.expectEqualStrings("F", L(1.7, "oct").?);
+    try t.expectEqualStrings("D", L(1.45, "oct").?);
+    try t.expectEqualStrings("H", L(1.9, "oct").?);
+    try t.expectEqualStrings("A", L(0.8, "oct").?);
+    // `<` removes only the exact endpoint
+    try t.expectEqualStrings("b", L(1, "exa").?);
+    try t.expectEqualStrings("a", L(1 + 1e-13, "exa").?);
+    try t.expectEqualStrings("lo", L(5 + 1e-13, "ovl").?);
+    // character keys never fuzz
+    try t.expect(lookupUserFmt(.{ .str = "b" }, .{ .name = "chr", .is_char = true }) == null);
+    // PICTURE range selection shares the fuzzed lookup
+    try t.expectEqualStrings("a", pictureEntryFor(.{ .num = -0.15 }, .{ .name = "pic" }).?.label);
+    try t.expectEqualStrings("b", pictureEntryFor(.{ .num = 1 }, .{ .name = "pic" }).?.label);
+}
+
 test "PERF-fmtscan: definition-time index equals the linear scan (discrete, first-match, range fallback)" {
     const num_entries = [_]UserFmtEntry{
         .{ .lo = 1, .hi = 1, .label = "one" },
@@ -6885,8 +6958,9 @@ test "PERF-fmtscan: definition-time index equals the linear scan (discrete, firs
     setUserFormats(&cat);
     defer clearUserFormats();
 
-    // discrete numeric → indexed; first-match on the duplicate; miss & missing → OTHER
-    try t.expect(fmt_index[0].indexed);
+    // duplicate numeric key (CNTLIN-only shape) → overlap → linear scan; first-match
+    // on the duplicate; miss & missing → OTHER
+    try t.expect(!fmt_index[0].indexed);
     try t.expectEqualStrings("one", lookupUserFmt(.{ .num = 1 }, .{ .name = "nf" }).?.label);
     try t.expectEqualStrings("two", lookupUserFmt(.{ .num = 2 }, .{ .name = "nf" }).?.label);
     try t.expectEqualStrings("other-n", lookupUserFmt(.{ .num = 9 }, .{ .name = "nf" }).?.label);
@@ -6898,8 +6972,8 @@ test "PERF-fmtscan: definition-time index equals the linear scan (discrete, firs
     try t.expectEqualStrings("Beta", lookupUserFmt(.{ .str = "B" }, .{ .name = "cf", .is_char = true }).?.label);
     try t.expectEqualStrings("other-c", lookupUserFmt(.{ .str = "Z" }, .{ .name = "cf", .is_char = true }).?.label);
 
-    // range format → NOT indexed; linear fallback still resolves the ranges; no OTHER → null
-    try t.expect(!fmt_index[2].indexed);
+    // non-overlapping range format → the sorted binary-search index; no OTHER → null
+    try t.expect(fmt_index[2].indexed);
     try t.expectEqualStrings("Fail", lookupUserFmt(.{ .num = 30 }, .{ .name = "gf" }).?.label);
     try t.expectEqualStrings("Pass", lookupUserFmt(.{ .num = 75 }, .{ .name = "gf" }).?.label);
     try t.expect(lookupUserFmt(.{ .num = 200 }, .{ .name = "gf" }) == null);
