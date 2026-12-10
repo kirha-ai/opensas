@@ -37,16 +37,6 @@ pub fn main(init: std.process.Init) !void {
     var file: ?[]const u8 = null;
     var graphics_dir: ?[]const u8 = null;
     var sasautos: ?[]const u8 = init.environ_map.get("SASAUTOS");
-    // GAP-printlayout: OPENSAS_PRINT_LAYOUT=sas selects the SAS 9.4 PROC
-    // PRINT column layout (see `sas_print_layout`); any other value is an error.
-    if (init.environ_map.get("OPENSAS_PRINT_LAYOUT")) |v| {
-        if (std.ascii.eqlIgnoreCase(v, "sas")) {
-            sas_print_layout = true;
-        } else if (v.len > 0 and !std.ascii.eqlIgnoreCase(v, "opensas")) {
-            std.debug.print("opensas: OPENSAS_PRINT_LAYOUT must be sas or opensas, not {s}\n", .{v});
-            std.process.exit(1);
-        }
-    }
     var ai: usize = 1;
     while (ai < args.len) : (ai += 1) {
         if (std.mem.eql(u8, args[ai], "--sasautos") and ai + 1 < args.len) {
@@ -4532,8 +4522,8 @@ const Just = enum { left, right };
 var gutter: usize = 3;
 
 /// GAP-printlayout: the SAS 9.4 LISTING layout of PROC PRINT (SAS 9.4 runs on
-/// invented data). Off by default: every PROC PRINT expected output in the
-/// corpus still uses the opensas layout below, and switching moves them all.
+/// invented data). Production always uses the opensas layout below; only
+/// unit tests turn this on, until the corpus goldens are re-derived from SAS.
 ///   - 4 blanks between columns (narrowed, as before, only to fit LINESIZE);
 ///   - each BY group is laid out on its own (widths and decimals per group);
 ///   - a column is as wide as its header or its widest value (totals
@@ -6680,7 +6670,7 @@ fn expectRun(src: []const u8, want: []const u8) !void {
     try std.testing.expectEqualStrings(want, out.items);
 }
 
-test "GAP-printlayout: OPENSAS_PRINT_LAYOUT=sas reproduces SAS 9.4 PROC PRINT listings" {
+test "GAP-printlayout: the SAS layout reproduces SAS 9.4 PROC PRINT listings" {
     // Every line below is the SAS 9.4 listing of the same program on these
     // invented data (blank lines between steps follow the opensas listing).
     sas_print_layout = true;
