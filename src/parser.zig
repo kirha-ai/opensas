@@ -828,7 +828,7 @@ pub const Parser = struct {
                 inf.obs = std.fmt.parseInt(usize, n.text, 10) catch
                     return self.p.diags.fail(error.ParseError, n.line, "INFILE OBS= expects an integer", .{});
             } else if (self.atKw("linesize") or self.atKw("ls")) {
-                // LINESIZE=/LS=n (FEAT-infileobslinesize) — cap each record at n columns.
+                // LINESIZE=/LS=n (FEAT-infileobslinesize) — cap each external record at n columns (DATALINES are read whole).
                 _ = self.p.advance();
                 _ = self.p.eat(.eq);
                 const n = try self.p.expect(.number, "a length after LINESIZE=");

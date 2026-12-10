@@ -716,6 +716,11 @@ const LineSource = struct {
     spec: ast.Infile, // options (dlm/dsd/overflow/end_var…)
     lines: [][]const u8 = &.{}, // records (file content or the datalines block)
     li: LineInputState = .{}, // saved cursor — live in `Executor.li` while current
+    // Which of `lines` were truncated (LRECL=/LINESIZE=), and whether the
+    // record just past an OBS= window was: the step-end "One or more lines
+    // were truncated." NOTE counts only records the step read (noteTruncated).
+    trunc: []const bool = &.{},
+    trunc_next: bool = false,
 };
 
 pub const Executor = struct {
@@ -879,6 +884,10 @@ pub const Executor = struct {
     dl_lines: ?[][]const u8 = null,
     in_items: ?[]const ast.InputItem = null,
     li: LineInputState = .{}, // datalines/infile read cursor (run-time INPUT; PG-atptr)
+    // readInfileLines' per-record truncation flags for the source it just
+    // read (copied into its LineSource).
+    read_trunc: []const bool = &.{},
+    read_trunc_next: bool = false,
     by_vars: ?[]const []const u8 = null, // `by …;` grouping vars (SET input assumed sorted)
     by_desc: []const bool = &.{}, // per-key descending flag, len == by_vars.len (BY DESCENDING, GAP-batch-qa107)
     by_notsorted: bool = false, // BY NOTSORTED: skip the sorted check; groups form on consecutive equal values
@@ -1237,7 +1246,7 @@ pub const Executor = struct {
             if (self.dl_lines != null) {
                 const spec: ast.Infile = .{ .path = "datalines", .inline_data = true };
                 const lines = try self.readInfileLines(spec);
-                try self.sources.append(self.arena, .{ .spec = spec, .lines = lines, .li = .{ .lines = lines } });
+                try self.sources.append(self.arena, .{ .spec = spec, .lines = lines, .li = .{ .lines = lines }, .trunc = self.read_trunc, .trunc_next = self.read_trunc_next });
             }
         } else {
             // The DATALINES device is ONE physical instream — every
@@ -1256,7 +1265,7 @@ pub const Executor = struct {
                     sp.src = dl_dev.?;
                 } else {
                     const lines = try self.readInfileLines(sp.spec);
-                    try self.sources.append(self.arena, .{ .spec = sp.spec, .lines = lines, .li = .{ .lines = lines } });
+                    try self.sources.append(self.arena, .{ .spec = sp.spec, .lines = lines, .li = .{ .lines = lines }, .trunc = self.read_trunc, .trunc_next = self.read_trunc_next });
                     sp.src = self.sources.items.len - 1;
                     if (sp.spec.inline_data) dl_dev = sp.src;
                 }
@@ -1589,6 +1598,7 @@ pub const Executor = struct {
             }
         }
 
+        self.noteTruncated();
         try self.releasePutHold(); // GAP-puttrailingat: the step ends a held line
         // FILE: flush the buffered `put` output to the external file. A
         // print/log keyword destination (GAP-fileprint) writes NO file — its
@@ -4045,6 +4055,9 @@ pub const Executor = struct {
     /// silent 0-obs step (ISS-infilemissing). No Io (unit tests) → no records.
     fn readInfileLines(self: *Executor, inf: ast.Infile) Error![][]const u8 {
         var lines: [][]const u8 = &.{};
+        var trunc: []bool = &.{}; // per record of `lines`: cut to LRECL=
+        self.read_trunc = &.{};
+        self.read_trunc_next = false;
         if (inf.inline_data) {
             // INFILE DATALINES/CARDS: the block is already in dl_lines (set
             // from the `.datalines` stmt); don't read a file.
@@ -4068,7 +4081,7 @@ pub const Executor = struct {
                 var rbuf: [256 * 1024]u8 = undefined; // line buffer: records up to 256 KiB are read whole
                 var fr = file.reader(io_, &rbuf);
                 var list: std.ArrayList([]const u8) = .empty;
-                var truncated = false;
+                var tlist: std.ArrayList(bool) = .empty;
                 // Buffer slices are transient → dupe each record into the arena.
                 // null = EOF; "\n" never yields a phantom trailing "" and a blank
                 // final record survives (no pop needed, unlike splitScalar).
@@ -4085,7 +4098,7 @@ pub const Executor = struct {
                                 return error.ExecError;
                             }
                             try list.append(self.arena, try self.arena.dupe(u8, head[0..lrecl]));
-                            truncated = true;
+                            try tlist.append(self.arena, true);
                             _ = fr.interface.discardDelimiterInclusive('\n') catch |e| switch (e) {
                                 error.EndOfStream => {},
                                 error.ReadFailed => {
@@ -4101,17 +4114,15 @@ pub const Executor = struct {
                         },
                     } orelse break;
                     var rec = std.mem.trimEnd(u8, ln, "\r");
-                    if (rec.len > lrecl) {
-                        rec = rec[0..lrecl];
-                        truncated = true;
-                    }
+                    const cut = rec.len > lrecl;
+                    if (cut) rec = rec[0..lrecl];
                     try list.append(self.arena, try self.arena.dupe(u8, rec));
+                    try tlist.append(self.arena, cut);
                 }
-                // ponytail: the whole file is read up front, so a truncated
-                // record the step never reaches (OBS=, STOP) still draws the
-                // NOTE that SAS prints only for records it read.
-                if (truncated) self.diags.report(.note, 0, "One or more lines were truncated.", .{}) catch {};
+                // The truncation NOTE waits for the step's end: SAS prints it
+                // only when a truncated record was read (noteTruncated).
                 lines = list.items;
+                trunc = tlist.items;
             } else {
                 // AUDIT-errhaltclass: HALT, matching the two sibling arms just
                 // above (StreamTooLong / ReadFailed) — three error arms in one
@@ -4185,17 +4196,56 @@ pub const Executor = struct {
         const eff_obs: ?usize = inf.obs orelse
             (if (io.global_obs != std.math.maxInt(usize)) io.global_obs else null);
         const skip = if (eff_firstobs > 0) eff_firstobs - 1 else 0;
+        if (trunc.len != lines.len) { // instream data: no LRECL cut
+            trunc = try self.arena.alloc(bool, lines.len);
+            @memset(trunc, false);
+        }
         lines = if (skip < lines.len) lines[skip..] else &.{};
+        trunc = if (skip < trunc.len) trunc[skip..] else &.{};
         if (eff_obs) |ob| {
             const take = if (ob > skip) ob - skip else 0;
-            lines = if (take < lines.len) lines[0..take] else lines;
+            if (take < lines.len) {
+                // Hitting the OBS= limit still fetches the next record, so its
+                // truncation counts once the step reads to the end (SAS 9.4).
+                self.read_trunc_next = trunc[take] or
+                    (if (inf.linesize) |ls| !inf.inline_data and lines[take].len > ls else false);
+                lines = lines[0..take];
+                trunc = trunc[0..take];
+            }
         }
-        if (inf.linesize) |ls| {
+        if (inf.linesize) |ls| if (!inf.inline_data) {
+            // LINESIZE= cuts an external record like LRECL= does — same NOTE.
+            // SAS 9.4 ignores it for DATALINES/CARDS: the card image is read
+            // whole and no NOTE is written.
             const capped = try self.arena.alloc([]const u8, lines.len);
-            for (lines, 0..) |ln, i| capped[i] = ln[0..@min(ln.len, ls)];
+            for (lines, 0..) |ln, i| {
+                capped[i] = ln[0..@min(ln.len, ls)];
+                if (ln.len > ls) trunc[i] = true;
+            }
             lines = capped;
-        }
+        };
+        self.read_trunc = trunc;
         return lines;
+    }
+
+    /// SAS 9.4's "One or more lines were truncated." NOTE, once per INFILE
+    /// source, only when the step READ a record that LRECL=/LINESIZE= cut:
+    /// every record before the cursor, the held one, and — when an INPUT ran
+    /// into the end of an OBS= window — the record just past it, which SAS
+    /// fetches before stopping. A truncated record that FIRSTOBS= skips, or
+    /// that a STOP keeps the step from reaching, draws no NOTE.
+    /// ponytail: the .lines driver detects the end at the top of an iteration,
+    /// so a STOP placed before the INPUT of the iteration that would hit the
+    /// OBS= end still counts the record past the window.
+    fn noteTruncated(self: *Executor) void {
+        for (self.sources.items, 0..) |src, i| {
+            const li = if (self.cur_src != null and self.cur_src.? == i) self.li else src.li;
+            const held = li.hold_iter or li.hold_across;
+            const upto = @min(src.trunc.len, li.cur + @intFromBool(held));
+            const hit = std.mem.indexOfScalar(bool, src.trunc[0..upto], true) != null or
+                (li.eof and src.trunc_next);
+            if (hit) self.diags.report(.note, 0, "One or more lines were truncated.", .{}) catch {};
+        }
     }
 
     /// Make sources[idx] the current line source (BUG-multiinfilelastwins):
@@ -12196,7 +12246,7 @@ test "REVERT-infileendmultirec: INFILE END= over DATALINES never reaches 1 (0,0,
     try t.expect(!diagsHave(&f.diags, "uninitialized"));
 }
 
-test "FEAT-infileobslinesize: OBS= caps the records read; LINESIZE= truncates each record" {
+test "FEAT-infileobslinesize: OBS= caps the records read; LINESIZE= leaves DATALINES whole" {
     var f = fixture();
     defer f.deinit();
     f.prime();
@@ -12217,8 +12267,8 @@ test "FEAT-infileobslinesize: OBS= caps the records read; LINESIZE= truncates ea
     try t.expectEqual(@as(f64, 10), out.row(0)[xi].num);
     try t.expectEqual(@as(f64, 20), out.row(1)[xi].num);
 
-    // LINESIZE=10 (the SAS minimum) truncates a longer record: columns past 10
-    // are not available to INPUT.
+    // LINESIZE= does not apply to DATALINES (SAS 9.4 reads the whole card
+    // image; external files are cut — see the BUG-pathnamefileref NOTE test).
     var f2 = fixture();
     defer f2.deinit();
     f2.prime();
@@ -12235,7 +12285,7 @@ test "FEAT-infileobslinesize: OBS= caps the records read; LINESIZE= truncates ea
     try x2.run(&cprog, &out2);
     try t.expectEqual(@as(usize, 1), out2.rowCount());
     try t.expectEqualStrings("aaaaa", out2.row(0)[out2.indexOf("r").?].str);
-    try t.expectEqualStrings("bbbb", out2.row(0)[out2.indexOf("s").?].str); // columns 7-10 only
+    try t.expectEqualStrings("bbbbbbbb", out2.row(0)[out2.indexOf("s").?].str); // not cut at column 10
 }
 
 test "BUG-multiinfilelastwins: two INFILEs keep independent cursors; EOF on the first stops the step (Language Reference: Concepts Table 20.4 row 5)" {
@@ -12335,6 +12385,39 @@ test "BUG-infilelrecl: the default LRECL 32767 truncates (even past the line buf
     var out2 = Dataset.init(g.a(), "work.lr2");
     try t.expectError(error.ExecError, y.run(&prog2, &out2));
     try t.expect(diagsHave(&g.diags, "exceeds the maximum allowable length for an _INFILE_"));
+}
+
+test "BUG-pathnamefileref: the truncation NOTE counts only records the step read (SAS 9.4)" {
+    const io_ = std.Io.Threaded.global_single_threaded.io();
+    const r3 = "/tmp/opensas_truncnote_r3.txt"; // the LAST record is long
+    const r2 = "/tmp/opensas_truncnote_r2.txt"; // the MIDDLE record is long
+    try Io.Dir.cwd().writeFile(io_, .{ .sub_path = r3, .data = "aa\nbb\ncccccccccccccccc\n" });
+    defer Io.Dir.cwd().deleteFile(io_, r3) catch {};
+    try Io.Dir.cwd().writeFile(io_, .{ .sub_path = r2, .data = "aa\ncccccccccccccccc\nbb\n" });
+    defer Io.Dir.cwd().deleteFile(io_, r2) catch {};
+    const Case = struct { inf: ast.Infile, stop: bool = false, note: bool };
+    const cases = [_]Case{
+        .{ .inf = .{ .path = r3, .lrecl = 5 }, .note = true }, // read to the end
+        .{ .inf = .{ .path = r3, .lrecl = 5, .obs = 2 }, .note = true }, // OBS= end fetches record 3
+        .{ .inf = .{ .path = r3, .lrecl = 5, .obs = 1 }, .note = false }, // …record 2 is short
+        .{ .inf = .{ .path = r2, .lrecl = 5, .obs = 1 }, .note = true }, // …record 2 is long
+        .{ .inf = .{ .path = r2, .lrecl = 5, .firstobs = 3 }, .note = false }, // skipped
+        .{ .inf = .{ .path = r2, .lrecl = 5 }, .stop = true, .note = false }, // STOP after record 1
+        .{ .inf = .{ .path = r3, .linesize = 10 }, .note = true }, // LINESIZE= cuts too
+    };
+    for (cases) |c| {
+        var f = fixture();
+        defer f.deinit();
+        f.prime();
+        var x = f.exec();
+        x.io = io_;
+        const items = [_]ast.InputItem{.{ .name = "w", .type = .char }};
+        const with_stop = [_]ast.Stmt{ .{ .infile = c.inf }, .{ .input = &items }, .stop };
+        const plain = [_]ast.Stmt{ .{ .infile = c.inf }, .{ .input = &items } };
+        var out = Dataset.init(f.a(), "work.tn");
+        try x.run(if (c.stop) &with_stop else &plain, &out);
+        try t.expectEqual(c.note, diagsNote(&f.diags, "One or more lines were truncated."));
+    }
 }
 
 test "BUG-multiinfilelastwins: two `infile datalines` share ONE instream cursor — no rewind (Language Reference: Concepts Table 21.5 row 10)" {
