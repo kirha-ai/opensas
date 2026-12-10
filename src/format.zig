@@ -7018,8 +7018,8 @@ test "BUG-fmtfuzz: VALUE ranges match within FUZZ (default 1E-12), SAS's binary-
     // character keys never fuzz
     try t.expect(lookupUserFmt(.{ .str = "b" }, .{ .name = "chr", .is_char = true }) == null);
     // PICTURE range selection shares the fuzzed lookup
-    try t.expectEqualStrings("a", pictureEntryFor(.{ .num = -0.15 }, .{ .name = "pic" }).?.label);
-    try t.expectEqualStrings("b", pictureEntryFor(.{ .num = 1 }, .{ .name = "pic" }).?.label);
+    try t.expectEqualStrings("a", pictureEntryFor(.{ .num = -0.15 }, .{ .name = "pic" }).?.e.label);
+    try t.expectEqualStrings("b", pictureEntryFor(.{ .num = 1 }, .{ .name = "pic" }).?.e.label);
 }
 
 test "PERF-fmtscan: definition-time index equals the linear scan (discrete, first-match, range fallback)" {
