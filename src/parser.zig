@@ -1839,8 +1839,11 @@ pub const Parser = struct {
         // the dimension; the optional initial-value `(…)` list comes AFTER the element
         // list, so position disambiguates them (BUG-arrayparendim; real SDTM macro
         // libraries use `array bits (&n) &varlist;`).
-        const paren_dim = self.p.eat(.lparen);
-        if (!paren_dim) _ = try self.p.expect(.lbrace, "'{{' array dimension");
+        // No dimension at all (`array q k1-k3;`, `array s $ g;`): the members
+        // set the size, as `{*}` (SAS 9.4 run: dim(q) is 3).
+        const no_dim = !self.p.check(.lparen) and !self.p.check(.lbrace);
+        const paren_dim = !no_dim and self.p.eat(.lparen);
+        if (!paren_dim and !no_dim) _ = try self.p.expect(.lbrace, "'{{' array dimension");
         // GAP-multidimarray: one or more comma-separated dimensions, each `n` or
         // `lo:hi` (ARRAY-lobound-impl per dimension). SAS 9.4: "the number of
         // elements is the product of the dimensions." `dims` records each lo/size
@@ -1848,7 +1851,8 @@ pub const Parser = struct {
         // auto-generation. A single `*` (1-D only) infers its size from the members.
         var dims_list: std.ArrayList(pe.ArrayDim) = .empty;
         const dim_line = self.p.peek().line;
-        while (true) {
+        if (no_dim) try dims_list.append(self.p.arena, .{ .lo = 1, .size = 0 });
+        while (!no_dim) {
             // A bound may be NEGATIVE (`array x[-3:3]`, GAP-arraybounds-batch): a
             // leading `.minus` belongs to the bound, not to a range operator.
             const neg = self.p.eat(.minus);
@@ -1879,7 +1883,7 @@ pub const Parser = struct {
         }
         if (paren_dim)
             _ = try self.p.expect(.rparen, "')' after array dimension")
-        else
+        else if (!no_dim)
             _ = try self.p.expect(.rbrace, "'}}' after array dimension");
 
         // An inferred (`*`) size needs the member list to resolve — only makes sense
@@ -3552,7 +3556,8 @@ pub fn expandProcNumberedRanges(a: std.mem.Allocator, diags: *diag.Diagnostics, 
                 }
                 var names: std.ArrayList([]const u8) = .empty;
                 try expandRange(a, &names, first, last);
-                for (names.items) |nm| try out.append(a, .{ .tag = .name, .text = nm, .line = t.line, .col = t.col });
+                for (names.items, 0..) |nm, k|
+                    try out.append(a, .{ .tag = .name, .text = nm, .line = t.line, .col = t.col, .range_inner = k > 0 and k + 1 < names.items.len });
                 changed = true;
                 i += 2;
                 continue;

@@ -72,6 +72,9 @@ pub const Token = struct {
     /// 1-based column of the token's first byte in the lexed text (0 when a
     /// token is synthesized). PROC NLIN prints it in its missing-values NOTE.
     col: usize = 0,
+    /// A name a procedure numbered range (`k1-k5`) expanded to that is not
+    /// one of its endpoints: SAS checks only the endpoints for existence.
+    range_inner: bool = false,
 };
 
 /// Tokenize `src` into an arena-allocated slice that always ends with `.eof`

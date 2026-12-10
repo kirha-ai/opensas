@@ -2446,8 +2446,9 @@ fn applyNest(arena: std.mem.Allocator, v: Value, spec_text: []const u8, depth: u
     if (eqi(spec.name, "fract")) return renderFract(arena, valToNum(v), spec.w);
     if (eqi(spec.name, "d")) return renderD(arena, valToNum(v), spec.w, spec.d);
     const dollar = eqi(spec.name, "dollar");
-    if (isKnownNumFmt(spec.name)) // plain w.d, COMMA, DOLLAR, or a recognized numeric name
-        return renderNum(arena, valToNum(v), spec.w, spec.d, dollar or eqi(spec.name, "comma"), dollar, false);
+    if (dollar or eqi(spec.name, "comma")) return renderCommaDollar(arena, valToNum(v), spec.w, spec.d, dollar);
+    if (isKnownNumFmt(spec.name)) // plain w.d or a recognized numeric name
+        return renderNum(arena, valToNum(v), spec.w, spec.d, false, false, false);
     // A DEFINED user VALUE format whose value matched no range (and had no OTHER=)
     // is NOT unknown — SAS renders the raw value with no error (BUG-formatexclrange).
     if (isUserFmtName(v, spec)) return switch (v) {
@@ -2632,6 +2633,25 @@ fn renderNum(arena: std.mem.Allocator, x: f64, w: usize, d_in: usize, commas: bo
     const best = try bestNumW(arena, x, w); // BESTw / Ew notation sized to the field
     if (fits(best.len, w)) return finish(arena, best, w, zero);
     return stars(arena, w); // nothing fits → all asterisks (SAS)
+}
+
+/// COMMAw.d / DOLLARw.d (SAS 9.4 runs over widths 5-12): the grouped form
+/// with all `d` decimals (DOLLAR: `$` before the sign, `$-1,234.50`); when it
+/// does not fit, DOLLAR tries `$` without grouping, still with all `d`
+/// decimals; then the value is written as plain `w.d` (fewer decimals, then
+/// E notation): `comma6.2` of 1234.5 is `1234.5`, `dollar7.2` is `1234.50`,
+/// `dollar8.2` is `$1234.50`, `comma12.3` of 123456789 is `123456789.00`.
+fn renderCommaDollar(arena: std.mem.Allocator, x: f64, w: usize, d_in: usize, dollar: bool) Error![]const u8 {
+    if (std.math.isNan(x)) return renderNum(arena, x, w, d_in, true, dollar, false);
+    const d = @min(d_in, 15);
+    const forms = [_]bool{ true, false };
+    for (forms) |commas| {
+        if (!commas and !dollar) break;
+        const body = (try buildFixed(arena, x, d, commas, false)) orelse break;
+        const full = if (dollar) try std.fmt.allocPrint(arena, "${s}", .{body}) else body;
+        if (w == 0 or full.len <= w) return justRight(arena, full, w);
+    }
+    return renderNum(arena, x, w, d, false, false, false);
 }
 
 /// The fixed `w.d` body (sign, optional `$`, grouped/plain integer, `.` + `d`
