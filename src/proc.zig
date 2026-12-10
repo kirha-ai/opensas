@@ -18378,12 +18378,12 @@ test "proc report: DEFINE options — GROUP DESC / ORDER=FREQ / NOPRINT + fail-l
         try runReport(cx, &out, toks);
         try t.expectEqualStrings("g     v\n\nC    11\nB     9\nA     1\n", out.items);
     }
-    // F3 ORDER=FREQ: descending group frequency B(3),C(2),A(1).
+    // F3 ORDER=FREQ: ascending group frequency A(1),C(2),B(3) (SAS 9.4 run).
     {
         var out: std.ArrayList(u8) = .empty;
         const toks = try lex.tokenize(a, "proc report data=d nowd; column g v; define g / group order=freq; define v / analysis sum; run;", &diags);
         try runReport(cx, &out, toks);
-        try t.expectEqualStrings("g     v\n\nB     9\nC    11\nA     1\n", out.items);
+        try t.expectEqualStrings("g     v\n\nA     1\nC    11\nB     9\n", out.items);
     }
     // F4 NOPRINT: v is summed for grouping but its column is omitted.
     {
