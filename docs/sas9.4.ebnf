@@ -140,10 +140,12 @@ filename_stmt  = "FILENAME" fileref [ device ] [ quoted_path ]
                  honored — a later INFILE/FILE naming the fileref resolves the path
                  (fixture filename_infile, GAP-filenameref); a device other than
                  DISK fails loud; forms with no path stay accepted-inert. Trailing
-                 name=value options (GAP-filenameopt): LRECL= / TERMSTR=CRLF|CR|
-                 LF|NL / RECFM=V accepted inert — the full-line reader splits on
-                 \n and trims \r, observing none of them (GH#64 ISS-infilelrecl
-                 reasoning); RECFM=<fixed-length> and any unknown option FAIL
+                 name=value options (GAP-filenameopt): LRECL= honored — the
+                 record length a FILE wraps at and an INFILE truncates to
+                 (BUG-infilelrecl, fixture infile_lrecl), also on FILENAME TEMP;
+                 TERMSTR=CRLF|CR|LF|NL / RECFM=V accepted inert — the reader
+                 splits on \n and trims \r, observing none of them;
+                 RECFM=<fixed-length> and any unknown option FAIL
                  LOUD naming it (captured-diagnostics test in src/main.zig).
                  Fixture global_stmt_opts. POSITION: valid mid-step too —
                  main.segments hoists it out of a DATA/PROC step and EXECUTES it
@@ -182,7 +184,8 @@ missing_stmt   = "MISSING" letter { letter } ";" ;
 options_stmt   = "OPTIONS" { name [ "=" value ] } ";" ;           (* opensas *)
                  (* honored: FMERR/NOFMERR, NOTES/NONOTES, YEARCUTOFF=, OBS=/FIRSTOBS=
                    (global read bound — fixture global_obs_firstobs, BUG-globalobs),
-                   MISSING=, DKRICOND=/DKROCOND=,
+                   MISSING=, DKRICOND=/DKROCOND=, LRECL= (1-32767, the default
+                   external record length — fixture infile_lrecl),
                    BYLINE/NOBYLINE, VALIDVARNAME=; numeric LINESIZE=/PAGESIZE=
                    (LS=/PS=) and PAGESIZE=MIN/MAX are captured for unpaginated
                    listings; a ~70-name allowlist of genuinely
@@ -417,19 +420,20 @@ infile_option  = "DLM" "=" value | "DELIMITER" "=" value | "DSD"   (* opensas: h
                | "STOPOVER"                                     (* opensas: honored — a short
                  record is a LOUD data error, rc 1 (fixture infile_stopover,
                  GAP-inputlow-tick287 F12) *)
-               | "LRECL" "=" number                            (* accepted-INERT: records
-                 are read whole, so logical record length has no runtime effect
-                 (ISS-infilelrecl; fixture infile_lrecl pins the parse).
-                 Accepted-inert → NOT marked (the include_option convention) *)
-               | "NOPAD"                                        (* accepted-inert: the
-                 documented DEFAULT of the PAD|NOPAD entry (printed p.135) —
-                 opensas never pads, so the option asks for exactly what happens
-                 (D-018). Accepted-inert → NOT marked *)
-               | "PAD" | "DLMSTR" "=" value                    (* documented but NOT
-                 implemented (printed p.135 / p.128) — NAMED gaps, rc 2
-                 (GAP-ebnfholes-tick356, split off the rc-1 typo catch-all;
-                 fixtures rc_infile_pad, infile_pad_failsloud, rc_infile_dlmstr).
-                 NOT marked *)
+               | "LRECL" "=" number                            (* opensas: honored — an
+                 external record longer than n is truncated to n (default: the
+                 FILENAME LRECL=, else OPTIONS LRECL=, 32767), with the NOTE "One
+                 or more lines were truncated."; an error on instream data
+                 (BUG-infilelrecl, fixture infile_lrecl) *)
+               | "PAD" | "NOPAD"                                (* opensas: honored — PAD
+                 reads an external record blank-padded to the LRECL; NOPAD is the
+                 default (BUG-infilelrecl, fixture infile_lrecl) *)
+               | "LENGTH" "=" name                              (* opensas: honored — temp
+                 var, the length of the record INPUT last read; retained, 0 before
+                 the first INPUT (BUG-infilelrecl, fixture infile_lrecl) *)
+               | "DLMSTR" "=" value                             (* documented but NOT
+                 implemented (printed p.128) — NAMED gap, rc 2
+                 (GAP-ebnfholes-tick356, fixture rc_infile_dlmstr). NOT marked *)
                | "UNBUFFERED" | "UNBUF"                         (* documented (printed
                  p.138) but NOT implemented — named gap, rc 2 (GAP-infileoptrc,
                  fixture rc_infile_unbuffered). NOT marked *)
@@ -504,7 +508,7 @@ file_option    = "DLM" "=" value | "DELIMITER" "=" value | "DSD"   (* opensas: h
                  DLM= sets the PUT list separator and DSD quotes values
                  (file_dlm_dsd, BUG-fileopts) *)
                | "LRECL" "=" number                              (* opensas: external
-                 files only — the line length PUT wraps at (default 32767; also
+                 files only — the line length PUT wraps at (default OPTIONS LRECL=, 32767; also
                  taken from FILENAME LRECL=) (put_linesize) *)
                | "MOD" | "PRINT" | "FOOTNOTES" | "NOFOOTNOTES"     (* documented FILE
                  options (Statements: FILE — MOD appends to an existing file,

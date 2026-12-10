@@ -751,6 +751,9 @@ pub const Parser = struct {
         return self.p.diags.fail(error.ParseError, opt_tok.line, "attrib {s}=: '{s}' is not a {s} specification (a {s} name needs its trailing '.', e.g. {s}.)", .{ opt, self.p.peek().text, opt, opt, self.p.peek().text });
     }
 
+    /// The largest INFILE LRECL= SAS accepts (1 GiB - 1).
+    const max_infile_lrecl: usize = 1073741823;
+
     /// `infile "path" [DLM=|DELIMITER= "x"] [DSD] [FIRSTOBS=n];` — external text
     /// input. DSD with no DLM defaults the delimiter to a comma.
     fn parseInfile(self: *Parser) Error!ast.Stmt {
@@ -785,12 +788,21 @@ pub const Parser = struct {
                 _ = self.p.eat(.eq);
                 if (self.p.check(.number)) inf.firstobs = std.fmt.parseInt(usize, self.p.advance().text, 10) catch 1;
             } else if (self.atKw("lrecl")) {
-                // ponytail: accept-and-ignore — we read full lines, so logical
-                // record length has no runtime effect. Consume the value so it
-                // doesn't hit the fail-loud else (ISS-infilelrecl).
+                // LRECL=n: an external record longer than n is truncated to n
+                // (exec readInfileLines). Instream data has no record length to
+                // set — SAS rejects the option there before the step runs.
+                const kw = self.p.advance();
+                if (inf.inline_data) return self.p.diags.fail(error.ParseError, kw.line, "Invalid context (INFILE CARDS) for option name LRECL.", .{});
+                _ = try self.p.expect(.eq, "'=' after INFILE LRECL");
+                const n = try self.p.expect(.number, "a length after INFILE LRECL=");
+                const v = std.fmt.parseInt(usize, n.text, 10) catch 0;
+                if (v == 0 or v > max_infile_lrecl) return self.p.diags.fail(error.ParseError, n.line, "Invalid value for the LRECL option.", .{});
+                inf.lrecl = v;
+            } else if (self.atKw("length")) {
+                // LENGTH=variable: the length of the record INPUT last read.
                 _ = self.p.advance();
-                _ = self.p.eat(.eq);
-                if (self.p.check(.number)) _ = self.p.advance();
+                _ = try self.p.expect(.eq, "'=' after INFILE LENGTH");
+                inf.length_var = (try self.p.expect(.name, "a variable name after LENGTH=")).text;
             } else if (self.atKw("flowover")) {
                 _ = self.p.advance();
                 inf.overflow = .flowover;
@@ -842,37 +854,21 @@ pub const Parser = struct {
                 // unimplemented → same gap class as EOF= above, same split
                 // off the rc-1 typo catch-all. Same ERROR text; only rc moves.
                 return failGap(self.p.diags, self.p.peek().line, "INFILE option {s} is not supported", .{self.p.peek().text});
-            } else if (self.atKw("nopad")) {
-                // NOPAD is the documented DEFAULT of the same PAD|NOPAD entry
-                // (printed p.135) — accept-and-ignore is truthful here, not a
-                // silent no-op: opensas never pads, so the option asks for
-                // exactly what happens (D-018: the split must be right in both
-                // directions; leaving the default at typo-rc would be the
-                // mirror-image error).
+            } else if (self.atKw("nopad") or self.atKw("pad")) {
+                // PAD|NOPAD (printed p.135; NOPAD is the default): PAD reads an
+                // external record shorter than the LRECL as blank-padded to it.
+                // Instream records are 80-column card images either way.
+                inf.pad = self.atKw("pad");
                 _ = self.p.advance();
-            } else if (self.atKw("pad") or self.atKw("dlmstr")) {
-                // GAP-ebnfholes-tick356: PAD (printed p.135, marker "=== pdf
-                // 146 ===") and DLMSTR= (printed p.128, marker "=== pdf 139
-                // ===", self-confirmed "DLMSTR= on page 128") are DOCUMENTED
-                // INFILE options opensas has not implemented → gap rc 2
-                // (D-009), split off the rc-1 typo catch-all below.
-                // PAD deliberately stays loud rather than accept-and-ignore:
-                // it pads short records to LRECL=, and LRECL= is a no-op here,
-                // so there is nothing to pad TO (BUG-infilepadinert — loud
-                // beats lying). Same ERROR text on both arms; only rc moves.
+            } else if (self.atKw("dlmstr")) {
+                // GAP-ebnfholes-tick356: DLMSTR= (printed p.128) is a DOCUMENTED
+                // INFILE option opensas has not implemented → gap rc 2 (D-009),
+                // split off the rc-1 typo catch-all below.
                 return failGap(self.p.diags, self.p.peek().line, "INFILE option {s} is not supported", .{self.p.peek().text});
             } else {
                 // House rule: an unrecognized INFILE option must FAIL LOUD, never a
                 // silent no-op — a swallowed record-boundary option (e.g. MISSOVER)
                 // silently corrupts data (BUG-infilemissover).
-                // BUG-infilepadinert: PAD used to take this loud path too — it was
-                // once parsed, stored, and never read, the lone silent hole in
-                // this wall (D-002); it is now the NAMED failGap arm above (rc 2),
-                // still loud, because it pads short records out to LRECL= and
-                // LRECL= is a documented accept-and-ignore no-op
-                // (ISS-infilelrecl), so there is nothing to pad TO until that
-                // lands — loud beats lying. (ast.Infile.pad is now vestigial;
-                // ast.zig is another dev's file.)
                 const opt = self.p.peek();
                 return self.p.diags.fail(error.ParseError, opt.line, "INFILE option {s} is not supported", .{opt.text});
             }
@@ -4165,10 +4161,15 @@ test "infile: record-boundary options parse; an unknown option fails loud (BUG-i
 
     // an unrecognized INFILE option is a hard error, not a silent no-op.
     try testing.expectError(error.ParseError, prog(a, &diags, "infile datalines wombat;"));
-    // BUG-infilepadinert: PAD was accepted and never read — a silent no-op, the
-    // one hole in the fail-loud wall (D-002). It pads to LRECL=, which is itself
-    // inert (ISS-infilelrecl), so loud-unsupported is the honest behavior.
-    try testing.expectError(error.ParseError, prog(a, &diags, "infile datalines pad;"));
+    // PAD / LRECL= / LENGTH= parse into the spec; LRECL= on instream data and
+    // a zero LRECL are errors, as in SAS.
+    const q = try prog(a, &diags, "infile \"/tmp/x.dat\" lrecl=5 pad length=len;\ninfile \"/tmp/x.dat\" nopad;");
+    try testing.expectEqual(@as(?usize, 5), q[0].infile.lrecl);
+    try testing.expect(q[0].infile.pad and !q[1].infile.pad);
+    try testing.expectEqualStrings("len", q[0].infile.length_var.?);
+    try testing.expectError(error.ParseError, prog(a, &diags, "infile datalines lrecl=4;"));
+    try testing.expectError(error.ParseError, prog(a, &diags, "infile \"/tmp/x.dat\" lrecl=0;"));
+    try testing.expectError(error.ParseError, prog(a, &diags, "infile \"/tmp/x.dat\" length=;"));
 }
 
 test "infile: END=name parses; END with no name fails loud (FEAT-infileend)" {
@@ -5040,12 +5041,8 @@ test "D-009: a recognized-but-unsupported syntax gap exits 2, a real syntax erro
         // the leftover of that landing, now pinned at the same rc 2.
         "infile \"f\" eov=v;", // INFILE EOV=variable
         "infile datalines eov=v;", // instream spelling
-        // GAP-ebnfholes-tick356: PAD (printed p.135, marker "=== pdf 146 ===")
-        // and DLMSTR= (printed p.128, marker "=== pdf 139 ===") — documented,
-        // unimplemented, same split off the catch-all. NOPAD, the documented
-        // DEFAULT of the same entry, is accepted-inert (pinned below at rc 0).
-        "infile \"f\" pad;", // INFILE PAD
-        "infile datalines pad;", // instream spelling
+        // GAP-ebnfholes-tick356: DLMSTR= (printed p.128, marker "=== pdf 139
+        // ===") — documented, unimplemented, same split off the catch-all.
         "infile \"f\" dlmstr='~!';", // INFILE DLMSTR= (multi-char delimiter)
         "infile datalines dlmstr='~!';", // instream spelling
     };

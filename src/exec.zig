@@ -1116,6 +1116,7 @@ pub const Executor = struct {
         // referenced" WARNING plus an uninitialized NOTE (BUG-multiinfilelastwins).
         for (self.infile_specs.items) |sp| {
             if (sp.spec.end_var) |ev| _ = try self.pdv.define(ev, .num);
+            if (sp.spec.length_var) |lv| _ = try self.pdv.define(lv, .num);
         }
 
         // SAS builds the WHOLE PDV at compile time: every variable a statement
@@ -1303,6 +1304,9 @@ pub const Executor = struct {
         for (self.last_names) |nm| try self.keepReadFlag(nm);
         if (self.set_end_var) |ev| try self.keepReadFlag(ev);
         for (self.extra_end_vars.items) |ev| try self.keepReadFlag(ev);
+        // INFILE LENGTH= likewise: 0 until the first INPUT, then the last
+        // record's length carried into the next iteration (SAS 9.4).
+        for (self.infile_specs.items) |sp| if (sp.spec.length_var) |lv| try self.keepReadFlag(lv);
         switch (driver) {
             .sets => |*sd| for (sd.in_vars) |iv| {
                 if (iv) |v| try self.keepReadFlag(v);
@@ -1813,6 +1817,7 @@ pub const Executor = struct {
                 .infile => |inf| {
                     try self.infile_specs.append(self.arena, .{ .stmt = s, .spec = inf });
                     if (inf.end_var) |ev| try self.drops.append(self.arena, ev); // END= var is temporary, like SET end= (FEAT-infileend)
+                    if (inf.length_var) |lv| try self.drops.append(self.arena, lv); // LENGTH= var is temporary too
                 },
                 .file => |f| self.file = f,
                 .format => |items| for (items) |it| {
@@ -2312,7 +2317,10 @@ pub const Executor = struct {
     fn isFlagVar(self: *Executor, name: []const u8) bool {
         for (self.uninit_exempt.items) |n| if (eqi(n, name)) return true;
         if (self.set_end_var) |e| if (eqi(e, name)) return true;
-        for (self.infile_specs.items) |sp| if (sp.spec.end_var) |e| if (eqi(e, name)) return true;
+        for (self.infile_specs.items) |sp| {
+            if (sp.spec.end_var) |e| if (eqi(e, name)) return true;
+            if (sp.spec.length_var) |e| if (eqi(e, name)) return true;
+        }
         for (self.extra_sets.items) |es| if (es.end_var) |e| if (eqi(e, name)) return true;
         return false;
     }
@@ -3404,9 +3412,17 @@ pub const Executor = struct {
         const patched = try self.patchInformats(items);
         const hold = inputHold(patched);
         // STAT-INPUT-001: DATALINES/CARDS records read as 80-column card images.
-        io.card_image = if (self.infile) |inf| inf.inline_data else true;
-        if (io.card_image) try io.setCardBlock(self.arena, full);
-        defer io.card_image = false;
+        // INFILE PAD reads an external record as a blank-padded image of its
+        // LRECL — the same fixed-width reading rules as an instream card.
+        const instream = if (self.infile) |inf| inf.inline_data else true;
+        const pad = if (self.infile) |inf| !inf.inline_data and inf.pad else false;
+        io.card_image = instream or pad;
+        io.pad_len = if (pad) self.infile.?.lrecl orelse io.global_lrecl else 0;
+        if (instream) try io.setCardBlock(self.arena, full);
+        defer {
+            io.card_image = false;
+            io.pad_len = 0;
+        }
         // Resume mid-record only when the line is currently held; a fresh read starts
         // at column 0 (readList tokenizes lines[cur] from the start with pos = 0).
         const continuing = self.li.hold_iter or self.li.hold_across;
@@ -3539,6 +3555,11 @@ pub const Executor = struct {
         // consumed (`last` is the record index readList finished on). The slice
         // borrows the datalines/infile arena text — stable for the whole step.
         if (self.refs_infile and last < full.len) try self.pdv.set("_infile_", .{ .str = try self.infileRecord(last, full[last]) });
+        // INFILE LENGTH= : the length of that record — an instream card's
+        // width (80), a PAD record's LRECL, else the record as read (after
+        // LRECL truncation, trailing blanks included).
+        if (self.infile) |inf| if (inf.length_var) |lv| if (last < full.len)
+            try self.pdv.set(lv, .{ .num = @floatFromInt(io.effLen(last, full[last])) });
         // END= from the post-advance position (`last` is the shared high-water
         // value) — not the iteration-top guess, which went stale the moment
         // this INPUT consumed more than one record (BUG-infileendmultirec).
@@ -4033,27 +4054,63 @@ pub const Executor = struct {
             // io.readList's record-windowing want a slice; true pull-streaming
             // would have to cross io.zig). One record over the line-buffer size
             // fails LOUD (StreamTooLong), never truncated.
+            // LRECL (INFILE, its FILENAME, else the LRECL system option): a
+            // longer record is truncated to it, and the step's log says "One
+            // or more lines were truncated." The `_INFILE_` buffer holds at
+            // most 32767 bytes, so a larger LRECL is an error when the step
+            // uses it (SAS does not run the step).
+            const lrecl = inf.lrecl orelse io.global_lrecl;
+            if (self.refs_infile and lrecl > io.default_lrecl)
+                return self.diags.fail(error.ExecError, 0, "The LRECL / LINESIZE for infile \"{s}\" exceeds the maximum allowable length for an _INFILE_ or _INFILE_= variable (32,767). The DATA STEP will not be executed.", .{inf.path});
             const opened: ?Io.File = Io.Dir.cwd().openFile(io_, inf.path, .{}) catch null;
             if (opened) |file| {
                 defer file.close(io_);
-                var rbuf: [256 * 1024]u8 = undefined; // line buffer (SAS LRECL max is 1 MiB; 256 KiB covers the corpus)
+                var rbuf: [256 * 1024]u8 = undefined; // line buffer: records up to 256 KiB are read whole
                 var fr = file.reader(io_, &rbuf);
                 var list: std.ArrayList([]const u8) = .empty;
+                var truncated = false;
                 // Buffer slices are transient → dupe each record into the arena.
                 // null = EOF; "\n" never yields a phantom trailing "" and a blank
                 // final record survives (no pop needed, unlike splitScalar).
-                while (fr.interface.takeDelimiter('\n') catch |err| switch (err) {
-                    error.StreamTooLong => {
-                        self.diags.report(.err, 0, "INFILE record exceeds the {d} KiB line buffer, {s}", .{ rbuf.len / 1024, inf.path }) catch {};
-                        return error.ExecError;
-                    },
-                    error.ReadFailed => {
-                        self.diags.report(.err, 0, "I/O error reading INFILE file, {s}", .{inf.path}) catch {};
-                        return error.ExecError;
-                    },
-                }) |ln| {
-                    try list.append(self.arena, std.mem.trimEnd(u8, try self.arena.dupe(u8, ln), "\r"));
+                while (true) {
+                    const ln = fr.interface.takeDelimiter('\n') catch |err| switch (err) {
+                        error.StreamTooLong => {
+                            // A record longer than the buffer: when the LRECL
+                            // fits in the buffer, keep its first LRECL bytes and
+                            // skip the rest; otherwise the record cannot be held
+                            // whole → loud, never silently cut short.
+                            const head = fr.interface.buffered();
+                            if (lrecl > head.len) {
+                                self.diags.report(.err, 0, "INFILE record exceeds the {d} KiB line buffer, {s}", .{ rbuf.len / 1024, inf.path }) catch {};
+                                return error.ExecError;
+                            }
+                            try list.append(self.arena, try self.arena.dupe(u8, head[0..lrecl]));
+                            truncated = true;
+                            _ = fr.interface.discardDelimiterInclusive('\n') catch |e| switch (e) {
+                                error.EndOfStream => {},
+                                error.ReadFailed => {
+                                    self.diags.report(.err, 0, "I/O error reading INFILE file, {s}", .{inf.path}) catch {};
+                                    return error.ExecError;
+                                },
+                            };
+                            continue;
+                        },
+                        error.ReadFailed => {
+                            self.diags.report(.err, 0, "I/O error reading INFILE file, {s}", .{inf.path}) catch {};
+                            return error.ExecError;
+                        },
+                    } orelse break;
+                    var rec = std.mem.trimEnd(u8, ln, "\r");
+                    if (rec.len > lrecl) {
+                        rec = rec[0..lrecl];
+                        truncated = true;
+                    }
+                    try list.append(self.arena, try self.arena.dupe(u8, rec));
                 }
+                // ponytail: the whole file is read up front, so a truncated
+                // record the step never reaches (OBS=, STOP) still draws the
+                // NOTE that SAS prints only for records it read.
+                if (truncated) self.diags.report(.note, 0, "One or more lines were truncated.", .{}) catch {};
                 lines = list.items;
             } else {
                 // AUDIT-errhaltclass: HALT, matching the two sibling arms just
@@ -8627,7 +8684,7 @@ pub const Executor = struct {
 
     /// The line length PUT wraps at, or null for no limit. SAS 9.4: the log
     /// and FILE PRINT use the LINESIZE system option; an external file uses its
-    /// LRECL (FILE or FILENAME, default 32767) and ignores LINESIZE. The
+    /// LRECL (FILE or FILENAME, else OPTIONS LRECL=, default 32767) and ignores LINESIZE. The
     /// `_ERROR_` dump is log output and wraps at LINESIZE.
     /// With no OPTIONS LINESIZE= the log and FILE PRINT wrap at 132, the batch
     /// default (D-036; opensas models batch SAS, D-024). The SAS 9.4 manuals
@@ -8636,7 +8693,7 @@ pub const Executor = struct {
     /// the per-mode default; 132 is the user's ruling, interactive SAS differs.
     /// ponytail: 132 is a constant, not a per-run-mode table.
     fn putLineSize(self: *Executor) ?usize {
-        if (self.put_redirect == null) if (self.file) |f| if (!f.print_log) return f.lrecl orelse 32767;
+        if (self.put_redirect == null) if (self.file) |f| if (!f.print_log) return f.lrecl orelse io.global_lrecl;
         return if (io.global_linesize == 0) 132 else io.global_linesize;
     }
 
@@ -12231,6 +12288,51 @@ test "BUG-multiinfilelastwins: two INFILEs keep independent cursors; EOF on the 
     try t.expect(out.indexOf("e1") == null and out.indexOf("e2") == null); // temporaries
     try t.expect(!diagsWarn(&f.diags, "never been referenced"));
     try t.expect(!diagsHave(&f.diags, "uninitialized"));
+}
+
+test "BUG-infilelrecl: the default LRECL 32767 truncates (even past the line buffer); LENGTH= and the NOTE follow" {
+    var f = fixture();
+    defer f.deinit();
+    f.prime();
+    var x = f.exec();
+    const io_ = std.Io.Threaded.global_single_threaded.io();
+    const fa = "/tmp/opensas_infilelrecl_fa.txt";
+    // the third record (300 KiB) is longer than the 256 KiB line buffer
+    const long = try f.a().alloc(u8, 300 * 1024);
+    @memset(long, 'z');
+    const data = try std.mem.concat(f.a(), u8, &.{ "abcdefghij\nabc\n", long, "\nend\n" });
+    try Io.Dir.cwd().writeFile(io_, .{ .sub_path = fa, .data = data });
+    defer Io.Dir.cwd().deleteFile(io_, fa) catch {};
+    x.io = io_;
+
+    const items = [_]ast.InputItem{.{ .name = "w", .type = .char }};
+    const prog = [_]ast.Stmt{
+        .{ .infile = .{ .path = fa, .length_var = "l" } },
+        .{ .input = &items },
+        .{ .assign = .{ .target = "k", .value = f.vbl("l") } },
+    };
+    var out = Dataset.init(f.a(), "work.lr");
+    try x.run(&prog, &out);
+    try t.expectEqual(@as(usize, 4), out.rowCount());
+    const ki = out.indexOf("k").?;
+    for ([_]f64{ 10, 3, 32767, 3 }, 0..) |want, r| try t.expectEqual(want, out.row(r)[ki].num);
+    try t.expect(out.indexOf("l") == null); // LENGTH= is a temporary
+    try t.expect(diagsNote(&f.diags, "One or more lines were truncated."));
+
+    // an LRECL over 32767 cannot fit the _INFILE_ buffer: the step does not run
+    var g = fixture();
+    defer g.deinit();
+    g.prime();
+    var y = g.exec();
+    y.io = io_;
+    const prog2 = [_]ast.Stmt{
+        .{ .infile = .{ .path = fa, .lrecl = 40000 } },
+        .{ .input = &items },
+        .{ .assign = .{ .target = "c", .value = g.vbl("_infile_") } },
+    };
+    var out2 = Dataset.init(g.a(), "work.lr2");
+    try t.expectError(error.ExecError, y.run(&prog2, &out2));
+    try t.expect(diagsHave(&g.diags, "exceeds the maximum allowable length for an _INFILE_"));
 }
 
 test "BUG-multiinfilelastwins: two `infile datalines` share ONE instream cursor — no rewind (Language Reference: Concepts Table 21.5 row 10)" {

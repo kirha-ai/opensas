@@ -62,6 +62,10 @@ pub var global_missing: u8 = '.';
 /// PAGESIZE is inert (output is unpaginated). 0 = unset (PUT does not wrap).
 pub var global_linesize: usize = 0;
 pub var global_pagesize: usize = 0;
+/// `options lrecl=N;` — the default logical record length of an external
+/// file: INFILE truncates longer records to it, FILE wraps PUT lines at it.
+pub const default_lrecl: usize = 32767;
+pub var global_lrecl: usize = default_lrecl;
 /// OPTIONS CENTER/NOCENTER (SAS default CENTER). Read only by listings that
 /// honour it (STAT-CONTENTS-001 Position table); other listings ignore it.
 pub var global_center: bool = true;
@@ -92,6 +96,7 @@ pub fn resetOptions() void {
     global_missing = '.';
     global_linesize = 0;
     global_pagesize = 0;
+    global_lrecl = default_lrecl;
     global_center = true;
     global_dkricond = .err;
     global_dkrocond = .warn;
@@ -245,9 +250,14 @@ pub fn stampedMemberName(path: []const u8, bytes: []const u8) []const u8 {
 /// MISSOVER `y $ 3-7` on `12345` → `345`, not a partial field). The executor
 /// sets this around each INPUT; external files use their true record length.
 pub var card_image: bool = false;
+/// INFILE PAD on an external file: the record reads as a fixed-width image
+/// of this many columns (its LRECL) — `card_image` is set with it, so a read
+/// past the text sees blanks exactly as on an instream card. 0 = not padding.
+pub var pad_len: usize = 0;
 
 pub fn effLen(li: usize, line: []const u8) usize {
     if (!card_image) return line.len;
+    if (pad_len != 0) return @max(pad_len, line.len);
     // The card width only GROWS: real SAS 9.4 reads `next` (4 bytes) FOLLOWING
     // an 85-byte record with `@82 y $5.` as blank (no flow), but `next` BEFORE
     // it flows to the long record (`AAAAA`). So the width is the longest record
@@ -648,13 +658,16 @@ pub fn readList(pdv: *Pdv, items: []const ast.InputItem, lines: []const []const 
             if (w > 0) {
                 var line = if (li < lines.len) lines[li] else "";
                 var s = col - 1;
-                // FLOWOVER (Language Reference: Concepts p.171, BUG-flowovercolumn): the field STARTS
-                // at/past this record's end — nothing to read, so flow and
-                // resume at column 1 (a field that merely extends past the end
-                // reads short, no flow). Window-gated to FLOWOVER like the
-                // column-range branch above.
-                // ponytail: resume column 1 — needs-oracle (F5), UNVERIFIED.
-                while (s + w > effLen(li, line) and li + 1 < lines.len) {
+                // FLOWOVER (Language Reference: Concepts p.171, BUG-flowovercolumn): the field
+                // runs past this record's end, so flow and resume at column 1
+                // (SAS 9.4: `@2 x $10.` over `ab`/`cd` reads `cd`).
+                // Window-gated to FLOWOVER like the column-range branch above.
+                // FLOWOVER moves to the next record ONCE and reads the field
+                // there even if that record is short too (SAS 9.4: `$10.` over
+                // `ab`/`cd`/`efghijklmnop` reads `cd`, then `efghijklmn`); only a
+                // short LAST record is a lost card.
+                const lost = s + w > effLen(li, line) and li + 1 >= lines.len;
+                if (s + w > effLen(li, line) and li + 1 < lines.len) {
                     li += 1;
                     hi = @max(hi, li);
                     flowNote(pdv, lines, li);
@@ -663,7 +676,7 @@ pub fn readList(pdv: *Pdv, items: []const ast.InputItem, lines: []const []const 
                     col = 1;
                     s = 0;
                 }
-                if (s + w > effLen(li, line) and li + 1 >= lines.len) eof = true; // STAT-INPUT-001: FLOWOVER LOST CARD
+                if (lost) eof = true; // STAT-INPUT-001: FLOWOVER LOST CARD
                 const seg = if (s < line.len) line[s..@min(s + w, line.len)] else "";
                 col += w;
                 fields.index = @min(col - 1, line.len); // BUG-inputrelcol: keep cursor == col
@@ -704,7 +717,12 @@ pub fn readList(pdv: *Pdv, items: []const ast.InputItem, lines: []const []const 
                 var s = @min(fields.index, line.len);
                 // FLOWOVER (Language Reference: Concepts p.171) — field starts past the record end,
                 // as the colmode branch above.
-                while (s + w > effLen(li, line) and li + 1 < lines.len) {
+                // FLOWOVER moves to the next record ONCE and reads the field
+                // there even if that record is short too (SAS 9.4: `$10.` over
+                // `ab`/`cd`/`efghijklmnop` reads `cd`, then `efghijklmn`); only a
+                // short LAST record is a lost card.
+                const lost = s + w > effLen(li, line) and li + 1 >= lines.len;
+                if (s + w > effLen(li, line) and li + 1 < lines.len) {
                     li += 1;
                     hi = @max(hi, li);
                     flowNote(pdv, lines, li);
@@ -712,7 +730,7 @@ pub fn readList(pdv: *Pdv, items: []const ast.InputItem, lines: []const []const 
                     fields = std.mem.tokenizeAny(u8, line, " \t");
                     s = 0;
                 }
-                if (s + w > effLen(li, line) and li + 1 >= lines.len) eof = true; // STAT-INPUT-001: FLOWOVER LOST CARD
+                if (lost) eof = true; // STAT-INPUT-001: FLOWOVER LOST CARD
                 const seg = line[s..@min(s + w, line.len)];
                 fields.index = @min(s + w, line.len);
                 col = fields.index + 1; // BUG-inputrelcol: col follows the byte cursor
@@ -768,7 +786,12 @@ pub fn readList(pdv: *Pdv, items: []const ast.InputItem, lines: []const []const 
                 var s = @min(fields.index, line.len);
                 // FLOWOVER (Language Reference: Concepts p.171) — field starts past the record end,
                 // as the colmode branch above.
-                while (s + w > effLen(li, line) and li + 1 < lines.len) {
+                // FLOWOVER moves to the next record ONCE and reads the field
+                // there even if that record is short too (SAS 9.4: `$10.` over
+                // `ab`/`cd`/`efghijklmnop` reads `cd`, then `efghijklmn`); only a
+                // short LAST record is a lost card.
+                const lost = s + w > effLen(li, line) and li + 1 >= lines.len;
+                if (s + w > effLen(li, line) and li + 1 < lines.len) {
                     li += 1;
                     hi = @max(hi, li);
                     flowNote(pdv, lines, li);
@@ -776,7 +799,7 @@ pub fn readList(pdv: *Pdv, items: []const ast.InputItem, lines: []const []const 
                     fields = std.mem.tokenizeAny(u8, line, " \t");
                     s = 0;
                 }
-                if (s + w > effLen(li, line) and li + 1 >= lines.len) eof = true; // STAT-INPUT-001: FLOWOVER LOST CARD
+                if (lost) eof = true; // STAT-INPUT-001: FLOWOVER LOST CARD
                 // After a list token the cursor rests ON the delimiter — skip
                 // blanks so `input id $ d date9.` lands on the date columns
                 // (cf_import_raw). ponytail: skips ALL blanks; a blanks-only

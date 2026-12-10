@@ -620,14 +620,30 @@ pub fn setAutocallDir(dir: ?[]const u8) void {
     setAutocallDirs(if (dir) |d| &[_][]const u8{d} else &[_][]const u8{});
 }
 
-/// Literal directory entry for CLI and callers without filerefs.
+/// Literal directory entry for CLI and callers without filerefs. This is the
+/// session's starting list: `resetPerRun` restores it before each program.
 pub fn setAutocallDirs(dirs: []const []const u8) void {
     g_sasautos_count = 0;
     for (dirs) |d| {
-        if (g_sasautos_count == max_autocall_dirs) return;
+        if (g_sasautos_count == max_autocall_dirs) break;
         g_sasautos_dirs[g_sasautos_count] = .{ .text = d };
         g_sasautos_count += 1;
     }
+    g_base_dirs = g_sasautos_dirs;
+    g_base_count = g_sasautos_count;
+}
+
+/// The CLI/session autocall list, restored by `resetPerRun`.
+var g_base_dirs: [max_autocall_dirs]AutocallSpec = undefined;
+var g_base_count: usize = 0;
+
+/// Undo a prior program's OPTIONS SASAUTOS= / NOMAUTOSOURCE: one process can
+/// run several programs (`main.interpret` calls this at the start of each),
+/// and each starts from the session's list with MAUTOSOURCE on.
+pub fn resetPerRun() void {
+    g_sasautos_dirs = g_base_dirs;
+    g_sasautos_count = g_base_count;
+    g_mautosource = true;
 }
 
 /// OPTIONS SASAUTOS= replaces the list, retaining bare filerefs for late lookup.
@@ -8482,4 +8498,15 @@ test "BUG-sysfuncescapedparen: required-operator ERROR and unclosed %SYSFUNC (ca
     var d4 = diag.Diagnostics.init(a);
     try std.testing.expectEqualStrings("[]", try expand(a, "%let g=%sysfunc(cats(%bquote(a(b),c));[&g]", &d4));
     try std.testing.expect(d4.hasErrors());
+}
+
+test "resetPerRun: a program's SASAUTOS= and NOMAUTOSOURCE do not reach the next program" {
+    setAutocallDirs(&.{"tests/autocall"});
+    defer setAutocallDirs(&.{});
+    setAutocallSpecs(&.{ .{ .text = "a" }, .{ .text = "b" } }); // OPTIONS SASAUTOS=(a b)
+    setMautosource(false); // OPTIONS NOMAUTOSOURCE
+    resetPerRun();
+    try std.testing.expectEqual(@as(usize, 1), g_sasautos_count);
+    try std.testing.expectEqualStrings("tests/autocall", g_sasautos_dirs[0].text);
+    try std.testing.expect(g_mautosource);
 }

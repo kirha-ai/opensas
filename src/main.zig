@@ -208,6 +208,7 @@ pub fn interpret(a: std.mem.Allocator, out: *std.ArrayList(u8), diags: *sas.diag
     sas.format.resetPerRun();
     sas.functions.resetPerRun(); // drop prior-run prx/dsfns/hashing handles (taste #12)
     sas.io.resetOptions(); // a prior run's OPTIONS (LINESIZE=, MISSING=, OBS=, …) must not leak
+    sas.macro.resetPerRun(); // …nor its SASAUTOS= / NOMAUTOSOURCE (the CLI list is kept)
     sas.diag.resetGap(); // clear the per-run opensas-gap flag (D-009 exit code)
     sas.pdv.setValidVarName(.v7); // VALIDVARNAME is session state; default is V7 for each interpret() run.
     // …and resetGap's TWIN gap flag (BUG-fmterrorneverreset): `gap` is `g_failed
@@ -1619,6 +1620,21 @@ fn handleGlobal(a: std.mem.Allocator, g: *Globals, diags: *sas.diag.Diagnostics,
                     try diags.report(.err, t.line, "Invalid value for the {s} option.", .{if (is_obs) "OBS" else "FIRSTOBS"});
                     return;
                 }
+            } else if (eqi(t.text, "lrecl")) {
+                // `options lrecl=N;` — the default record length of external
+                // files (INFILE truncates longer records; FILE wraps PUT
+                // lines). An INFILE/FILE/FILENAME LRECL= still wins.
+                const v = if (i + 2 < toks.len and toks[i + 1].tag == .eq and toks[i + 2].tag == .number)
+                    std.fmt.parseInt(usize, toks[i + 2].text, 10) catch null
+                else
+                    null;
+                if (v != null and v.? >= 1 and v.? <= sas.io.default_lrecl) {
+                    sas.io.global_lrecl = v.?;
+                    i += 3;
+                } else {
+                    try diags.report(.err, t.line, "Option value for SAS option LRECL must be between 1 and 32767.", .{});
+                    return;
+                }
             } else if (eqi(t.text, "missing")) {
                 // `options missing='X';` / `missing=X` — display char for a PLAIN missing
                 // numeric (Language Reference: Concepts p.209/234; BUG-optmissing: parsed then DROPPED
@@ -2153,8 +2169,8 @@ fn handleGlobal(a: std.mem.Allocator, g: *Globals, diags: *sas.diag.Diagnostics,
                 j += 1;
             }
             if (device) |kind| if (eqi(kind, "temp")) {
-                if (j < toks.len and toks[j].tag != .semicolon and toks[j].tag != .eof) return sas.proc.failGap(diags, toks[1].line, "FILENAME TEMP options are not implemented", .{});
                 try registerTemporaryFilename(a, diags, toks[1].line, toks[1].text);
+                try applyFilenameOptions(diags, toks, j);
                 return;
             };
             if (device) |kind| if (eqi(kind, "clear")) {
@@ -2194,9 +2210,9 @@ fn handleGlobal(a: std.mem.Allocator, g: *Globals, diags: *sas.diag.Diagnostics,
                 // were parsed and silently IGNORED (the audit probe) — a typo'd
                 // `lrelc=100` vanished. Enumerate (SAS 9.4 FILENAME statement,
                 // DISK device) and end in a real else:
-                //   LRECL=<n>      — the line length PUT wraps at when the
-                //     fileref is a FILE destination; INERT for INFILE, whose
-                //     reader takes full lines of any length (GH#64 ISS-infilelrecl).
+                //   LRECL=<n>      — the record length: PUT wraps there when the
+                //     fileref is a FILE destination, INFILE truncates longer
+                //     records to it (resolveFilerefs passes it to both).
                 //   TERMSTR=CRLF|CR|LF|NL — INERT: the reader splits on \n and
                 //     trims \r (io.zig readLines), so every terminator variant
                 //     reads byte-identically.
@@ -2204,45 +2220,7 @@ fn handleGlobal(a: std.mem.Allocator, g: *Globals, diags: *sas.diag.Diagnostics,
                 //     form the reader has. RECFM=<fixed-length F/N…> would need
                 //     a padded-record reader → LOUD, never a silent line-split.
                 //   anything else (ENCODING=, a typo, …) → LOUD, naming it.
-                var k = j + 1;
-                while (k < toks.len and toks[k].tag != .semicolon) {
-                    const t = toks[k];
-                    if (t.tag == .name and k + 2 < toks.len and toks[k + 1].tag == .eq) {
-                        const v = toks[k + 2];
-                        if (eqi(t.text, "lrecl") and v.tag == .number) {
-                            for (filerefs[0..fileref_count]) |*f| if (eqi(f.name, toks[1].text)) {
-                                f.lrecl = v.text;
-                            };
-                            k += 3;
-                        } else if (eqi(t.text, "termstr") and v.tag == .name and
-                            (eqi(v.text, "crlf") or eqi(v.text, "cr") or eqi(v.text, "lf") or eqi(v.text, "nl")))
-                        {
-                            k += 3; // INERT, per the header comment
-                        } else if (eqi(t.text, "recfm") and v.tag == .name and eqi(v.text, "v")) {
-                            k += 3; // INERT, per the header comment
-                        } else if (eqi(t.text, "recfm")) {
-                            // report+return (the OPTIONS-arm style in this same
-                            // function): captured .err, later steps errhalt-skip.
-                            // GAP-gapsexitingone §5d SPLIT: a documented record
-                            // form (F/N/P/VB/VS/VBS/U/D — V is the inert arm
-                            // above) is valid SAS → gap, rc 2, same message;
-                            // garbage is a typo'd value → rc 1.
-                            if (isDocRecfm(v.text)) {
-                                sas.diag.markGap();
-                                try diags.report(.err, t.line, "FILENAME RECFM={s} is not supported (the reader is variable-length records only)", .{v.text});
-                            } else {
-                                try diags.report(.err, t.line, "Invalid value for the RECFM= FILENAME option.", .{});
-                            }
-                            return;
-                        } else {
-                            try diags.report(.err, t.line, "FILENAME option {s} is not supported", .{t.text});
-                            return;
-                        }
-                    } else {
-                        try diags.report(.err, t.line, "unexpected token {s} in the FILENAME statement", .{t.text});
-                        return;
-                    }
-                }
+                try applyFilenameOptions(diags, toks, j + 1);
             }
         }
     }
@@ -2539,6 +2517,51 @@ fn isMarginOption(name: []const u8) bool {
     return false;
 }
 
+/// The trailing `name=value` options of a FILENAME statement (DISK or TEMP),
+/// from toks[k0] on, for the fileref toks[1] (already registered). Reports
+/// an unsupported or garbage option and returns.
+fn applyFilenameOptions(diags: *sas.diag.Diagnostics, toks: []const Token, k0: usize) !void {
+    var k = k0;
+    while (k < toks.len and toks[k].tag != .semicolon) {
+        const t = toks[k];
+        if (t.tag == .name and k + 2 < toks.len and toks[k + 1].tag == .eq) {
+            const v = toks[k + 2];
+            if (eqi(t.text, "lrecl") and v.tag == .number) {
+                for (filerefs[0..fileref_count]) |*f| if (eqi(f.name, toks[1].text)) {
+                    f.lrecl = v.text;
+                };
+                k += 3;
+            } else if (eqi(t.text, "termstr") and v.tag == .name and
+                (eqi(v.text, "crlf") or eqi(v.text, "cr") or eqi(v.text, "lf") or eqi(v.text, "nl")))
+            {
+                k += 3; // INERT: the line reader observes neither (see the FILENAME arm)
+            } else if (eqi(t.text, "recfm") and v.tag == .name and eqi(v.text, "v")) {
+                k += 3; // INERT: the line reader observes neither (see the FILENAME arm)
+            } else if (eqi(t.text, "recfm")) {
+                // report+return (the OPTIONS-arm style in this same
+                // function): captured .err, later steps errhalt-skip.
+                // GAP-gapsexitingone §5d SPLIT: a documented record
+                // form (F/N/P/VB/VS/VBS/U/D — V is the inert arm
+                // above) is valid SAS → gap, rc 2, same message;
+                // garbage is a typo'd value → rc 1.
+                if (isDocRecfm(v.text)) {
+                    sas.diag.markGap();
+                    try diags.report(.err, t.line, "FILENAME RECFM={s} is not supported (the reader is variable-length records only)", .{v.text});
+                } else {
+                    try diags.report(.err, t.line, "Invalid value for the RECFM= FILENAME option.", .{});
+                }
+                return;
+            } else {
+                try diags.report(.err, t.line, "FILENAME option {s} is not supported", .{t.text});
+                return;
+            }
+        } else {
+            try diags.report(.err, t.line, "unexpected token {s} in the FILENAME statement", .{t.text});
+            return;
+        }
+    }
+}
+
 /// Rewrite `infile REF;` / `file REF;` naming a registered fileref into the
 /// quoted path the parser requires (parser.zig owns the INFILE/FILE grammar and
 /// only takes a .string — resolving here as a token patch keeps the parser
@@ -2557,9 +2580,9 @@ fn resolveFilerefs(a: std.mem.Allocator, body: []const Token) ![]const Token {
         const line = body[i + 1].line;
         try patched.appendSlice(a, body[done .. i + 1]);
         try patched.append(a, .{ .tag = .string, .text = ref.path, .line = line });
-        // The FILENAME LRECL= rides along as a FILE option, ahead of the
-        // statement's own options so an explicit FILE LRECL= wins.
-        if (ref.lrecl) |n| if (eqi(t.text, "file")) try patched.appendSlice(a, &.{
+        // The FILENAME LRECL= rides along as a FILE/INFILE option, ahead of
+        // the statement's own options so an explicit LRECL= there wins.
+        if (ref.lrecl) |n| try patched.appendSlice(a, &.{
             .{ .tag = .name, .text = "lrecl", .line = line },
             .{ .tag = .eq, .text = "=", .line = line },
             .{ .tag = .number, .text = n, .line = line },
