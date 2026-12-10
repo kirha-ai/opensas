@@ -1140,8 +1140,13 @@ compute_stmt   = var "=" expression ";"
 report_usage   = "DISPLAY"|"ANALYSIS"|"GROUP"|"ORDER"|"ACROSS"|"SUM"|"MEAN" ; (* opensas: GROUP
                  collapses rows; SUM/MEAN pick the analysis stat (SUM default for a
                  numeric); DISPLAY/ANALYSIS shown as-is (ANALYSIS is the usage
-                 marker, the stat word carries the stat); ORDER sorts ascending on
-                 the underlying value and blanks repeats (qa_report_order_num) —
+                 marker, the stat word carries the stat); ORDER sorts and blanks
+                 repeats (qa_report_order_num). GROUP/ORDER levels are the
+                 FORMATTED values by default (ORDER=INTERNAL: the values) —
+                 same text is one level, sorted by that text, a numeric without
+                 a format as right-aligned BESTw. (report_order_formatted); an
+                 observation with a missing GROUP/ORDER value is dropped unless
+                 the MISSING option makes it a level (report_missing_group) —
                  all four usages HONOURED, enumeration per GAP-reportusage.
                  NOT marked: ACROSS FAILS LOUD "UNSUPPORTED: PROC REPORT ACROSS"
                  (probe-verified still loud, the arm names it; captured test

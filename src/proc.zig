@@ -4429,7 +4429,7 @@ const Define = struct {
     analysis: bool = false, // explicit ANALYSIS usage
     inert: bool = false, // a computed column no compute block assigns: prints missing everywhere
     noprint: bool = false, // NOPRINT — column is computed/grouped/ordered but omitted from output (tick240 F4)
-    order_mode: GroupOrder = .internal, // ORDER=INTERNAL|DATA|FREQ|FORMATTED sub-ordering (tick240 F3)
+    order_mode: GroupOrder = .formatted, // ORDER=INTERNAL|DATA|FREQ|FORMATTED sub-ordering (tick240 F3); FORMATTED is the default
     stat: ?StatKind = null,
     width: ?usize = null,
     format: ?[]const u8 = null,
@@ -4846,26 +4846,41 @@ pub fn runReport(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) diag
     // GROUP variables collapse the listing to one summarized row per level; each
     // analysis column shows its stat (SUM by default for a numeric) over the group,
     // a non-group char column shows the level's value (BUG-reportgroup).
+    // GROUP and ORDER levels are the FORMATTED values unless ORDER=INTERNAL (the
+    // DEFINE default is ORDER=FORMATTED): values with the same formatted text are
+    // one level, and levels sort by that text — a numeric without a format by its
+    // right-aligned BESTw. text, so a negative value sorts after the positive
+    // ones (SAS 9.4 runs). Each such column gets a key column holding its
+    // formatted text, appended to every row past the data set's columns;
+    // `keyix[j]` is the column the levels of column j are read from.
+    const keyix = try arena.alloc(usize, n);
+    var nkeys: usize = 0;
+    for (src.items, 0..) |maybe_ix, j| {
+        keyix[j] = maybe_ix orelse 0;
+        if (maybe_ix == null or !(meta[j].group or meta[j].order) or meta[j].order_mode == .internal) continue;
+        keyix[j] = ds.columns.items.len + nkeys;
+        nkeys += 1;
+    }
     var gcols: std.ArrayList(GCol) = .empty;
-    for (src.items, 0..) |maybe_ix, j| if (maybe_ix) |ix| {
-        if (meta[j].group) try gcols.append(arena, .{ .ix = ix, .desc = meta[j].desc, .mode = meta[j].order_mode });
+    for (src.items, 0..) |maybe_ix, j| if (maybe_ix != null) {
+        if (meta[j].group) try gcols.append(arena, .{ .ix = keyix[j], .desc = meta[j].desc, .mode = meta[j].order_mode });
     };
     const any_break = break_after != null or rbreak_after or break_before != null or rbreak_before;
 
     // ORDER usage: stable-sort a COPY of the rows by the ORDER columns (left to
     // right in the COLUMN list) — a REPORT never reorders its input dataset.
     var okeys: std.ArrayList(SortKey) = .empty;
-    for (src.items, 0..) |maybe_ix, j| if (maybe_ix) |ix| {
+    for (src.items, 0..) |maybe_ix, j| if (maybe_ix != null) {
         if (meta[j].order) {
-            // ORDER=FREQ/DATA/FORMATTED sequences by frequency/appearance/label — the
-            // ORDER-usage detail path only knows value sort. Honored on GROUP vars
+            // ORDER=FREQ/DATA sequences by frequency/appearance — the ORDER-usage
+            // detail path only knows value sort. Honored on GROUP vars
             // (collectGroupsRows) but fail loud here rather than silently value-sort.
             // ponytail: ORDER-usage FREQ/DATA needs per-value counts; deferred.
-            if (meta[j].order_mode != .internal) {
-                unsupported("PROC REPORT: ORDER=FREQ/DATA/FORMATTED is only supported on a GROUP variable");
+            if (meta[j].order_mode == .freq or meta[j].order_mode == .data) {
+                unsupported("PROC REPORT: ORDER=FREQ/DATA is only supported on a GROUP variable");
                 return;
             }
-            try okeys.append(arena, .{ .idx = ix, .desc = meta[j].desc });
+            try okeys.append(arena, .{ .idx = keyix[j], .desc = meta[j].desc });
         }
     };
     var rows = ds.rows.items;
@@ -4888,6 +4903,25 @@ pub fn runReport(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) diag
             if (miss) dropped = true else try keep.append(arena, row);
         }
         if (dropped) rows = keep.items;
+    }
+    if (nkeys > 0) {
+        const ext = try arena.alloc([]const Value, rows.len);
+        for (rows, ext) |row, *e| {
+            const r = try arena.alloc(Value, ds.columns.items.len + nkeys);
+            @memcpy(r[0..ds.columns.items.len], row[0..ds.columns.items.len]);
+            for (src.items, 0..) |maybe_ix, j| {
+                const ix = maybe_ix orelse continue;
+                if (keyix[j] == ix) continue;
+                const col = ds.columns.items[ix];
+                const w = rptWidth(meta[j], col, is_num[j]) orelse {
+                    unsupported("PROC REPORT: the default width of this column's format is not known");
+                    return;
+                };
+                r[keyix[j]] = .{ .str = try rptFormatted(arena, row[ix], meta[j], col, w) };
+            }
+            e.* = r;
+        }
+        rows = ext;
     }
     if (okeys.items.len > 0) {
         rows = try arena.dupe([]const Value, rows);
@@ -4920,8 +4954,8 @@ pub fn runReport(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) diag
     // Resolve each declared BREAK var to its column index + break-boundary key
     // (group/order src cols at/left of it); RBREAK has no var. `after_bk`/`before_bk`
     // stay null when that placement isn't used, so the interleave skips it.
-    const after_bk = if (break_after) |bv| (try breakKey(arena, onames.items, meta, src.items, n, bv)) orelse return else null;
-    const before_bk = if (break_before) |bv| (try breakKey(arena, onames.items, meta, src.items, n, bv)) orelse return else null;
+    const after_bk = if (break_after) |bv| (try breakKey(arena, onames.items, meta, src.items, keyix, n, bv)) orelse return else null;
+    const before_bk = if (break_before) |bv| (try breakKey(arena, onames.items, meta, src.items, keyix, n, bv)) orelse return else null;
 
     // One compute PDV for the whole report: the report-item blocks are parsed ONCE
     // here and run on every detail row and every summary line; temporary variables
@@ -5008,7 +5042,7 @@ pub fn runReport(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) diag
             for (gcols.items) |g| {
                 // FREQ/DATA group sequencing can't compose with the ORDER value sort
                 // here — fail loud rather than emit a wrong table (ponytail: deferred).
-                if (g.mode != .internal) {
+                if (g.mode == .freq or g.mode == .data) {
                     unsupported("PROC REPORT: GROUP ORDER=FREQ/DATA with an ORDER column is unsupported");
                     return;
                 }
@@ -5029,11 +5063,7 @@ pub fn runReport(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) diag
                 switch (g.mode) {
                     .freq => freq = true,
                     .data => data = true,
-                    .formatted => {
-                        unsupported("PROC REPORT: GROUP ORDER=FORMATTED is unsupported");
-                        return;
-                    },
-                    .internal => {},
+                    .formatted, .internal => {}, // value sort of the key column
                 }
                 if (g.desc) any_desc = true;
             }
@@ -5056,11 +5086,11 @@ pub fn runReport(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) diag
             var group_changed = prev_rep == null; // GROUP repeat-blanking tracks GROUP cols only
             for (src.items, 0..) |maybe_ix, j| {
                 grepeat[j] = false;
-                const ix = maybe_ix orelse continue;
+                if (maybe_ix == null) continue;
                 if (meta[j].order) {
                     // ORDER value prints only when it or an ORDER col to its LEFT
                     // changed vs the previous row; else SAS blanks the repeat.
-                    if (!order_changed and cmpValue(g.rep[ix], prev_rep.?[ix]) != .eq) order_changed = true;
+                    if (!order_changed and cmpValue(g.rep[keyix[j]], prev_rep.?[keyix[j]]) != .eq) order_changed = true;
                     grepeat[j] = !order_changed;
                 } else if (meta[j].group) {
                     // GROUP value prints only when it or a GROUP col to its LEFT
@@ -5069,7 +5099,7 @@ pub fn runReport(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) diag
                     // repeat the values of a group variable from one row to the next
                     // if the value does not change, unless a group variable to its
                     // left changes values" (NOTE-reportgroupblank).
-                    if (!group_changed and cmpValue(g.rep[ix], prev_rep.?[ix]) != .eq) group_changed = true;
+                    if (!group_changed and cmpValue(g.rep[keyix[j]], prev_rep.?[keyix[j]]) != .eq) group_changed = true;
                     grepeat[j] = !group_changed;
                 }
             }
@@ -5148,9 +5178,9 @@ pub fn runReport(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) diag
                 var changed = prev == null;
                 for (src.items, 0..) |maybe_ix, j| {
                     repeat[j] = false;
-                    const ix = maybe_ix orelse continue;
+                    if (maybe_ix == null) continue;
                     if (!meta[j].order) continue;
-                    if (!changed and cmpValue(row[ix], prev.?[ix]) != .eq) changed = true;
+                    if (!changed and cmpValue(row[keyix[j]], prev.?[keyix[j]]) != .eq) changed = true;
                     repeat[j] = !changed;
                 }
                 @memset(touched, false);
@@ -5364,6 +5394,39 @@ fn reportSummary(arena: std.mem.Allocator, src: []const ?usize, meta: []const De
     return texts;
 }
 
+/// The printed width of a report column: WIDTH=, else the width of its format
+/// (the DEFINE's FORMAT=, else the variable's), else 9 for a numeric column and
+/// the variable's length for a character one (SAS 9.4 runs). Null when the
+/// format has no width and its default width is not known.
+fn rptWidth(meta: Define, col: Column, is_num: bool) ?usize {
+    if (meta.width) |w| return w;
+    if (meta.format orelse col.format) |spec_text| {
+        const spec = format.parseSpec(spec_text);
+        if (spec.w > 0) return spec.w;
+        return format.putDefaultWidth(spec_text, col.len, false);
+    }
+    if (is_num) return 9;
+    return col.len orelse 8;
+}
+
+/// The formatted text of a value as its column shows it: through the column's
+/// format, else BESTw. right-aligned in the column width for a numeric value;
+/// a character value without a format is itself.
+fn rptFormatted(arena: std.mem.Allocator, v: Value, meta: Define, col: Column, w: usize) ![]const u8 {
+    if (meta.format orelse col.format) |spec| return format.apply(arena, v, spec);
+    return switch (v) {
+        .str => |sv| sv,
+        .num => |x| blk: {
+            const txt = try format.bestNumW(arena, x, w);
+            if (txt.len >= w) break :blk txt;
+            const pad = try arena.alloc(u8, w);
+            @memset(pad[0 .. w - txt.len], ' ');
+            @memcpy(pad[w - txt.len ..], txt);
+            break :blk pad;
+        },
+    };
+}
+
 /// Bind one body line into the compute PDV: a detail row (`detail`, `under`
 /// is that one row), a GROUP row (`under` = the group's rows, `rep` its first
 /// row) or the one-row summary of an all-analysis report (`rep` null). An
@@ -5528,15 +5591,15 @@ const BreakKey = struct { j: usize, key: []const usize };
 /// Resolve BREAK var `bvar` to its COLUMN position and break-boundary key (the
 /// group/order source columns at or left of it — a run shares these values). Fails
 /// LOUD + returns null when `bvar` is not a displayed GROUP/ORDER column.
-fn breakKey(arena: std.mem.Allocator, onames: []const []const u8, meta: []const Define, src: []const ?usize, n: usize, bvar: []const u8) diag.Error!?BreakKey {
+fn breakKey(arena: std.mem.Allocator, onames: []const []const u8, meta: []const Define, src: []const ?usize, keyix: []const usize, n: usize, bvar: []const u8) diag.Error!?BreakKey {
     const bj = colPosReport(onames, bvar);
     if (bj >= n or !(meta[bj].group or meta[bj].order)) {
         unsupported("PROC REPORT BREAK a non-GROUP/non-ORDER (or undisplayed) column");
         return null;
     }
     var key: std.ArrayList(usize) = .empty;
-    for (src, 0..) |maybe_ix, j| if (maybe_ix) |ix| {
-        if ((meta[j].group or meta[j].order) and j <= bj) try key.append(arena, ix);
+    for (src, 0..) |maybe_ix, j| if (maybe_ix != null) {
+        if ((meta[j].group or meta[j].order) and j <= bj) try key.append(arena, keyix[j]);
     };
     return .{ .j = bj, .key = key.items };
 }
