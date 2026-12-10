@@ -1629,6 +1629,10 @@ fn varFmtOf(ev: *eval.Evaluator, vn: []const u8) ?VarFmt {
     const v = ev.pdv.vars.items[i];
     if (v.format orelse libColFmt(vn, false)) |f| {
         const s = format.parseSpec(f);
+        // A width-less numeric format reports the width SAS assigns it
+        // (`f.` → F1., `best.` → BEST12.).
+        if (!s.is_char and s.w == 0 and s.d == 0) if (format.numFmtDefaultWD(s.name)) |wd|
+            return .{ .char = false, .name = s.name, .w = wd[0], .d = wd[1] };
         return .{ .char = s.is_char, .name = s.name, .w = s.w, .d = s.d };
     }
     if (v.type == .char) {
@@ -8200,6 +8204,26 @@ test "VFORMATX/VVALUEX correct when the PDV var carries a format (stub root caus
     h.pdv.setFormat("amt", "dollar10.2");
     try t.expectEqualStrings("DOLLAR10.2", (try dispatch(&e, "vformatx", &.{strV("amt")})).str);
     try t.expectEqualStrings(" $1,234.50", (try dispatch(&e, "vvaluex", &.{strV("amt")})).str);
+}
+
+test "BUG-substrpadded: VFORMAT of a width-less numeric format reports SAS's assigned width" {
+    var h = harness();
+    defer h.deinit();
+    h.prime();
+    var e = h.ev();
+    const cases = [_][3][]const u8{
+        .{ "f.", "F1.", "1" },          .{ "best.", "BEST12.", "12" },   .{ "d.", "D12.3", "12" },
+        .{ "octal.", "OCTAL3.", "3" },  .{ "wordf.", "WORDF10.", "10" }, .{ "month.", "MONTH2.", "2" },
+        .{ "dtmonyy.", "DTMONYY5.", "5" }, .{ "pvalue.", "PVALUE6.4", "6" }, .{ "comma8.", "COMMA8.", "8" },
+    };
+    _ = try h.pdv.define("x", .num);
+    try h.pdv.set("x", .{ .num = 1 });
+    for (cases) |c| {
+        h.pdv.setFormat("x", c[0]);
+        try t.expectEqualStrings(c[1], (try dispatch(&e, "vformatx", &.{strV("x")})).str);
+        const w = try std.fmt.parseFloat(f64, c[2]);
+        try t.expectEqual(w, (try dispatch(&e, "vformatwx", &.{strV("x")})).num);
+    }
 }
 
 test "V-attribute cluster: VINFORMAT*X + VFORMAT*X decompose the PDV var's attrs" {

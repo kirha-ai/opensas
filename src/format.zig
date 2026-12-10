@@ -383,12 +383,45 @@ pub fn putDefaultWidth(spec_text: []const u8, src_len: ?usize, sql: bool) ?usize
     return null;
 }
 
+/// The width (and decimals) SAS ASSIGNS to a width-less numeric format, as
+/// the VFORMAT / VFORMATW / VFORMATD family reports it: `format x f.;`
+/// → VFORMAT `F1.`, `best.` → `BEST12.`, `d.` → `D12.3` (live SAS 9.4,
+/// BUG-substrpadded). This is the attribute the format carries, not always
+/// the rendered width (`f.` is stored as F1. yet still renders the value).
+/// Null for a name not in the table (user formats included): the caller keeps
+/// the bare `NAME.` form.
+pub fn numFmtDefaultWD(name: []const u8) ?[2]usize {
+    const table = .{
+        .{ 1, 0, .{ "f", "z", "qtr", "weekday", "pd" } },
+        .{ 2, 0, .{ "day", "month", "hour" } },
+        .{ 3, 0, .{ "qtrr", "julday", "octal" } },
+        .{ 4, 0, .{ "year", "dtyear", "ib", "rb", "dtyyqc" } },
+        .{ 5, 0, .{ "monyy", "julian", "hhmm", "mmss", "dtmonyy" } },
+        .{ 6, 0, .{ "comma", "commax", "dollar", "dollarx", "percent", "percentn", "negparen", "euro", "eurox", "yymmn", "yyq", "roman", "nlnum" } },
+        .{ 6, 4, .{"pvalue"} },
+        .{ 7, 0, .{ "date", "dtdate", "yymm", "mmyy" } },
+        .{ 8, 0, .{ "time", "tod", "mmddyy", "ddmmyy", "yymmdd", "yymmddn", "e8601tm", "hex", "binary" } },
+        .{ 9, 0, .{ "monname", "downame" } },
+        .{ 10, 0, .{ "e8601da", "b8601da", "words", "wordf", "fract", "nengo" } },
+        .{ 11, 0, .{ "timeampm", "ssn" } },
+        .{ 12, 0, .{ "best", "e", "numx" } },
+        .{ 12, 3, .{"d"} },
+        .{ 16, 0, .{"datetime"} },
+        .{ 18, 0, .{ "worddate", "worddatx" } },
+        .{ 19, 0, .{ "e8601dt", "dateampm" } },
+        .{ 20, 0, .{"nldate"} },
+        .{ 29, 0, .{ "weekdate", "weekdatx", "dtwkdatx" } },
+    };
+    inline for (table) |row| inline for (row[2]) |n| if (eqi(name, n)) return .{ row[0], row[1] };
+    return null;
+}
+
 /// SAS 9.4 DEFAULT width for the width-less date formats (BUG-fmtdefwidth-date,
 /// doc-finder tick250; Language Reference: Concepts p.147/164 "Write SAS date values in recognizable
 /// forms": `MONYY.`→`MAR13`, `JULIAN.`→`13076` — both 5, the 2-DIGIT-year form).
 /// The word/name formats pad into their field: WORDDATE/WORDDATX 18, WEEKDATE/
 /// WEEKDATX 29 (right-justified), MONNAME/DOWNAME 9. 0 = keep the renderer's
-/// natural form (every other format; DTMONYY/DTWKDATX/PDJULIAN/NLDATE included).
+/// natural form (every other format; DTWKDATX/PDJULIAN/NLDATE included).
 /// DATETIME's default is the one this table was missing (NOTE-datetimewidth):
 /// `DATETIMEw.d — w Default 16, Range 7–40` with the entry's own worked example
 /// `put x datetime.;` → `14MAR18:22:25:33` (SAS 9.4 Formats and Informats:
@@ -416,6 +449,14 @@ fn dateDefaultWidth(name: []const u8) usize {
     // This is also the blank-pad half of the TOD contrast (NOTE-todhourpad):
     // TOD ZERO-pads its hour, TIME BLANK-pads it. Two rules, both cited.
     if (eqi(name, "time")) return 8;
+    // The date-PART formats right-justify into their default field too (live
+    // SAS 9.4: `put d month.` of a March date is ` 3`, `julday.` of 15MAR2020
+    // ` 75`, `qtrr.` `  I`), and width-less DTMONYY is DTMONYY5. → `MAR20`.
+    if (eqi(name, "qtr") or eqi(name, "weekday")) return 1;
+    if (eqi(name, "day") or eqi(name, "month")) return 2;
+    if (eqi(name, "julday") or eqi(name, "qtrr")) return 3;
+    if (eqi(name, "year") or eqi(name, "dtyear")) return 4;
+    if (eqi(name, "dtmonyy")) return 5;
     // ponytail: DATEw. (Default 7, p.172) and TODw.d (Default 8, p.483) need no
     // entry — each renderer's natural w==0 form is ALREADY its documented
     // default width (`date.` == `date7.`; TOD's zero-padded hour makes its body
@@ -1908,7 +1949,7 @@ fn applyNest(arena: std.mem.Allocator, v: Value, spec_text: []const u8, depth: u
     // `put(1.5,e.)` is `1.50000E+00`; `put(1.5,hex.)` is `00000001`;
     // `put(1234,words.)` is `one thous*`). $HEX keeps twice the value length.
     if (spec.w == 0 and !spec.is_char) {
-        if (eqi(spec.name, "f") or eqi(spec.name, "z")) spec.w = 1 else if (eqi(spec.name, "e")) spec.w = 12 else if (eqi(spec.name, "hex")) spec.w = 8 else if (eqi(spec.name, "words")) spec.w = 10;
+        if (eqi(spec.name, "f") or eqi(spec.name, "z")) spec.w = 1 else if (eqi(spec.name, "e")) spec.w = 12 else if (eqi(spec.name, "hex")) spec.w = 8 else if (eqi(spec.name, "words") or eqi(spec.name, "wordf")) spec.w = 10 else if (eqi(spec.name, "octal")) spec.w = 3;
     }
     // BUG-fmtdefwidth-date: the width-less DATE formats do the same — render at
     // the documented DEFAULT width (MONYY/JULIAN 5 ⇒ 2-digit year: `put x monyy.`
@@ -2149,6 +2190,8 @@ fn applyNest(arena: std.mem.Allocator, v: Value, spec_text: []const u8, depth: u
     if (eqi(spec.name, "mmss")) return renderMmss(arena, valToNum(v), spec.w);
     if (eqi(spec.name, "roman")) return renderRoman(arena, valToNum(v), spec.w);
     if (eqi(spec.name, "words")) return renderWords(arena, valToNum(v), spec.w);
+    if (eqi(spec.name, "wordf")) return renderWordsOrF(arena, valToNum(v), spec.w, true);
+    if (eqi(spec.name, "octal")) return renderOctal(arena, valToNum(v), spec.w);
     // NL* en_US approximations, same house pattern as NLDATE→WORDDATE above.
     if (eqi(spec.name, "nldatm")) return renderNldatm(arena, valToNum(v), spec.w);
     if (eqi(spec.name, "nltime")) return renderTime(arena, valToNum(v), spec.w, 0, false, false);
@@ -2311,6 +2354,25 @@ fn renderHexChar(arena: std.mem.Allocator, s: []const u8, w: usize) Error![]cons
 /// zero-padded to `w` digits (low `w` digits kept if it overflows). Non-finite →
 /// blanks. Negatives render as their two's-complement bit pattern truncated to
 /// the field's `4*w` bits (SAS: -5 hex4. → FFFB).
+/// OCTALw. — the integer part (truncated) as `w` octal digits, zero-padded.
+/// A negative value is two's complement masked to the field (`octal6.` of -2
+/// is `777776`); an oversized value keeps its low digits (`octal2.` of 64 is
+/// `00`). Missing is right-justified. Default w 3 (live SAS 9.4).
+fn renderOctal(arena: std.mem.Allocator, x: f64, w: usize) Error![]const u8 {
+    if (std.math.isNan(x)) return justRight(arena, missStr(x), w);
+    const overflow = !std.math.isFinite(x) or @abs(x) >= 18446744073709551616.0;
+    var v: u128 = if (overflow) std.math.maxInt(u128) else @intFromFloat(@trunc(@abs(x)));
+    if (x < 0 and !overflow) v = 0 -% v;
+    const out = try arena.alloc(u8, w);
+    var i: usize = w;
+    while (i > 0) {
+        i -= 1;
+        out[i] = '0' + @as(u8, @intCast(v & 7));
+        v >>= 3;
+    }
+    return out;
+}
+
 fn renderHexNum(arena: std.mem.Allocator, x: f64, w: usize) Error![]const u8 {
     if (!std.math.isFinite(x)) return renderChar(arena, "", w); // missing → blanks
     // HEXw. with w>=16 shows the raw 8-byte IEEE double, big-endian, as 16 hex
@@ -2608,35 +2670,38 @@ fn buildEBody(arena: std.mem.Allocator, ax: f64, exp_in: i32, exp_digits: usize,
     return body.items;
 }
 
-/// PERCENTw.d — scale by 100, render like `w.d`, append `%`; negatives are
-/// wrapped in parentheses (SAS convention), then right-justified in `w`.
+/// PERCENTw.d — scale by 100 and lay the field out as SAS does: one slot for
+/// `(` (blank when positive), the number right-justified in the inner `w-3`
+/// columns, then `%`, then one slot for `)` (blank when positive). So
+/// `percent8.1` of 0.256 is `  25.6% ` and of -0.256 `( 25.6%)`. The inner
+/// field fits like `w.d`: decimals drop first (`percent6.1` → `  26% `), then
+/// the E form (`percent6.` of 12.3456 → ` 1E3% `), then asterisks (`percent4.`
+/// of 1 → ` *% `) — live SAS 9.4 (BUG-substrpadded).
 fn renderPercent(arena: std.mem.Allocator, x: f64, w: usize, d_in: usize) Error![]const u8 {
     if (std.math.isNan(x)) return missingAtPoint(arena, Value.missingChar(x), w, d_in, 2);
     const scaled = x * 100.0;
     const neg = scaled < 0;
-    // Fit ladder (BUG-percentfit): reduce decimals until `num%` / `(num%)` fits
-    // `w`; still too wide → asterisk-fill like SAS, never overflow the field.
-    var d: usize = @min(d_in, 15);
-    while (true) : (d -= 1) {
-        if (try buildFixed(arena, @abs(scaled), d, false, false)) |num| {
-            var body: std.ArrayList(u8) = .empty;
-            if (neg) try body.append(arena, '(');
-            try body.appendSlice(arena, num);
-            try body.append(arena, '%');
-            if (neg) try body.append(arena, ')');
-            if (w == 0 or body.items.len <= w) return justRight(arena, body.items, w);
-        } else if (w == 0) {
-            // Too big for the integer path, no width to fit → old BEST fallback.
-            var body: std.ArrayList(u8) = .empty;
-            if (neg) try body.append(arena, '(');
-            try body.appendSlice(arena, try bestNumW(arena, @abs(scaled), 0));
-            try body.append(arena, '%');
-            if (neg) try body.append(arena, ')');
-            return body.items;
-        } else break; // too big for the integer path → asterisks below
-        if (d == 0) break;
+    if (w == 0) {
+        // No field (internal callers only): natural form.
+        var body: std.ArrayList(u8) = .empty;
+        if (neg) try body.append(arena, '(');
+        const num = (try buildFixed(arena, @abs(scaled), @min(d_in, 15), false, false)) orelse try bestNumW(arena, @abs(scaled), 0);
+        try body.appendSlice(arena, num);
+        try body.append(arena, '%');
+        if (neg) try body.append(arena, ')');
+        return body.items;
     }
-    return stars(arena, w);
+    if (w < 4) return stars(arena, w);
+    const inner_w = w - 3;
+    // The inner field is an ordinary w.d field: decimals drop first, then the
+    // BEST fallback (`percent6.2` of 123.456 → ` 1E4% `), then asterisks.
+    const inner = try renderNum(arena, @abs(scaled), inner_w, @min(d_in, 15), false, false, false);
+    const out = try arena.alloc(u8, w);
+    out[0] = if (neg) '(' else ' ';
+    @memcpy(out[1 .. 1 + inner_w], inner);
+    out[w - 2] = '%';
+    out[w - 1] = if (neg) ')' else ' ';
+    return out;
 }
 
 /// NLPCTIw.d — percentage of the INTERNATIONAL expression (SAS 9.4 Formats
@@ -3977,6 +4042,13 @@ fn spellWords(arena: std.mem.Allocator, body: *std.ArrayList(u8), n_in: u64) Err
 /// w-1 characters plus `*`. Missing is "missing" and |x| >= 1e15 is
 /// "large number" (SAS 9.4 runs).
 fn renderWords(arena: std.mem.Allocator, x: f64, w: usize) Error![]const u8 {
+    return renderWordsOrF(arena, x, w, false);
+}
+
+/// WORDS (`fraction` false: "... and NN hundredths", omitted when zero) and
+/// WORDF (`fraction` true: always "... and NN/100", `three and 00/100`) share
+/// the integer spelling, the truncated hundredths and the `*` overflow cut.
+fn renderWordsOrF(arena: std.mem.Allocator, x: f64, w: usize, fraction: bool) Error![]const u8 {
     var body: std.ArrayList(u8) = .empty;
     if (std.math.isNan(x)) {
         try body.appendSlice(arena, "missing");
@@ -3990,7 +4062,11 @@ fn renderWords(arena: std.mem.Allocator, x: f64, w: usize) Error![]const u8 {
         // hundredths are TRUNCATED (1.999 → 99); the small fuzz absorbs the
         // binary representation error (10.1 → 10, not 9)
         const cents: u64 = @intFromFloat(@floor((ax - @trunc(ax)) * 100 + 1e-7));
-        if (cents > 0) {
+        if (fraction) {
+            try body.appendSlice(arena, " and ");
+            try appendPadded(arena, &body, @intCast(@min(cents, 99)), 2);
+            try body.appendSlice(arena, "/100");
+        } else if (cents > 0) {
             try body.appendSlice(arena, " and ");
             try spellWords(arena, &body, @min(cents, 99));
             try body.appendSlice(arena, " hundredths");
@@ -4138,7 +4214,11 @@ fn renderHour(arena: std.mem.Allocator, x: f64, w: usize, d: usize) Error![]cons
         return justRight(arena, try std.fmt.allocPrint(arena, "{d}", .{x}), width);
     if (d > 0) return renderNum(arena, x / 3600.0, w, d, false, false, false);
     const h: i64 = @intFromFloat(@round(x / 3600.0));
-    return justRight(arena, try std.fmt.allocPrint(arena, "{d}", .{h}), width);
+    const digits = try std.fmt.allocPrint(arena, "{d}", .{h});
+    // An hour count wider than the field is asterisk-filled (`hour.` of a
+    // DATETIME value is `**`), never an overflowing field.
+    if (digits.len > width) return stars(arena, width);
+    return justRight(arena, digits, width);
 }
 
 /// MINUTEw. — the minute component (0–59) of a SAS time. Default w 2, blank-padded
@@ -4746,11 +4826,14 @@ test "BUG-fmtnumoverflow: HEX/BINARY/E guard huge + denormal doubles (no SIGABRT
 }
 
 test "BUG-percentfit: PERCENT/NEGPAREN/E reduce decimals, then asterisk-fill" {
-    // SAS never overflows the field: percent6.2 of 123.456 drops to 0 decimals.
-    try expectFmt("12346%", .{ .num = 123.456 }, "percent6.2");
-    // in-width percent is byte-identical (right-justified, decimals kept).
-    try expectFmt(" 12.3%", .{ .num = 0.1234 }, "percent6.1");
-    try expectFmt("  (5.0%)", .{ .num = -0.05 }, "percent8.1");
+    // SAS never overflows the field: the inner w-3 field of percent6.2 holds
+    // 12345.6 only in E form (live SAS 9.4: ` 1E4% `).
+    try expectFmt(" 1E4% ", .{ .num = 123.456 }, "percent6.2");
+    try expectFmt("(1E4%)", .{ .num = -123.456 }, "percent6.2");
+    // decimals drop first: 12.34 in a 3-wide inner field → 12.
+    try expectFmt("  12% ", .{ .num = 0.1234 }, "percent6.1");
+    try expectFmt("(  5.0%)", .{ .num = -0.05 }, "percent8.1");
+    try expectFmt(" *% ", .{ .num = 1 }, "percent4."); // inner width 1 → asterisk
     // negparen that can't fit even at d=0 → all asterisks.
     try expectFmt("******", .{ .num = 12345678 }, "negparen6.");
     // in-width negparen unchanged (parens for neg, reserved blank for pos).
@@ -5478,7 +5561,7 @@ test "BUG-datefmtcluster: the rest of the date write-family (d=21930 = Thu 16JAN
     try expectFmt("20016", d, "julian."); // width-less → default 5, yyddd (BUG-fmtdefwidth-date)
     try expectFmt("2020016", d, "julian7.");
     try expectFmt("1", d, "qtr."); // quarter number
-    try expectFmt("I", d, "qtrr."); // roman quarter
+    try expectFmt("  I", d, "qtrr."); // roman quarter, default width 3
     try expectFmt("2020Q1", d, "yyq6.");
     try expectFmt("2020:1", d, "yyqc6.");
     try expectFmt("5", d, "weekday1."); // Thursday = 5 (1=Sunday)
@@ -5518,14 +5601,15 @@ test "Zw.d: zero-padded, sign-aware" {
 }
 
 test "PERCENTw.d: ×100, trailing %, parens for negatives" {
-    try expectFmt("    7.5%", .{ .num = 0.075 }, "percent8.1"); // formats_z_percent.sas
-    try expectFmt("50%", .{ .num = 0.5 }, "percent3."); // no decimals
-    try expectFmt("  (5.0%)", .{ .num = -0.05 }, "percent8.1"); // negative → parens
+    // one column each for `(` and `)` (blank when positive) — live SAS 9.4
+    try expectFmt("   7.5% ", .{ .num = 0.075 }, "percent8.1"); // formats_z_percent.sas
+    try expectFmt(" 50% ", .{ .num = 0.5 }, "percent5."); // no decimals
+    try expectFmt("(  5.0%)", .{ .num = -0.05 }, "percent8.1"); // negative → parens
 }
 
 test "GAP-fmtdefwidth-num: omitted width → SAS default 6, right-justified" {
-    try expectFmt("   50%", .{ .num = 0.5 }, "percent."); // PERCENT default w=6
-    try expectFmt(" (50%)", .{ .num = -0.5 }, "percent."); // negative → parens, still 6
+    try expectFmt("  50% ", .{ .num = 0.5 }, "percent."); // PERCENT default w=6
+    try expectFmt("( 50%)", .{ .num = -0.5 }, "percent."); // negative → parens, still 6
     try expectFmt(" 1,235", .{ .num = 1235 }, "comma."); // COMMA default w=6
     try expectFmt("  $100", .{ .num = 100 }, "dollar."); // DOLLAR default w=6
     try expectFmt("1,235 ", .{ .num = 1235 }, "negparen."); // positive reserves close-paren col
@@ -5533,7 +5617,7 @@ test "GAP-fmtdefwidth-num: omitted width → SAS default 6, right-justified" {
     try expectFmt(" 1.235", .{ .num = 1235 }, "commax."); // COMMAX default w=6
     try expectFmt("     .", .{ .num = std.math.nan(f64) }, "comma."); // missing right-justified
     // explicit widths are byte-identical (untouched by the default)
-    try expectFmt("    7.5%", .{ .num = 0.075 }, "percent8.1");
+    try expectFmt("   7.5% ", .{ .num = 0.075 }, "percent8.1");
     try expectFmt("  1,234.50", .{ .num = 1234.5 }, "comma10.2");
     // too wide for 6 → the normal fit ladder, never overflow
     try expectFmt("******", .{ .num = 12345678 }, "negparen.");
