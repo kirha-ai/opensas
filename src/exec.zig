@@ -11550,7 +11550,7 @@ test "GH#13 GAP-callexecutemacro: a trigger that SURVIVES expansion is a loud rc
     diag.resetGap();
 
     // And a single-quoted literal percent is NOT a false positive: the macro
-    // processor never scans '…' (sq_masks_triggers), so neither do we.
+    // processor never scans '…' (the single-quote rule, `sq_inert`), so neither do we.
     try t.expect(macro.residualTrigger("put 'progress: 50%done';") == null);
     try t.expect(macro.residualTrigger("/* %leftover */ put 'x';") == null);
     try t.expect(macro.residualTrigger("put \"%still_here\";") != null);

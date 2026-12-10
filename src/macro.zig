@@ -15,9 +15,8 @@
 //!
 //! ponytail — deliberately NOT the full SAS macro facility:
 //!   * one global symbol table (no `%local`/`%global`, no nested `%macro`)
-//!   * `&x`/`%x` inside SINGLE quotes resolve in macro-statement text only
-//!     (the SAS rule — see `sq_masks_triggers`); compiler-bound single-quoted
-//!     strings stay inert, also the SAS rule (printed p.38).
+//!   * `&x`/`%x` inside SINGLE quotes stay inert outside a "…" string, in
+//!     program text and macro statements alike (the SAS rule — see `sq_inert`).
 //!   * `%eval` is integer-only (`**` exponentiates); `%sysevalf` covers floats.
 //!     `%do i=… %to …` and `%do %while/%until` iterate; `%global`/`%local` share
 //!     the one global table (no real scoping). `%sysfunc` supports a string-fn
@@ -148,19 +147,27 @@ fn isMnemonic(w: []const u8) bool {
 /// plus `& % ' " ( )`). Existing sentinel bytes pass through untouched (nested
 /// %str inside %str), so masking is idempotent. Borrowed slice back if nothing
 /// masked. unmaskTriggers reverses it all at the text's exit points.
-fn maskQuoted(a: std.mem.Allocator, s: []const u8, comptime triggers: bool) Error![]const u8 {
+/// `sq_open`: `&`/`%` inside a paired '…' are left unmasked (the %NRSTR rule:
+/// `%nrstr('&t')` masks the quotes' content no further than the quotes do, so
+/// the reference resolves once the value lands in a "…" string).
+fn maskQuoted(a: std.mem.Allocator, s: []const u8, comptime triggers: bool, comptime sq_open: bool) Error![]const u8 {
     var out: std.ArrayList(u8) = .empty;
     var changed = false;
     var pair_end: ?usize = null; // the closing quote of the pair being read
+    var in_sq = false; // that pair is single-quoted
     var i: usize = 0;
     while (i < s.len) {
         const c = s[i];
         var lone: ?u8 = null;
         if (c == '\'' or c == '"') {
             if (pair_end) |e| {
-                if (i == e) pair_end = null;
+                if (i == e) {
+                    pair_end = null;
+                    in_sq = false;
+                }
             } else if (quoteEnd(s, i)) |e| {
                 pair_end = e;
+                in_sq = c == '\'';
             } else lone = if (c == '"') mask_dquote else mask_squote;
         }
         const sent: ?u8 = lone orelse switch (c) {
@@ -178,8 +185,8 @@ fn maskQuoted(a: std.mem.Allocator, s: []const u8, comptime triggers: bool) Erro
             ';' => mask_semi,
             '#' => mask_hash,
             ',' => mask_comma,
-            '&' => if (triggers) mask_amp else null,
-            '%' => if (triggers) mask_pct else null,
+            '&' => if (triggers and !(sq_open and in_sq)) mask_amp else null,
+            '%' => if (triggers and !(sq_open and in_sq)) mask_pct else null,
             else => null,
         };
         if (sent) |m| {
@@ -215,14 +222,19 @@ fn maskQuoted(a: std.mem.Allocator, s: []const u8, comptime triggers: bool) Erro
 /// Replace every real '&'/'%' plus all of group A with sentinels (borrowed
 /// slice back if none) — the NR-fn / %superq / Q-form-result rule.
 fn maskTriggers(a: std.mem.Allocator, s: []const u8) Error![]const u8 {
-    return maskQuoted(a, s, true);
+    return maskQuoted(a, s, true, false);
+}
+
+/// The %NRSTR form of maskTriggers: triggers inside a paired '…' stay live.
+fn maskNrstr(a: std.mem.Allocator, s: []const u8) Error![]const u8 {
+    return maskQuoted(a, s, true, true);
 }
 
 /// Group A only (BUG-macrogroupamasking): the .resolve quoting fns
 /// (%str/%quote/%bquote) leave `&`/`%` resolved/live but mask group A — the
 /// quoted comma/blank/operator/mnemonic is data, never syntax.
 fn maskGroupA(a: std.mem.Allocator, s: []const u8) Error![]const u8 {
-    return maskQuoted(a, s, false);
+    return maskQuoted(a, s, false, false);
 }
 
 /// Render every quoting sentinel back to its literal character(s) for text
@@ -322,24 +334,27 @@ const State = struct {
     /// the automatics are seeded exactly once per State.
     auto_seeded: bool = false,
     /// TRUE while scanning COMPILER-BOUND text (program source, macro bodies,
-    /// %if/%do branch text): a single-quoted string there is a SAS string
-    /// literal, and the word scanner does not pass &/% inside it to the macro
-    /// processor — Macro Language Ref printed p.38 ("Macro Variable
-    /// Reference": "Macro variable references that are enclosed in single
-    /// quotation marks are not resolved", the TITLE-statement example) — so
-    /// process() copies the quoted span verbatim. FALSE while scanning MACRO
-    /// statement text via resolveText (%LET values, %PUT text, macro function
-    /// arguments, %IF conditions): to the macro processor quotation marks are
-    /// ordinary characters, and ONLY the NR quoting functions mask & and % —
-    /// printed p.7 ("You must use a macro quoting function to mask the special
-    /// characters", about assigning a value containing ampersands to a macro
-    /// variable), Table 7.2 printed p.100 (`%name &name`: "%NRSTR, %NRBQUOTE,
-    /// and %NRQUOTE mask these patterns"), printed p.342 ("In addition, %NRSTR
-    /// also masks the following characters: & %"). This is the settled answer
-    /// behind BUG-letsinglequoteampunresolved / NOTE-putsinglequoteamp: a
-    /// single quote does NOT mask `&` in the macro language, only in SAS
-    /// statements.
-    sq_masks_triggers: bool = true,
+    /// %if/%do branch text); FALSE while resolveText scans MACRO statement text
+    /// (%LET values, %PUT text, macro function and call arguments, %IF
+    /// conditions). Step-boundary bookkeeping (&SYSINFO, MPRINT) only applies
+    /// to compiler-bound text. Single-quote masking does NOT depend on it:
+    /// see `sq_inert`.
+    compiler_bound: bool = true,
+    /// The single-quote rule. Outside a "double-quoted" string, a '…' span is
+    /// opaque to the macro processor in EVERY context: compiler-bound text,
+    /// %PUT text, %LET values, %IF/%WHILE/%UNTIL conditions, %DO bounds, macro
+    /// function / %SYSFUNC / macro call arguments, parameter defaults, %STR,
+    /// %QUOTE and %NRQUOTE arguments — `&`/`%` inside it are left as text
+    /// (`%put '&t' "&t";` prints `'&t' "RESOLVED"`; `%let e='&t';` stores
+    /// `'&t'`). The same holds when a resolved value is rescanned (`%put &e;`
+    /// prints `'&t'`). Inside "…" a single quote is an ordinary character.
+    /// This flag is TRUE where single quotes never mask:
+    ///   * the arguments of %BQUOTE/%NRBQUOTE (`%bquote('&t')` → 'RESOLVED');
+    ///   * text resolved inside an enclosing "…" string — a macro function's
+    ///     arguments (`"%upcase('&t')"` → "'RESOLVED'"), a macro called there
+    ///     (its %LET values too), and the rescan of a value referenced there
+    ///     (`"&e"` → "'RESOLVED'").
+    sq_inert: bool = false,
     /// TRUE while the text being produced lands inside a "double-quoted" string
     /// of an enclosing scan (a macro called as `title "%m";`): a quote that a
     /// resolution leaves there is a character of that string, not an opening
@@ -875,7 +890,7 @@ pub fn expandForExecute(text: []const u8) Error!?[]const u8 {
 /// an opensas gap, which D-009 says must be rc 2.
 ///
 /// Quote handling mirrors `process`: `/* … */` and `'…'` spans are skipped
-/// because the macro processor never scanned them either (`sq_masks_triggers`),
+/// because the macro processor never scanned them either (`sq_inert`),
 /// so a legitimate `put '%done';` is not a false positive. Inside `"…"` SAS
 /// DOES resolve triggers, so a surviving one there is genuinely unresolved.
 pub fn residualTrigger(text: []const u8) ?[]const u8 {
@@ -1146,7 +1161,7 @@ pub fn warnUnresolvedIn(toks: []const lex.Token, diags: *diag.Diagnostics) diag.
         .amp => if (i + 1 < toks.len and toks[i + 1].tag == .name)
             try warnIfPending(toks[i + 1].text, t.line, diags),
         // `"… &name …"` — the reference rides inside the literal's text
-        .string => try warnUnresolvedRaw(t.text, t.line, diags),
+        .string => try warnUnresolvedRaw(t.text, t.line, diags, false),
         else => {},
     };
 }
@@ -1154,11 +1169,33 @@ pub fn warnUnresolvedIn(toks: []const lex.Token, diags: *diag.Diagnostics) diag.
 /// The same discharge over RAW text rather than a token stream: every `&name`
 /// still standing in `text` gets the pending-warning treatment. Used for string
 /// literals inside a step or a global statement, and for `%PUT` text
-/// (NOTE-putunresolvedwarn).
-fn warnUnresolvedRaw(text: []const u8, line: usize, diags: *diag.Diagnostics) Error!void {
+/// (NOTE-putunresolvedwarn). `sq_skip`: %PUT text follows the single-quote
+/// rule (`sq_inert`) — a '…' span outside "…" was never scanned, so a
+/// reference standing there is text, not an unresolved one.
+fn warnUnresolvedRaw(text: []const u8, line: usize, diags: *diag.Diagnostics, sq_skip: bool) Error!void {
     if (g_unresolved.count() == 0) return;
     var k: usize = 0;
+    var in_dq = false;
+    var q: usize = 0; // quote state is tracked up to here
     while (std.mem.indexOfScalarPos(u8, text, k, '&')) |at| {
+        if (sq_skip) {
+            var masked = false;
+            while (q < at) : (q += 1) {
+                if (text[q] == '"') in_dq = !in_dq else if (text[q] == '\'' and !in_dq) {
+                    const close = quoteEnd(text, q) orelse text.len;
+                    if (close > at) {
+                        masked = true;
+                        break;
+                    }
+                    q = close;
+                }
+            }
+            if (masked) {
+                k = (quoteEnd(text, q) orelse text.len - 1) + 1;
+                q = k;
+                continue;
+            }
+        }
         var e = at + 1;
         if (e < text.len and isNameStart(text[e])) {
             while (e < text.len and isNameChar(text[e])) e += 1;
@@ -1255,13 +1292,12 @@ fn process(st: *State, src: []const u8, out: *std.ArrayList(u8)) Error!void {
             const end = if (rel) |r| i + 2 + r + 2 else src.len;
             try out.appendSlice(st.a, src[i..end]);
             i = end;
-        } else if (!in_dq and st.sq_masks_triggers and c == '\'') {
-            // '...' single-quoted string in COMPILER-BOUND text: SAS masks & and
-            // % inside single quotes there (double quotes still expand — printed
-            // p.38). A doubled '' is an embedded quote. Macro-STATEMENT text
-            // takes the other branch (sq_masks_triggers is false inside
-            // resolveText): quotes are ordinary characters to the macro
-            // processor and triggers inside them resolve normally.
+        } else if (!in_dq and !st.sq_inert and c == '\'') {
+            // '...' single-quoted string: & and % inside it stay text, in
+            // program text and macro statement text alike (double quotes
+            // still expand; `sq_inert` lists where single quotes do not
+            // mask). A doubled '' is an embedded quote; an unclosed quote
+            // runs to the end of this text.
             var j = i + 1;
             while (j < src.len) : (j += 1) {
                 if (src[j] == '\'') {
@@ -1281,7 +1317,7 @@ fn process(st: *State, src: []const u8, out: *std.ArrayList(u8)) Error!void {
             // works: `&&`→`&` then rescan until stable (BUG-macroindirect).
             var j = i;
             while (j < src.len and (src[j] == '&' or isNameChar(src[j]) or src[j] == '.')) j += 1;
-            const val = try resolveAmpRun(st, src[i..j]);
+            const val = try resolveAmpRun(st, src[i..j], !in_dq and !st.dq_outer and !st.sq_inert);
             if (!(quoteCheckApplies(st, in_dq) and try unbalancedResolution(st, val)))
                 try out.appendSlice(st.a, val);
             i = j;
@@ -1422,7 +1458,7 @@ fn process(st: *State, src: []const u8, out: *std.ArrayList(u8)) Error!void {
             // handleGlobal remains the authority as before.
             if (out.items.len > mark) try applyOptionsStmt(st, out.items[mark..], .macro_family);
             i = se;
-        } else if (st.exec_fn != null and st.sq_masks_triggers and !in_dq and
+        } else if (st.exec_fn != null and st.compiler_bound and !in_dq and
             (c == 'd' or c == 'D' or c == 'p' or c == 'P') and
             stmtBoundary(out.items) and (stmtKw(src, i, "data") or stmtKw(src, i, "proc")))
         {
@@ -1436,7 +1472,7 @@ fn process(st: *State, src: []const u8, out: *std.ArrayList(u8)) Error!void {
             // first statement has been read, so text later in the step (a
             // macro statement too) no longer sees a PROC COMPARE's mask, while
             // the DATA / PROC statement itself still does.
-            if (c == ';' and !in_dq and st.step_head and st.sq_masks_triggers) {
+            if (c == ';' and !in_dq and st.step_head and st.compiler_bound) {
                 st.step_head = false;
                 try st.setVar("sysinfo", "0");
             }
@@ -1495,7 +1531,7 @@ fn traceGenerated(st: *State, out: *std.ArrayList(u8)) Error!void {
     if (st.mprint_cursor > out.items.len) st.mprint_cursor = 0;
     const fresh = out.items[st.mprint_cursor..];
     st.mprint_cursor = out.items.len;
-    if (!st.plain_put or !st.mprint or st.macro_call_depth == 0 or !st.sq_masks_triggers) return;
+    if (!st.plain_put or !st.mprint or st.macro_call_depth == 0 or !st.compiler_bound) return;
     for (fresh) |ch| {
         // Watermark the pending statement with whoever is executing as its first
         // character lands. While the buffer is empty this just tracks the current
@@ -1980,16 +2016,30 @@ fn parseMindelim(st: *State, text: []const u8, from: usize, end: *usize) ?u8 {
 /// `&&`→`&` and replaces a defined `&name` with its value; the result is rescanned
 /// until nothing changes. This is what makes `&&var&i` (macro-array) indirection
 /// resolve. An undefined `&name` is left verbatim (stops that chain).
-fn resolveAmpRun(st: *State, run: []const u8) Error![]const u8 {
+///
+/// `sq_mask`: the rescan of a resolved value keeps the single-quote rule
+/// (`sq_inert`) — outside "…", a '…' span in the value stays text, so with
+/// e=`'&t'` `%put &e;` prints `'&t'`; in a "…" context (`sq_mask` false) it
+/// resolves. The value's own "…" spans are tracked for the same reason.
+fn resolveAmpRun(st: *State, run: []const u8, sq_mask: bool) Error![]const u8 {
     var cur = run;
     var pass: usize = 0;
     while (pass < 20) : (pass += 1) {
         if (std.mem.indexOfScalar(u8, cur, '&') == null) break;
         var out: std.ArrayList(u8) = .empty;
         var changed = false;
+        var in_dq = false;
         var i: usize = 0;
         while (i < cur.len) {
-            if (cur[i] == '&' and i + 1 < cur.len and cur[i + 1] == '&') {
+            if (sq_mask and cur[i] == '"') {
+                in_dq = !in_dq;
+                try out.append(st.a, '"');
+                i += 1;
+            } else if (sq_mask and !in_dq and cur[i] == '\'') {
+                const e = if (quoteEnd(cur, i)) |q| q + 1 else cur.len;
+                try out.appendSlice(st.a, cur[i..e]);
+                i = e;
+            } else if (cur[i] == '&' and i + 1 < cur.len and cur[i + 1] == '&') {
                 try out.append(st.a, '&'); // && → & (deferred to the next scan)
                 i += 2;
                 changed = true;
@@ -2381,10 +2431,15 @@ fn macroValueEnd(src: []const u8, from: usize, quote_eof: ?*bool) usize {
 /// (BUG-macrodowhilehang).
 fn nestedLet(text: []const u8) bool {
     var k: usize = 0;
+    var in_dq = false;
     while (k < text.len) {
-        // Quotation marks do NOT mask a `%` in macro statement text (the
-        // sq_masks_triggers rule), so a quoted '%let' is a live nested %LET,
-        // not inert text — no quote skip here.
+        // A single-quoted '%let' outside "…" is text (`sq_inert`), not a
+        // nested %LET.
+        if (text[k] == '"') in_dq = !in_dq;
+        if (text[k] == '\'' and !in_dq) {
+            k = (quoteEnd(text, k) orelse return false) + 1;
+            continue;
+        }
         if (text[k] == '%' and k + 1 < text.len and isNameStart(text[k + 1])) {
             var w = k + 1;
             while (w < text.len and isNameChar(text[w])) w += 1;
@@ -2534,7 +2589,7 @@ fn handlePut(st: *State, src: []const u8, from: usize) Error!usize {
     if (own_error) {
         try writeLog(st, try wrapPutText(st.a, try unmaskTriggers(st.a, text)), .plain);
     } else {
-        try warnUnresolvedRaw(text, 0, st.diags);
+        try warnUnresolvedRaw(text, 0, st.diags, !st.sq_inert);
         try writeLog(st, try wrapPutText(st.a, try unmaskTriggers(st.a, text)), .note);
     }
     return if (k < src.len) k + 1 else k; // past the ';'
@@ -3110,7 +3165,15 @@ fn macroFn(st: *State, src: []const u8, from: usize, out: *std.ArrayList(u8), ki
     // unmasked above, re-masking only '&' would let a quoted comma escape the Q
     // form as a live argument delimiter. Plain %scan/%substr return unmasked, as
     // plain %sysfunc does — SAS's non-Q functions do not quote their result.
-    try out.appendSlice(st.a, if (quote) try maskTriggers(st.a, res) else res);
+    // That unquoted result is rescanned, under the single-quote rule
+    // (`sq_inert`): `%substr(%str('&t'),2,2)` is `&t`, which resolves, while
+    // `%upcase('&t')` stays `'&T'`.
+    try out.appendSlice(st.a, if (quote)
+        try maskTriggers(st.a, res)
+    else if (std.mem.indexOfAny(u8, res, "&%") != null)
+        try resolveText(st, res)
+    else
+        res);
     return k;
 }
 
@@ -3481,15 +3544,21 @@ fn handleMask(st: *State, src: []const u8, from: usize, out: *std.ArrayList(u8),
     }
     const folded = try foldPctEscapes(st.a, pa.text);
     st.quoting_depth += 1;
+    // %BQUOTE/%NRBQUOTE read their argument without quote pairing, so a
+    // single quote masks nothing there: `%bquote('&t')` → 'RESOLVED'.
+    const saved_inert = st.sq_inert;
+    if (eqi(fname, "bquote") or eqi(fname, "nrbquote")) st.sq_inert = true;
     const text_r: Error![]const u8 = switch (mode) {
         .resolve, .resolve_mask => resolveText(st, folded),
         .mask_only => folded,
     };
+    st.sq_inert = saved_inert;
     st.quoting_depth -= 1;
     const text = try text_r;
     try out.appendSlice(st.a, switch (mode) {
         .resolve => try maskGroupA(st.a, text),
-        .mask_only, .resolve_mask => try maskTriggers(st.a, text),
+        .mask_only => try maskNrstr(st.a, text),
+        .resolve_mask => try maskTriggers(st.a, text),
     });
     return pa.end;
 }
@@ -4816,6 +4885,17 @@ fn tokenizeEval(a: std.mem.Allocator, s: []const u8, minop: bool) Error![]const 
         }
         if (c == ' ' or c == '\t' or c == '\n' or c == '\r') {
             i += 1;
+        } else if ((c == '\'' or c == '"') and quoteEnd(s, i) != null) {
+            // A quoted string is ONE character operand, quotes included:
+            // blanks, operators and `&` inside it are text, so `"John Smith"
+            // = "John Smith"` and `'a & b' = 'a & b'` compare true and
+            // `"1+1" = "2"` false. Operand characters glued after the close
+            // quote belong to the same operand.
+            var j = quoteEnd(s, i).? + 1;
+            while (j < s.len and isOperandChar(s[j]) and
+                !(s[j] == 0xC2 and j + 1 < s.len and s[j + 1] == 0xAC)) j += 1;
+            try out.append(a, .{ .op = .str_, .text = try unmaskTriggers(a, s[i..j]) });
+            i = j;
         } else if (isOperandChar(c)) {
             var j = i;
             // …and the operand scan must STOP at the glyph too, or a glued
@@ -5222,15 +5302,19 @@ fn resolveText(st: *State, text: []const u8) Error![]const u8 {
     // A failed return-to-pool must not fail the call: the scratch just
     // orphans (pre-fix behavior for that one buffer); output is unaffected.
     defer st.scratch_pool.append(st.a, tmp) catch {};
-    // Every resolveText caller hands over MACRO statement text (see
-    // sq_masks_triggers): single quotes must NOT mask &/% in this scan.
-    // Save/restore — an enclosing compiler-bound process() scan owns the
-    // true value and needs it back when this resolution returns.
-    const saved_mask = st.sq_masks_triggers;
-    st.sq_masks_triggers = false;
-    defer st.sq_masks_triggers = saved_mask;
-    // The quotes of the enclosing scan do not reach into this text: SAS scans
-    // a macro function's arguments for quotes even inside a "…" string.
+    // Every resolveText caller hands over MACRO statement text, not
+    // compiler-bound text. Save/restore — an enclosing compiler-bound
+    // process() scan owns the true value and needs it back afterwards.
+    const saved_bound = st.compiler_bound;
+    st.compiler_bound = false;
+    defer st.compiler_bound = saved_bound;
+    // Inside an enclosing "…" string a single quote is an ordinary character,
+    // so it does not mask triggers in this text either (`sq_inert`).
+    const saved_inert = st.sq_inert;
+    st.sq_inert = saved_inert or st.dq_outer;
+    defer st.sq_inert = saved_inert;
+    // For the lone-quote check the quotes of the enclosing scan do not reach
+    // into this text: a macro function's arguments are checked on their own.
     const saved_dq = st.dq_outer;
     st.dq_outer = false;
     defer st.dq_outer = saved_dq;
@@ -5443,9 +5527,8 @@ test "ISS-letquotedsemi: a quoted ; in a %let value is literal, not the terminat
     // `%let SEP=";";` — the `;` inside the quotes is part of the value; only the
     // trailing `;` ends the statement. &SEP resolves to the two-quote-plus text.
     try expectExpand("%let SEP=\";\";x=&SEP;", "x=\";\";");
-    // single quotes too (the terminator rule is the same — quote BALANCING is
-    // quote-kind-blind; what single quotes no longer do is mask &/% in macro
-    // statement text, sq_masks_triggers); and a longer value with an interior ;
+    // single quotes too (quote BALANCING is quote-kind-blind); and a longer
+    // value with an interior ;
     try expectExpand("%let a=';';[&a]", "[';']");
     try expectExpand("%let m=\"a;b\";[&m]", "[\"a;b\"]");
     // a doubled quote inside the value is not the close, so the ; after it is still
@@ -5472,45 +5555,83 @@ test "LETQUOTE-eof: an unclosed quote in a %let value warns instead of silently 
     try std.testing.expectEqualStrings("", try clean.render());
 }
 
-test "BUG-letsinglequoteampunresolved: %LET resolves & inside single quotes at STORAGE time" {
-    // The settled rule (see `sq_masks_triggers`): a single quote masks &/% in
-    // COMPILER-BOUND text only (Macro Language Ref printed p.38, the TITLE
-    // example). In a MACRO statement the macro processor resolves triggers
-    // inside both quote kinds; masking requires an NR quoting function
-    // (printed p.7: "You must use a macro quoting function to mask the special
-    // characters" — about assigning a value containing ampersands to a macro
-    // variable; Table 7.2 printed p.100, `%name &name`: "%NRSTR, %NRBQUOTE,
-    // and %NRQUOTE mask these patterns"; printed p.342: "In addition, %NRSTR
-    // also masks the following characters: & %").
-    //
-    // %LET therefore resolves at ASSIGNMENT time and stores the RESOLVED text
-    // (the %LET entry's own examples resolve the RHS "before assignment",
-    // printed p.403-404). We stored the raw text and resolved at reference
-    // time — invisible to `&q` (it renders right either way, which is why QA
-    // F2 survived) but wrong three ways: SYMGET handed a DATA step the literal
-    // 'AT&t' at rc 0 (silent wrong value crossing into stored data), %SUPERQ
-    // read the unresolved text, and a later `%let t=…` retroactively changed
-    // `&q` — late binding SAS never does. The double-quoted form was already
-    // correct; arm one pins both quote kinds to the SAME snapshot semantics.
+test "BUG-macrosinglequote: %LET stores & inside single quotes unresolved" {
+    // The single-quote rule (`sq_inert`), measured on SAS 9.4:
+    // `%let e='&t'; %put &e;` prints `'&t'`, `%put %superq(e);` prints `'&t'`,
+    // and the stored reference resolves later only where single quotes are
+    // ordinary characters — inside a "…" string (`x="&e";` gives 'RESOLVED'),
+    // with the value of t at that time.
     try expectExpand(
-        "%let t=RESOLVED;%let q='AT&t';[&q][%superq(q)]%let t=CHANGED;[&q]",
-        "['ATRESOLVED']['ATRESOLVED']['ATRESOLVED']",
+        "%let t=RESOLVED;%let q='AT&t';[&q][%superq(q)]%let t=CHANGED;[&q]\"&q\"",
+        "['AT&t']['AT&t']['AT&t']\"'ATCHANGED'\"",
     );
-    // Double quotes: unchanged — already storage-time, same result.
+    // Double quotes: resolved at storage time.
     try expectExpand(
         "%let t=RESOLVED;%let q=\"AT&t\";[&q][%superq(q)]%let t=CHANGED;[&q]",
         "[\"ATRESOLVED\"][\"ATRESOLVED\"][\"ATRESOLVED\"]",
     );
-    // Masking still works — through %NRSTR, the doc's route, not the quotes.
-    try expectExpand("%let t=RESOLVED;%let q=%nrstr('AT&t');[&q]", "['AT&t']");
-    // A quoted nested %LET is a LIVE nested %LET under the same rule (quotes
-    // don't mask `%` either): the nestedLet guard must see through them.
+    // A single quote inside "…" is ordinary: `%let y="'&t'";` resolves.
+    try expectExpand("%let t=R;%let y=\"'&t'\";[&y]", "[\"'R'\"]");
+    // %NRSTR masks a reference inside "…" but not inside '…': in a "…"
+    // string `%nrstr('&t')` resolves and `%nrstr("&t")` does not.
+    try expectExpand("%let t=R;%let q=%nrstr('AT&t');[&q]\"&q\"", "['AT&t']\"'ATR'\"");
+    try expectExpand("%let t=R;%let q=%nrstr(\"AT&t\");[&q]\"&q\"", "[\"AT&t\"]\"\"AT&t\"\"");
+    // A quoted '%let' is text, not a nested %LET statement.
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     var diags = diag.Diagnostics.init(arena.allocator());
-    _ = try expand(arena.allocator(), "%let q='%let';", &diags);
-    try std.testing.expect(diags.hasErrors());
-    try std.testing.expect(std.mem.indexOf(u8, try diags.render(), "not valid inside a %LET value") != null);
+    const outp = try expand(arena.allocator(), "%let q='%let';[&q]", &diags);
+    try std.testing.expectEqualStrings("['%let']", outp);
+    try std.testing.expect(!diags.hasErrors());
+}
+
+test "BUG-macrosinglequote: single quotes mask & and % in every macro context" {
+    // Each arm is a SAS 9.4 measurement (the %PUT line SAS prints).
+    const S = struct {
+        fn log(src: []const u8, want: []const u8) !void {
+            var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+            defer arena.deinit();
+            const a = arena.allocator();
+            var d = diag.Diagnostics.init(a);
+            _ = try expand(a, src, &d);
+            try std.testing.expectEqualStrings(want, try d.render());
+        }
+    };
+    const pre = "%let t=RESOLVED;%macro m;MC%mend;";
+    // %PUT text: '…' masks & and %, "…" resolves; ' inside "…" is ordinary.
+    try S.log(pre ++ "%put '&t' \"&t\" '%m' \"%m\";", "NOTE: '&t' \"RESOLVED\" '%m' \"MC\"\n");
+    try S.log(pre ++ "%put \"a'&t'b\" 'a\"&t\"b' '&t'&t'&t';", "NOTE: \"a'RESOLVED'b\" 'a\"&t\"b' '&t'RESOLVED'&t'\n");
+    // A rescanned value keeps the rule: `%put &e;` vs `%put "&e";`.
+    try S.log(pre ++ "%let e='&t';%put &e \"&e\" %length(&e);", "NOTE: '&t' \"'RESOLVED'\" 4\n");
+    // %IF conditions and %EVAL: a quoted string is one operand.
+    try S.log(pre ++ "%macro c;%if '&t'='RESOLVED' %then %put T;%else %put F;%if '&t'='&t' %then %put T;%mend;%c",
+        "NOTE: F\nNOTE: T\n");
+    try S.log(pre ++ "%put %eval('&t' = '&t') %eval('a & b' = 'a & b') %eval(\"a b\"=\"a b\") %eval(\"1+1\"=\"2\");", "NOTE: 1 1 1 0\n");
+    // %DO bounds: %length('&n') is 4.
+    try S.log("%let n=3;%macro d;%do i=1 %to %length('&n');%put &i;%end;%mend;%d", "NOTE: 1\nNOTE: 2\nNOTE: 3\nNOTE: 4\n");
+    // Macro function and %SYSFUNC arguments; a non-Q result is rescanned.
+    try S.log(pre ++ "%put %upcase('&t') %length('&t') %index('&t',t) %sysfunc(cats('&t',x)) %substr(%str('&t'),2,2) %qsubstr('&t',2,2);",
+        "NOTE: '&T' 4 3 '&t'x RESOLVED &t\n");
+    // Macro call arguments, keyword values and parameter defaults.
+    try S.log(pre ++ "%macro a(p);[&p]%mend;%macro k(p='&t');%put [&p];%mend;%put %a('&t') %a('%m') %a(\"'&t'\");%k()",
+        "NOTE: ['&t'] ['%m'] [\"'RESOLVED'\"]\nNOTE: ['&t']\n");
+    // Quoting functions: %STR/%NRSTR/%QUOTE keep the rule, %BQUOTE/%NRBQUOTE
+    // do not pair quotes and resolve.
+    try S.log(pre ++ "%put %str('&t') %nrstr('&t') %quote('&t') %bquote('&t') %nrbquote('%m') %str(%'&t%');",
+        "NOTE: '&t' '&t' '&t' 'RESOLVED' 'MC' 'RESOLVED'\n");
+    // Inside an enclosing "…" string, a macro function's arguments resolve.
+    try S.log(pre ++ "%put \"%upcase('&t')\" \"%sysfunc(cats('&t'))\";", "NOTE: \"'RESOLVED'\" \"'RESOLVED'\"\n");
+    // Quotes protect ; and , in macro statements.
+    try S.log(pre ++ "%put 'a;b' &t;%macro r(p);%put [&p];%mend;%r('e,f' &t)", "NOTE: 'a;b' RESOLVED\nNOTE: ['e,f' RESOLVED]\n");
+    // Compiler-bound text: '…' stays inert, "…" resolves.
+    try expectExpand(pre ++ "%let e='&t';put '&t %m' \"&t\" &e \"&e\";", "put '&t %m' \"RESOLVED\" '&t' \"'RESOLVED'\";");
+    // BUG-macrounbalancedquote interplay: a quoted reference to a value with
+    // a lone quote is never resolved, so it prints as written, no ERROR.
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    var d = diag.Diagnostics.init(arena.allocator());
+    _ = try expand(arena.allocator(), "%let q=it%str(%')s;%put '&q' \"&q\";", &d);
+    try std.testing.expectEqualStrings("NOTE: '&q' \"it's\"\n", try d.render());
 }
 
 test "%macro / %mend and %name(args) invocation" {
@@ -6481,11 +6602,10 @@ test "BUG-macrodowhilehang: nested %let in a %let value errors loud, never hangs
     try expectExpand("%macro w;%let i=1;%do %while(&i <= 3);[&i]%let i=%eval(&i+1);%end;%mend;%w", "[1][2][3]");
     try expectExpand("%macro u;%let k=0;%do %until(&k >= 3);[&k]%let k=%eval(&k+1);%end;%mend;%u", "[0][1][2]");
     // NR-quoted `%let` TEXT is a value, not a statement — must NOT error.
-    // %nrstr is the ONLY in-value route that masks `%` (printed p.342: "In
-    // addition, %NRSTR also masks the following characters: & %"); %str and
-    // quotation marks do not (%str(%let) expanding to empty is pre-existing
-    // %str semantics, untouched here; a quoted '%let' is a LIVE nested %LET
-    // under the sq_masks_triggers rule and errors — pinned by the ticket test).
+    // %nrstr masks `%` (printed p.342: "In addition, %NRSTR also masks the
+    // following characters: & %"); %str does not (%str(%let) expanding to
+    // empty is pre-existing %str semantics, untouched here). A single-quoted
+    // '%let' is text too — pinned by the BUG-macrosinglequote test.
     var arena2 = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena2.deinit();
     var diags2 = diag.Diagnostics.init(arena2.allocator());
@@ -7694,47 +7814,35 @@ test "NOTE-putunresolvedwarn: %PUT warns for a reference it prints unresolved (p
     try S.log("%let known=ok;%put R[&known];", "NOTE: R[ok]\n");
 
     // THE SAME FALSE-POSITIVE CONTROLS as the step path, because they run
-    // through the SAME `g_unresolved` gate — but every arm here rests on the
-    // rule that actually governs MACRO statements (NOTE-putsinglequoteamp):
+    // through the SAME `g_unresolved` gate (NOTE-putsinglequoteamp):
     //
     //   * `a & b` is not a trigger — Macro Ref printed p.21 defines a macro
     //     trigger as "an ampersand (&) or percent sign (%) followed by a
     //     nonblank character", so the blank disqualifies it;
-    //   * `'AT&T'` WARNS — quotation marks are ordinary characters to the
-    //     macro processor; masking `&` requires an NR quoting function
-    //     (printed p.7: "You must use a macro quoting function to mask the
-    //     special characters", about assigning a value containing ampersands
-    //     to a macro variable; Table 7.2 printed p.100, `%name &name`:
-    //     "%NRSTR, %NRBQUOTE, and %NRQUOTE mask these patterns"; printed
-    //     p.342: "In addition, %NRSTR also masks the following characters:
-    //     & %"). 85087c38 asserted SILENCE here citing printed p.38 — but
-    //     p.38 ("Macro Variable Reference") is the SAS-STATEMENT rule: its
-    //     own example is a TITLE statement, i.e. quoted string literals in
-    //     compiler-bound text. It does not govern %PUT, and the old arm
-    //     passed only because T was never recorded as a trigger — a control
-    //     passing by accident (QA F3);
-    //   * `%nrstr(&hidden)` is the masking route the rule names, and is
-    //     explicitly warning-free (printed p.106). This arm also proves the
-    //     scan happens BEFORE unmaskTriggers — one line later the sentinel
-    //     is a plain `&` and would have matched.
+    //   * `'AT&T'` is SILENT — %PUT text follows the single-quote rule
+    //     (`sq_inert`): SAS 9.4 prints `%put B='&t' "&t";` as
+    //     `B='&t' "RESOLVED"`, so the quoted reference is never scanned and
+    //     never warns, defined or not;
+    //   * `%nrstr(&hidden)` is warning-free (printed p.106). This arm also
+    //     proves the scan happens BEFORE unmaskTriggers — one line later the
+    //     sentinel is a plain `&` and would have matched.
     try S.log("%put R[a & b];", "NOTE: R[a & b]\n");
-    try S.log("%put R['AT&T'];", "WARNING: Apparent symbolic reference T not resolved.\n" ++
-        "NOTE: R['AT&T']\n");
+    try S.log("%put R['AT&T'];", "NOTE: R['AT&T']\n");
     try S.log("%put R[%nrstr(&hidden)];", "NOTE: R[&hidden]\n");
 
-    // The rule cuts both ways (QA F3a): a DEFINED reference RESOLVES inside
-    // single quotes in %PUT text, exactly as it does inside double quotes.
-    try S.log("%let t=RESOLVED;%put A['AT&t'];", "NOTE: A['ATRESOLVED']\n");
+    // A DEFINED reference inside single quotes stays text too; inside double
+    // quotes it resolves.
+    try S.log("%let t=RESOLVED;%put A['AT&t'];", "NOTE: A['AT&t']\n");
     try S.log("%let t=RESOLVED;%put A[\"AT&t\"];", "NOTE: A[\"ATRESOLVED\"]\n");
+    // A single quote inside "…" is an ordinary character.
+    try S.log("%let t=RESOLVED;%put A[\"a'&t'b\"];", "NOTE: A[\"a'RESOLVED'b\"]\n");
 
-    // And the warning no longer rides NAME HISTORY (QA F3b): before the fix
-    // a single-quoted reference warned iff the same name had failed ELSEWHERE
-    // first. Same text, same outcome, either order.
-    try S.log("%put P2['AT&TT'];", "WARNING: Apparent symbolic reference TT not resolved.\n" ++
-        "NOTE: P2['AT&TT']\n");
+    // The warning does not ride NAME HISTORY: an unresolved name warns where
+    // it is scanned, and a quoted occurrence of the same name stays silent in
+    // either order.
+    try S.log("%put P2['AT&TT'];", "NOTE: P2['AT&TT']\n");
     try S.log("%put P0[&tt];%put P2['AT&TT'];", "WARNING: Apparent symbolic reference TT not resolved.\n" ++
         "NOTE: P0[&tt]\n" ++
-        "WARNING: Apparent symbolic reference TT not resolved.\n" ++
         "NOTE: P2['AT&TT']\n");
 
     // An undefined automatic (&SYS*) is warned EAGERLY by resolveAmpRun and
