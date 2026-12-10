@@ -1431,7 +1431,7 @@ pub fn runMeans(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) diag.
         } else if (tkKw(toks[i], "id")) {
             i += 1; // `id v …;` — carry each id var's within-group MAX into OUTPUT (BUG-meansidnoop)
             // Repeated ID statements ACCUMULATE (SAS 9.4: `id k2; id k3;`
-            // carries both into OUT=), unlike VAR/CLASS/BY.
+            // carries both into OUT=), like VAR and CLASS.
             while (i < toks.len and toks[i].tag != .semicolon) : (i += 1) {
                 if (try appendMeansListItem(arena, toks, &i, &id_names)) continue;
             }
