@@ -11,6 +11,7 @@ pub const parser_expr = @import("parser_expr.zig");
 pub const parser = @import("parser.zig");
 pub const io = @import("io.zig");
 pub const listing_center = @import("listing_center.zig");
+pub const means_listing = @import("means_listing.zig");
 pub const xport = @import("xport.zig");
 pub const sas7bdat = @import("sas7bdat.zig");
 pub const sas7bcat = @import("sas7bcat.zig");
@@ -165,6 +166,7 @@ test {
     _ = @import("stat/dataset_ucov.zig");
     _ = @import("contents_position.zig");
     _ = @import("listing_center.zig");
+    _ = @import("means_listing.zig");
     _ = @import("stat/score005_tests.zig");
     _ = @import("stat/effectplot.zig");
     _ = @import("stat/mcmc.zig");

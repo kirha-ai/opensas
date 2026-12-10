@@ -3300,7 +3300,10 @@ fn runProc(a: std.mem.Allocator, listing_out: *std.ArrayList(u8), lib: *sas.exec
     // (substituted per group in printTable); otherwise titles stamp once here.
     const print_bysubst = eqi(proc, "print") and g.hasBySubst();
     const titles_start = out.items.len;
-    if (listing and !print_bysubst) try g.emitTitles(a, out);
+    // MEANS/SUMMARY place their TITLE lines themselves, centred under
+    // CENTER (GAP-meanslisting).
+    const own_titles = eqi(proc, "means") or eqi(proc, "summary");
+    if (listing and !print_bysubst and !own_titles) try g.emitTitles(a, out);
     const titles_end = out.items.len;
 
     if (eqi(proc, "sort")) {
