@@ -929,6 +929,10 @@ pub const Executor = struct {
     // `_INFILE_` was referenced this step (BUG-infilebufvar): maybeNoteUninit
     // defines it as a char automatic; execInput then publishes each record.
     refs_infile: bool = false,
+    // Instream `_INFILE_` length after an `_infile_ = …` write (null → none):
+    // SAS keeps the written length as the card buffer's length, so a later
+    // record no longer than it pads only to it (see infileRecord).
+    infile_len: ?usize = null,
     pending_label: []const u8 = "", // GOTO/LINK target, carried out to runProgram
     // Flattened step body (BUG-controlflownesting): the whole program compiled to
     // a linear op stream with resolved label offsets — labels at ANY nesting depth
@@ -3336,8 +3340,31 @@ pub const Executor = struct {
     /// an unread record (SAS: that write lands in the stale buffer, invisible).
     /// The PDV value itself is set by the callers.
     fn writeInfileBuffer(self: *Executor, text: []const u8) void {
+        self.infile_len = text.len;
         if ((self.li.hold_iter or self.li.hold_across) and self.li.cur < self.li.lines.len)
             self.li.lines[self.li.cur] = text;
+    }
+
+    /// The `_INFILE_` value for record `li`. An instream (DATALINES/CARDS)
+    /// record is a card image: SAS 9.4 pads it with blanks to the card width —
+    /// 80, or the longest record read so far rounded up to a multiple of 80
+    /// (`abc` is 80 long, after a 170-byte record 240) — so `put _infile_`
+    /// writes the trailing blanks, LENGTHC(_infile_) is 80 and LENGTH() the
+    /// text's own length. After `_infile_ = v` the buffer takes v's length,
+    /// and a later record no longer than that pads only to it (`_infile_ =
+    /// 'XXX'` then reading `bbb` gives `bbb`); a longer one restores the card
+    /// width. An external file's record is kept as read.
+    fn infileRecord(self: *Executor, li: usize, rec: []const u8) Error![]const u8 {
+        if (!io.card_image) return rec;
+        var w = io.effLen(li, rec);
+        if (self.infile_len) |l| {
+            if (rec.len <= l) w = l else self.infile_len = null;
+        }
+        if (w <= rec.len) return rec;
+        const buf = try self.arena.alloc(u8, w);
+        @memcpy(buf[0..rec.len], rec);
+        @memset(buf[rec.len..], ' ');
+        return buf;
     }
 
     /// Run one INPUT statement against the shared line cursor. Resumes mid-record
@@ -3511,7 +3538,7 @@ pub const Executor = struct {
         // `_INFILE_` (BUG-infilebufvar): publish the raw record this INPUT just
         // consumed (`last` is the record index readList finished on). The slice
         // borrows the datalines/infile arena text — stable for the whole step.
-        if (self.refs_infile and last < full.len) try self.pdv.set("_infile_", .{ .str = full[last] });
+        if (self.refs_infile and last < full.len) try self.pdv.set("_infile_", .{ .str = try self.infileRecord(last, full[last]) });
         // END= from the post-advance position (`last` is the shared high-water
         // value) — not the iteration-top guess, which went stale the moment
         // this INPUT consumed more than one record (BUG-infileendmultirec).
@@ -8514,7 +8541,9 @@ pub const Executor = struct {
         self.put_redirect = &buf;
         defer self.put_redirect = null;
         try self.putAllVars(.all, &need_space, &owe_blank);
-        try self.diags.note(0, "{s}", .{buf.items});
+        // Plain log text, as SAS 9.4 writes it: no `NOTE: ` prefix, so the
+        // LINESIZE wrap (putWrapWidth) spans the whole line.
+        try self.diags.plainLine(buf.items);
     }
 
     /// The label SAS prints for a `put name=;` item: the variable's DEFINED case
@@ -9953,6 +9982,10 @@ fn inputHold(items: []const ast.InputItem) InputHold {
 fn recordShort(line: []const u8, from: usize, items: []const ast.InputItem, dlm: ?[]const u8) bool {
     var need: usize = 0;
     for (items) |it| if (it.name.len > 0) {
+        // An instream record is an 80-column card image (io.card_image): a
+        // formatted or column read inside it never runs short, so STOPOVER
+        // does not fire for it (SAS 9.4: `input a $2. b $4.` on `AB`).
+        if (io.card_image and it.informat != null and !it.list_mod) continue;
         need += 1;
     };
     if (need == 0) return false;
@@ -13504,6 +13537,7 @@ test "MODIFY-BY no-match: ERROR + _IORC_=_DSENMR, unmatched row NOT fabricated (
     // transaction row (id=3), automatics last.
     const dump = f.diags.list.items[f.diags.list.items.len - 1];
     try t.expectEqual(diag.Severity.note, dump.severity);
+    try t.expect(dump.plain); // plain log text: no `NOTE: ` prefix (SAS 9.4)
     try t.expectEqualStrings("id=3 v=30 _ERROR_=1 _N_=2", dump.message);
 }
 

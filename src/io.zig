@@ -82,6 +82,23 @@ pub var global_nobyline: bool = false;
 /// p.533; proc.zig BUG-sortseq). ASCII (byte order) is the default.
 pub var global_sortseq_linguistic: bool = false;
 
+/// Restore every OPTIONS-set global above to its SAS default. `main.interpret`
+/// calls it at the start of each program: one process can run several
+/// programs (the wasm page, a test or driver calling interpret repeatedly),
+/// and an earlier program's OPTIONS must not shape the next one.
+pub fn resetOptions() void {
+    global_firstobs = 1;
+    global_obs = std.math.maxInt(usize);
+    global_missing = '.';
+    global_linesize = 0;
+    global_pagesize = 0;
+    global_center = true;
+    global_dkricond = .err;
+    global_dkrocond = .warn;
+    global_nobyline = false;
+    global_sortseq_linguistic = false;
+}
+
 /// An OBS=/FIRSTOBS= value at toks[j]: an integer, optionally with a K/M/G
 /// suffix (×1024ⁿ — `obs=2k` is 2048, never 2), MAX (all observations), or MIN
 /// (1). null on anything else — the caller fails LOUD naming the option
@@ -229,7 +246,7 @@ pub fn stampedMemberName(path: []const u8, bytes: []const u8) []const u8 {
 /// sets this around each INPUT; external files use their true record length.
 pub var card_image: bool = false;
 
-fn effLen(li: usize, line: []const u8) usize {
+pub fn effLen(li: usize, line: []const u8) usize {
     if (!card_image) return line.len;
     // The card width only GROWS: real SAS 9.4 reads `next` (4 bytes) FOLLOWING
     // an 85-byte record with `@82 y $5.` as blank (no flow), but `next` BEFORE

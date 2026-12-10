@@ -207,6 +207,7 @@ pub fn interpret(a: std.mem.Allocator, out: *std.ArrayList(u8), diags: *sas.diag
     ods_listing = .{};
     sas.format.resetPerRun();
     sas.functions.resetPerRun(); // drop prior-run prx/dsfns/hashing handles (taste #12)
+    sas.io.resetOptions(); // a prior run's OPTIONS (LINESIZE=, MISSING=, OBS=, …) must not leak
     sas.diag.resetGap(); // clear the per-run opensas-gap flag (D-009 exit code)
     sas.pdv.setValidVarName(.v7); // VALIDVARNAME is session state; default is V7 for each interpret() run.
     // …and resetGap's TWIN gap flag (BUG-fmterrorneverreset): `gap` is `g_failed
@@ -6086,6 +6087,14 @@ fn expectRun(src: []const u8, want: []const u8) !void {
     var out: std.ArrayList(u8) = .empty;
     try interpret(a, &out, &diags, src, null); // io-free: no LIBNAME/CSV in these
     try std.testing.expectEqualStrings(want, out.items);
+}
+
+test "BUG-putfilemore: interpret() resets global OPTIONS between runs in one process" {
+    // run 1 sets MISSING= and LINESIZE=; run 2 (no OPTIONS) must see the defaults.
+    try expectRun("options missing='*' linesize=64;\ndata _null_; file print; x=.; put x; run;\n", "*\n");
+    try std.testing.expectEqual(@as(usize, 64), sas.io.global_linesize);
+    try expectRun("data _null_; file print; x=.; put x; run;\n", ".\n");
+    try std.testing.expectEqual(@as(usize, 0), sas.io.global_linesize);
 }
 
 test "PROC PRINT with BY emits per-group sections, subtotals, and a grand total (BUG-printbysubtotal)" {

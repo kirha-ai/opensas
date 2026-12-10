@@ -42,14 +42,7 @@ export fn run(src_ptr: [*]const u8, src_len: usize) i32 {
     // `cli.interpret` — including `cli.g_failed`, which this function used to clear
     // itself. That private copy of main's reset list is exactly how `g_fmt_error`
     // and `g_nofmterr` came to leak across programs here: one list, one place.
-    // OPTIONS set by an earlier program must not shape this one: the page keeps
-    // one module instance across runs (the CLI starts a fresh process).
-    sas.io.global_linesize = 0;
-    sas.io.global_pagesize = 0;
-    sas.io.global_center = true;
-    sas.io.global_missing = '.';
-    sas.io.global_dkricond = .err;
-    sas.io.global_dkrocond = .warn;
+    // OPTIONS set by an earlier program are reset there too (io.resetOptions).
     var diags = sas.diag.Diagnostics.init(a);
     var out: std.ArrayList(u8) = .empty;
     var svgs: std.ArrayList(sas.proc.native_graphics.Graphic) = .empty;
