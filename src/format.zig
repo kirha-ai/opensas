@@ -720,6 +720,20 @@ fn renderPicture(arena: std.mem.Allocator, x: f64, e: UserFmtEntry, w: usize, na
     return out;
 }
 
+/// Does a range of the user VALUE format `spec_text` cover `v` (an OTHER=
+/// range covers every value)? null when `spec_text` names no user VALUE
+/// format (a built-in, a PICTURE, an unknown name). PROC MEANS CLASS
+/// `/ PRELOADFMT EXCLUSIVE` keeps only covered values.
+pub fn userFmtCovers(v: Value, spec_text: []const u8) ?bool {
+    const spec = parseSpec(spec_text);
+    var named = false;
+    for (user_catalog) |uf| {
+        if (!uf.is_picture and uf.is_char == spec.is_char and eqi(uf.name, spec.name)) named = true;
+    }
+    if (!named) return null;
+    return lookupUserFmt(v, spec) != null;
+}
+
 fn lookupUserFmt(v: Value, spec: Spec) ?UserFmtEntry {
     if (user_catalog.len == 0 or spec.name.len == 0) return null;
     for (user_catalog, 0..) |uf, i| {
@@ -2241,7 +2255,7 @@ fn applyNest(arena: std.mem.Allocator, v: Value, spec_text: []const u8, depth: u
     if (eqi(spec.name, "mmyyp")) return renderYymm(arena, valToNum(v), spec.w, '.', true);
     if (eqi(spec.name, "mmyys")) return renderYymm(arena, valToNum(v), spec.w, '/', true);
     if (eqi(spec.name, "time"))
-        return renderTime(arena, valToNum(v), spec.w, spec.d, false, false);
+        return renderTimeLadder(arena, valToNum(v), spec.w, spec.d, false);
     // WRITE-side date/time cluster (BUG-dateformats) — all fell through to the
     // numeric renderer and printed the raw SAS number.
     if (eqi(spec.name, "monyy")) return renderMonyy(arena, valToNum(v), spec.w);
@@ -2324,7 +2338,7 @@ fn applyNest(arena: std.mem.Allocator, v: Value, spec_text: []const u8, depth: u
     if (eqi(spec.name, "julday")) return renderJulday(arena, valToNum(v), spec.w);
     if (eqi(spec.name, "pdjulian")) return renderJulian(arena, valToNum(v), spec.w); // yyyyddd, JULIAN twin
     if (eqi(spec.name, "dateampm")) return renderDateAmpm(arena, valToNum(v), spec.w, spec.d);
-    if (eqi(spec.name, "mmss")) return renderMmss(arena, valToNum(v), spec.w, spec.d);
+    if (eqi(spec.name, "mmss")) return renderUnitPair(arena, valToNum(v), spec.w, spec.d, 1.0, 5);
     if (eqi(spec.name, "roman")) return renderRoman(arena, valToNum(v), spec.w);
     if (eqi(spec.name, "words")) return renderWords(arena, valToNum(v), spec.w);
     if (eqi(spec.name, "wordf")) return renderWordsOrF(arena, valToNum(v), spec.w, true);
@@ -2344,7 +2358,7 @@ fn applyNest(arena: std.mem.Allocator, v: Value, spec_text: []const u8, depth: u
     if (eqi(spec.name, "nlpcti")) return renderNlpcti(arena, valToNum(v), spec.w, spec.d);
     if (eqi(spec.name, "nlpctn")) return renderNlpctn(arena, valToNum(v), spec.w, spec.d);
     // Time hour:minute + component formats (GAP-timeformats).
-    if (eqi(spec.name, "hhmm")) return renderHhmm(arena, valToNum(v), spec.w);
+    if (eqi(spec.name, "hhmm")) return renderUnitPair(arena, valToNum(v), spec.w, spec.d, 60.0, 5);
     if (eqi(spec.name, "hour")) return renderHour(arena, valToNum(v), spec.w, spec.d);
     if (eqi(spec.name, "minute")) return renderMinute(arena, valToNum(v), spec.w);
     if (eqi(spec.name, "second")) return renderSecond(arena, valToNum(v), spec.w);
@@ -3599,6 +3613,78 @@ fn decimalDigits(n: u64) usize {
     return digits;
 }
 
+/// TIMEw.d and TODw.d — the field ladder (SAS 9.4 M9, GAP-meansleft). The
+/// longest of `h:mm:ss[.f]`, `h:mm`, `h` that fits w is written; when not even
+/// the hours fit, the field is asterisk-filled (`525937` under TIME6., `*****`
+/// under TIME5., `525937:00` under TIME9.). The fraction takes what room is
+/// left after `h:mm:ss.` (d shrinks: `3:25:45.68` under TIME10.3) and the
+/// seconds round at the digits shown; the shorter forms truncate. TOD writes
+/// the time of day (value mod 86400) and zero-pads a one-digit hour only when
+/// the padded form still fits (`03:25:46` under TOD8., `3:25:46` under TOD7.,
+/// `3:25:45.68` under TOD10.2). Default w 8.
+fn renderTimeLadder(arena: std.mem.Allocator, x_in: f64, w0: usize, d: usize, tod: bool) Error![]const u8 {
+    const w = if (w0 == 0) 8 else w0;
+    if (std.math.isNan(x_in)) return justRight(arena, missStr(x_in), w);
+    const limit: f64 = if (tod) 3.0e12 else 1.0e11; // guard @intFromFloat; TOD takes datetimes
+    if (!(x_in > -limit and x_in < limit))
+        return justRight(arena, try std.fmt.allocPrint(arena, "{d}", .{x_in}), w);
+    const x = if (tod) @mod(x_in, 86400.0) else x_in;
+    const sign = if (x < 0) "-" else "";
+    const ax = @abs(x);
+    const full_len = sign.len + decimalDigits(@intFromFloat(@floor(ax) / 3600.0)) + 6;
+    const dd: usize = if (d > 0 and w > full_len + 1) @min(@min(d, 6), w - full_len - 1) else 0;
+    const p: u64 = @intFromFloat(pow10f(@intCast(dd)));
+    const units: u64 = @intFromFloat(@round(ax * @as(f64, @floatFromInt(p))));
+    var total = units / p;
+    if (tod) total %= 86400; // 86399.6 rounds to the next midnight
+    const h = total / 3600;
+    const m = (total % 3600) / 60;
+    const s = total % 60;
+    const pad = if (tod and h < 10) "0" else "";
+    const forms = [_][]const u8{
+        if (dd > 0)
+            try std.fmt.allocPrint(arena, "{s}{d}:{d:0>2}:{d:0>2}.{d:0>[5]}", .{ sign, h, m, s, units % p, dd })
+        else
+            try std.fmt.allocPrint(arena, "{s}{d}:{d:0>2}:{d:0>2}", .{ sign, h, m, s }),
+        try std.fmt.allocPrint(arena, "{s}{d}:{d:0>2}", .{ sign, h, m }),
+        try std.fmt.allocPrint(arena, "{s}{d}", .{ sign, h }),
+    };
+    for (forms) |f| {
+        if (f.len > w) continue;
+        if (pad.len > 0 and f.len < w) return justRight(arena, try std.fmt.allocPrint(arena, "0{s}", .{f}), w);
+        return justRight(arena, f, w);
+    }
+    return stars(arena, w);
+}
+
+/// HHMMw.d (hours:minutes, the minutes with d decimals) and MMSSw.d
+/// (minutes:seconds, the seconds with d decimals) — the shared field ladder
+/// (SAS 9.4 M9, GAP-meansleft). The full form is built at d decimals; too wide
+/// for w, it is cut at w while `hh:mm` stays whole (`1000:00.` under HHMM8.2,
+/// `205:45.6` under MMSS8.2 — truncated, not rounded); narrower still, the
+/// leading unit alone (`100` under HHMM5. for 99:59:59, which rounds to
+/// 100:00); when that does not fit either, `**` right-justified in w. `unit`
+/// is the seconds per sub-unit (60 for HHMM: minutes; 1 for MMSS: seconds).
+fn renderUnitPair(arena: std.mem.Allocator, x: f64, w0: usize, d_in: usize, unit: f64, default_w: usize) Error![]const u8 {
+    const w = if (w0 == 0) default_w else w0;
+    if (std.math.isNan(x)) return justRight(arena, missStr(x), w);
+    if (!(x > -1.0e11 and x < 1.0e11))
+        return justRight(arena, try std.fmt.allocPrint(arena, "{d}", .{x}), w);
+    const d: usize = @min(d_in, 6);
+    const sign = if (x < 0) "-" else "";
+    const p: u64 = @intFromFloat(pow10f(@intCast(d)));
+    const units: u64 = @intFromFloat(@round(@abs(x) / unit * @as(f64, @floatFromInt(p))));
+    const sub = units / p; // whole sub-units (minutes for HHMM, seconds for MMSS)
+    const lead = sub / 60;
+    const pair = try std.fmt.allocPrint(arena, "{s}{d}:{d:0>2}", .{ sign, lead, sub % 60 });
+    const full = if (d > 0) try std.fmt.allocPrint(arena, "{s}.{d:0>[2]}", .{ pair, units % p, d }) else pair;
+    if (full.len <= w) return justRight(arena, full, w);
+    if (pair.len <= w) return full[0..w];
+    const lead_s = try std.fmt.allocPrint(arena, "{s}{d}", .{ sign, lead });
+    if (lead_s.len <= w) return justRight(arena, lead_s, w);
+    return justRight(arena, "**", w);
+}
+
 fn renderTime(arena: std.mem.Allocator, x: f64, w: usize, d: usize, zero_pad_hour: bool, fit_fraction: bool) Error![]const u8 {
     if (std.math.isNan(x)) return justRight(arena, missStr(x), w);
     if (!(x > -1.0e11 and x < 1.0e11)) // guard @intFromFloat; covers every real time
@@ -4161,36 +4247,6 @@ fn renderDateAmpm(arena: std.mem.Allocator, x: f64, w: usize, d: usize) Error![]
     return justRight(arena, body.items, width);
 }
 
-/// MMSSw. — a SAS time as `mm:ss`; minutes are the whole value's minute count
-/// and may exceed 59. When `mm:ss` doesn't fit `w`, the minutes alone are
-/// written (19434 s → `323` at the default w 5, Language Reference: Concepts p.150).
-/// MMSSw.d — minutes:seconds, the seconds ROUNDED to d decimals (SAS 9.4:
-/// 3725.5 is `62:06` under MMSS. and ` 62:05.5` under MMSS8.1).
-fn renderMmss(arena: std.mem.Allocator, x: f64, w: usize, d_in: usize) Error![]const u8 {
-    const width = if (w == 0) 5 else w;
-    if (std.math.isNan(x)) return justRight(arena, missStr(x), width);
-    if (!(x > -1.0e11 and x < 1.0e11))
-        return justRight(arena, try std.fmt.allocPrint(arena, "{d}", .{x}), width);
-    const d: usize = @min(d_in, 9);
-    const scale = pow10f(@intCast(d));
-    const units: i64 = @intFromFloat(@round(@abs(x) * scale)); // seconds × 10^d
-    const per_min: i64 = 60 * @as(i64, @intFromFloat(scale));
-    const mm = @divFloor(units, per_min);
-    const rest = @mod(units, per_min);
-    const unit: i64 = @intFromFloat(scale);
-    var body: std.ArrayList(u8) = .empty;
-    if (x < 0) try body.append(arena, '-');
-    try body.appendSlice(arena, try std.fmt.allocPrint(arena, "{d}", .{mm}));
-    try body.append(arena, ':');
-    try appendPadded(arena, &body, @intCast(@divFloor(rest, unit)), 2);
-    if (d > 0) {
-        try body.append(arena, '.');
-        try appendPadded(arena, &body, @intCast(@mod(rest, unit)), d);
-    }
-    if (body.items.len <= width) return justRight(arena, body.items, width);
-    return justRight(arena, try std.fmt.allocPrint(arena, "{s}{d}", .{ if (x < 0) "-" else "", mm }), width);
-}
-
 const RomanNumeral = struct { v: u64, s: []const u8 };
 const roman_numerals = [_]RomanNumeral{
     .{ .v = 1000, .s = "M" }, .{ .v = 900, .s = "CM" }, .{ .v = 500, .s = "D" }, .{ .v = 400, .s = "CD" },
@@ -4405,54 +4461,24 @@ fn renderTimeAmpm(arena: std.mem.Allocator, x: f64, w0: usize, d: usize) Error![
 /// formats" and again p.150 "Write SAS time values as time values"); the sibling rows
 /// there (TIMEAMPM, HHMM, HOUR) all keep the bare single-digit hour, so TOD's leading
 /// zero is deliberate. We blank-padded both.
-/// `@mod` on the FLOAT (not `@floor` then integer `@mod`) keeps the sub-second part, so
-/// a `.d` renders its fractional seconds and TOD rounds the way TIMEw.d already does —
-/// the pre-floor made TODw.d silently incapable of `.ff` and split the two on rounding
-/// (`5445.5` → TIME8. `1:30:46` but TOD8. `1:30:45`) (NOTE-todfloorfrac).
+/// `@mod` on the FLOAT keeps the sub-second part, so a `.d` renders its fractional
+/// seconds and TOD rounds the way TIMEw.d does (`5445.5` → `01:30:46`).
 fn renderTod(arena: std.mem.Allocator, x: f64, w: usize, d: usize) Error![]const u8 {
-    if (std.math.isNan(x)) return justRight(arena, missStr(x), w);
-    if (!(x > -3.0e12 and x < 3.0e12))
-        return justRight(arena, try std.fmt.allocPrint(arena, "{d}", .{x}), w);
-    return renderTime(arena, @mod(x, 86400.0), w, d, true, false);
+    return renderTimeLadder(arena, x, w, d, true);
 }
 
-/// HHMMw.d — a SAS time (seconds since midnight) as `hh:mm` (no seconds). Hour is
-/// NOT zero-padded (SAS writes a leading blank for a single-digit hour); minute is
-/// zero-padded to 2. Rounds to the nearest minute on the seconds (SAS). Default w 5.
-/// ponytail: whole minutes only — the fractional-minute `.d` variant is not rendered;
-/// add when a program needs sub-minute HHMM.
-fn renderHhmm(arena: std.mem.Allocator, x: f64, w: usize) Error![]const u8 {
-    const width = if (w == 0) 5 else w;
-    if (std.math.isNan(x)) return justRight(arena, missStr(x), width);
-    if (!(x > -1.0e11 and x < 1.0e11))
-        return justRight(arena, try std.fmt.allocPrint(arena, "{d}", .{x}), width);
-    const total_min: i64 = @intFromFloat(@round(@abs(x) / 60.0)); // nearest minute
-    var body: std.ArrayList(u8) = .empty;
-    if (x < 0) try body.append(arena, '-');
-    try body.appendSlice(arena, try std.fmt.allocPrint(arena, "{d}", .{@divFloor(total_min, 60)})); // hh, no pad
-    try body.append(arena, ':');
-    try appendPadded(arena, &body, @intCast(@mod(total_min, 60)), 2); // mm
-    return justRight(arena, body.items, width);
-}
-
-/// HOURw.d — the hour of a SAS time. d=0 → the integer hour, ROUNDED on the
-/// fractional hour (minutes): `put 45000 hour.` (12h30m) → 13, `43200` (12h00m)
-/// → 12. SAS 9.4 Formats Reference (HOUR format Details): "SAS rounds hours based
-/// on the value of minutes in the SAS time value." d>0 → value/3600 with d
-/// decimals (11.5). Default w 2. ponytail: no hour-of-day wrap (>24h prints as-is);
-/// SAS uses asterisks for out-of-0–24-range values, a display nicety we skip.
+/// HOURw.d — the hour count of a SAS time, |value|/3600 written as w.d (the
+/// sign is dropped: -12345 is `3` under HOUR2.), ROUNDED: `put 45000 hour.`
+/// (12h30m) → 13. SAS 9.4 Formats Reference (HOUR format Details): "SAS rounds
+/// hours based on the value of minutes in the SAS time value." No hour-of-day
+/// wrap; a count too wide for w takes the w.d overflow (BEST: `1E3` under
+/// HOUR3., `**` under HOUR2. for 100 hours). Default w 2.
 fn renderHour(arena: std.mem.Allocator, x: f64, w: usize, d: usize) Error![]const u8 {
     const width = if (w == 0) 2 else w;
     if (std.math.isNan(x)) return justRight(arena, missStr(x), width);
     if (!(x > -1.0e11 and x < 1.0e11))
         return justRight(arena, try std.fmt.allocPrint(arena, "{d}", .{x}), width);
-    if (d > 0) return renderNum(arena, x / 3600.0, w, d, false, false, false);
-    const h: i64 = @intFromFloat(@round(x / 3600.0));
-    const digits = try std.fmt.allocPrint(arena, "{d}", .{h});
-    // An hour count wider than the field is asterisk-filled (`hour.` of a
-    // DATETIME value is `**`), never an overflowing field.
-    if (digits.len > width) return stars(arena, width);
-    return justRight(arena, digits, width);
+    return renderNum(arena, @abs(x) / 3600.0, width, d, false, false, false);
 }
 
 /// MINUTEw. — the minute component (0–59) of a SAS time. Default w 2, blank-padded
@@ -5132,11 +5158,9 @@ test "width-less TIME renders at its documented DEFAULT 8, blank-padding a 1-dig
     // NOTE-todhourpad) and its body is already 8 wide, so it needs no default.
     try expectFmt("05:23:54", .{ .num = 19434 }, "tod.");
     try expectFmt("05:23:54", .{ .num = 19434 }, "tod8.");
-    // justRight never truncates (`s.len >= w` returns s), so a value WIDER than
-    // the default field still prints in full — a 100-hour duration and its
-    // negative are unchanged by giving TIME a default width at all.
-    try expectFmt("100:00:00", .{ .num = 360000 }, "time.");
-    try expectFmt("-100:00:00", .{ .num = -360000 }, "time.");
+    // A value too wide for h:mm:ss in the field drops the seconds (SAS 9.4 M9).
+    try expectFmt("  100:00", .{ .num = 360000 }, "time.");
+    try expectFmt(" -100:00", .{ .num = -360000 }, "time.");
 }
 
 test "HEXw. / $HEXw. formats encode to uppercase hex (BUG-hexformat)" {

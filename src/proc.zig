@@ -917,14 +917,124 @@ fn meansOrderValue(v: []const u8) ?GroupOrder {
 /// The valid CLASS statement options opensas does not implement (gap, rc 2);
 /// any other unknown option is the user's error (rc 1).
 fn isMeansClassGapOption(kw: []const u8) bool {
-    inline for (.{ "groupinternal", "mlf", "exclusive", "preloadfmt" }) |opt|
+    inline for (.{"mlf"}) |opt|
         if (eqi(kw, opt)) return true;
     return false;
 }
 
+/// A variable a CLASS statement names that an EARLIER CLASS statement already
+/// named keeps its first definition — its place and its options (SAS 9.4 run:
+/// `class g / descending; class h; class g;` lists g first, descending, with
+/// this WARNING). Drops such names from `classes[first..]` (the statement just
+/// parsed, its `/ options` not yet attached). A name the same statement
+/// repeats is left alone.
+fn dropRepeatedClass(diags: *diag.Diagnostics, ln: usize, classes: *std.ArrayList([]const u8), first: usize) !void {
+    var w = first;
+    for (first..classes.items.len) |r| {
+        const nm = classes.items[r];
+        var earlier = false;
+        for (classes.items[0..first]) |e| if (eqi(e, nm)) {
+            earlier = true;
+        };
+        if (earlier) {
+            try diags.warnStatus(ln, "Class variable {s} was defined in a previous statement, duplicate definition will be ignored.", .{nm});
+            continue;
+        }
+        classes.items[w] = nm;
+        w += 1;
+    }
+    classes.items.len = w;
+}
+
+/// The format a PROC MEANS CLASS variable groups by: the procedure's FORMAT
+/// statement, else the column's own (groupFormats' rule). null = none.
+fn classFmtSpec(ds: *Dataset, ci: usize, name: []const u8, stmt_specs: []const VarSpec) ?[]const u8 {
+    for (stmt_specs) |ss| if (eqi(ss.name, name)) return if (ss.spec.len == 0) null else ss.spec;
+    return ds.columns.items[ci].format;
+}
+
+/// CLASS `/ GROUPINTERNAL PRELOADFMT EXCLUSIVE` (SAS 9.4 runs):
+/// - GROUPINTERNAL groups by the internal value instead of the formatted one.
+///   With ORDER=FORMATTED it is ignored with a WARNING. A format that maps
+///   every value to its own label groups the same either way; one that
+///   collapses values is a gap (rc 2).
+/// - PRELOADFMT with EXCLUSIVE drops from the WHOLE analysis every
+///   observation whose value no range of the variable's user format covers
+///   (an OTHER= range covers all). Alone it changes nothing and SAS says so
+///   with a WARNING; with ORDER=DATA it is a gap (COMPLETETYPES already is).
+/// - EXCLUSIVE without PRELOADFMT changes nothing.
+fn applyClassFmtOptions(arena: std.mem.Allocator, diags: *diag.Diagnostics, ds_in: *Dataset, opts: []const ClassStmtOpt, stmt_specs: []const VarSpec, proc_order: GroupOrder, ln: usize) !*Dataset {
+    var ds = ds_in;
+    for (opts) |co| {
+        if (!co.groupinternal and !co.preloadfmt) continue;
+        const order = co.order orelse proc_order;
+        var names: std.ArrayList([]const u8) = .empty;
+        try names.appendSlice(arena, co.names);
+        try expandVarListPrefixes(arena, ds, &names, diags, ln, "PROC MEANS");
+        if (co.groupinternal and order == .formatted)
+            try diags.warnStatus(ln, "GROUPINTERNAL and ORDER=FMT are conflicting options. GROUPINTERNAL will be ignored.", .{});
+        if (co.preloadfmt and !co.exclusive) {
+            if (order == .data) return failGap(diags, ln, "PROC MEANS: CLASS option PRELOADFMT with ORDER=DATA is not supported yet", .{});
+            try diags.warnStatus(ln, "PreloadFmt will have no effect on the output without one of the following options: \"completeTypes\", \"order=data\", or the class statement option \"exclusive\".", .{});
+        }
+        for (names.items) |nm| {
+            const ci = ds.indexOf(nm) orelse continue; // reported by the CLASS resolution
+            const spec = classFmtSpec(ds, ci, nm, stmt_specs);
+            if (co.groupinternal and order != .formatted) if (spec) |sp| {
+                // distinct raws vs distinct labels: equal → the grouping is unchanged
+                var raws: std.ArrayList(Value) = .empty;
+                var labels: std.ArrayList([]const u8) = .empty;
+                for (ds.rows.items) |r| {
+                    const v = r[ci];
+                    var seen = false;
+                    for (raws.items) |x| if (cmpValue(x, v) == .eq) {
+                        seen = true;
+                        break;
+                    };
+                    if (seen) continue;
+                    try raws.append(arena, v);
+                    const lbl = try format.apply(arena, v, sp);
+                    for (labels.items) |l| if (std.mem.eql(u8, l, lbl)) {
+                        seen = true;
+                        break;
+                    };
+                    if (!seen) try labels.append(arena, lbl);
+                }
+                if (labels.items.len != raws.items.len)
+                    return failGap(diags, ln, "PROC MEANS: CLASS option GROUPINTERNAL with a format that combines values ({s}) is not supported yet", .{nm});
+            };
+            if (co.preloadfmt and co.exclusive) {
+                if (order == .data) return failGap(diags, ln, "PROC MEANS: CLASS option PRELOADFMT with ORDER=DATA is not supported yet", .{});
+                const sp = spec orelse return failGap(diags, ln, "PROC MEANS: CLASS option PRELOADFMT on variable {s}, which has no user format, is not supported", .{nm});
+                var kept: std.ArrayList([]const Value) = .empty;
+                for (ds.rows.items) |r| {
+                    const covered = format.userFmtCovers(r[ci], sp) orelse
+                        return failGap(diags, ln, "PROC MEANS: CLASS option PRELOADFMT with format {s}, which is not a user VALUE format, is not supported", .{sp});
+                    if (covered) try kept.append(arena, r);
+                }
+                if (kept.items.len != ds.rows.items.len) {
+                    const copy = try dupDataset(arena, ds);
+                    copy.rows = kept;
+                    ds = copy;
+                }
+            }
+        }
+    }
+    return ds;
+}
+
 /// One CLASS statement's level-order options and the variables it names
 /// (before list expansion).
-const ClassStmtOpt = struct { names: []const []const u8, order: ?GroupOrder = null, desc: bool = false, asc: bool = false, missing: bool = false };
+const ClassStmtOpt = struct {
+    names: []const []const u8,
+    order: ?GroupOrder = null,
+    desc: bool = false,
+    asc: bool = false,
+    missing: bool = false,
+    groupinternal: bool = false,
+    preloadfmt: bool = false,
+    exclusive: bool = false,
+};
 
 fn isMeansGapOption(kw: []const u8) bool {
     inline for (.{ "fw", "qmethod", "qntldf", "qmarkers", "classdata", "incas" }) |opt|
@@ -1419,6 +1529,7 @@ pub fn runMeans(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) diag.
             // crosses g and h).
             while (i < toks.len and toks[i].tag != .semicolon) : (i += 1) {
                 if (toks[i].tag == .slash) {
+                    try dropRepeatedClass(diags, toks[i].line, &classes, first_class);
                     // `class v … / options` — the options apply to this
                     // statement's variables.
                     var opt: ClassStmtOpt = .{ .names = try arena.dupe([]const u8, classes.items[first_class..]) };
@@ -1438,6 +1549,12 @@ pub fn runMeans(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) diag.
                             opt.order = meansOrderValue(toks[i + 2].text) orelse
                                 return diags.fail(error.ParseError, tk.line, "PROC MEANS: CLASS ORDER={s} is not valid — expected DATA, FORMATTED, FREQ, or INTERNAL", .{toks[i + 2].text});
                             i += 2;
+                        } else if (tk.tag == .name and eqi(tk.text, "groupinternal")) {
+                            opt.groupinternal = true;
+                        } else if (tk.tag == .name and eqi(tk.text, "preloadfmt")) {
+                            opt.preloadfmt = true;
+                        } else if (tk.tag == .name and eqi(tk.text, "exclusive")) {
+                            opt.exclusive = true;
                         } else if (tk.tag == .name and isMeansClassGapOption(tk.text)) {
                             return failGap(diags, tk.line, "PROC MEANS: CLASS option {s} is not supported yet", .{tk.text});
                         } else {
@@ -1449,12 +1566,13 @@ pub fn runMeans(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) diag.
                         try diags.warnStatus(toks[i -| 1].line, "Conflicting ORDER= options ASCENDING and DESCENDING used together. These options will be ignored.", .{});
                         opt.desc = false;
                     }
-                    if (opt.desc or opt.order != null or opt.missing) try class_opts.append(arena, opt);
+                    if (opt.desc or opt.order != null or opt.missing or opt.groupinternal or opt.preloadfmt or opt.exclusive) try class_opts.append(arena, opt);
                     break;
                 }
                 if (toks[i].range_inner) try inner_names.append(arena, toks[i].text);
                 if (try appendMeansListItem(arena, toks, &i, &classes)) continue;
             }
+            if (i < toks.len and toks[i].tag == .semicolon) try dropRepeatedClass(diags, toks[i].line, &classes, first_class);
         } else if (tkKw(toks[i], "weight") or tkKw(toks[i], "freq")) {
             // `weight w;` / `freq f;` — ONE variable (BUG-meansweight,
             // BUG-meansfreqstmt). A second name (`weight w1-w2`) is a SAS
@@ -1654,6 +1772,7 @@ pub fn runMeans(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) diag.
     // vars from the default VAR set); an explicit VAR naming that same var is
     // the ponytail edge noted at groupFormats.
     var fmt_levels: std.ArrayList(FmtLevels) = .empty; // raw-value order per format-grouped CLASS col (BUG-freqfmtorder)
+    ds = try applyClassFmtOptions(arena, diags, ds, class_opts.items, fmt_specs.items, class_order, toks[0].line);
     if (classes.items.len > 0) ds = try groupFormats(arena, ds, classes.items, fmt_specs.items, &fmt_levels, diags, .general);
 
     // BY: decode scanByList's wire encoding ONCE — clean names for every
@@ -2165,16 +2284,22 @@ const MeansListing = struct {
         // 6 columns as `1234.5`, DATETIME20. in 16), right-aligned and
         // untrimmed; the level is the group's lowest raw value.
         var relist: ?[]const u8 = null;
+        var user = false;
         if (fmtLevelsFor(m.fmt_levels, ci)) |fl| {
             const spec_text = fl.spec orelse return failGap(diags, 0, "PROC MEANS: the listing of CLASS variable {s} under this format is not verified", .{info.name});
             const spec = format.parseSpec(spec_text);
-            var user = false;
             for (format.userFormats()) |uf| user = user or std.ascii.eqlIgnoreCase(uf.name, spec.name);
             if (user) {
                 data_w = if (spec.w > 0) spec.w else format.putDefaultWidth(spec_text, info.len, false) orelse
                     return failGap(diags, 0, "PROC MEANS: the listing of CLASS variable {s} under format {s} is not verified", .{ info.name, spec_text });
-            } else if (fl.ty == .num and spec.name.len == 0 and spec.w > 0) {
-                data_w = spec.w;
+            } else if (fl.ty == .num and (spec.name.len == 0 or eqi(spec.name, "f")) and spec.w > 0) {
+                data_w = spec.w; // SAS run: F12.2 lists like 12.2, in 12 columns
+                right = true;
+            } else if (fl.ty == .num and eqi(spec.name, "z") and spec.d == 0) {
+                // SAS run: Z12. lists at Z's default width 1 (`1`, `2`, and
+                // `*` for 10).
+                data_w = 1;
+                relist = "z1.";
                 right = true;
             } else if (fl.ty == .num and eqi(spec.name, "best")) {
                 data_w = 12; // SAS run: BEST8. lists in 12 columns
@@ -2203,7 +2328,13 @@ const MeansListing = struct {
                 const fl = fmtLevelsFor(m.fmt_levels, ci).?;
                 const raw = fmtRawFor(fl, g.rep[ci].str) orelse missingOf(fl.ty);
                 break :blk try format.apply(arena, raw, spec);
-            } else std.mem.trim(u8, try cellText(arena, g.rep[ci]), " ");
+            } else if (user)
+                // a value no range of the user format covers keeps its
+                // right-aligned fallback text (SAS run: `   3` under a
+                // 4-wide format), the labels stay left-aligned
+                std.mem.trimEnd(u8, try cellText(arena, g.rep[ci]), " ")
+            else
+                std.mem.trim(u8, try cellText(arena, g.rep[ci]), " ");
         };
         data_w = @max(data_w, widest(cells));
         const h = try means_listing.wrapHead(arena, meansLabel(info) orelse info.name, data_w);
@@ -20231,7 +20362,7 @@ test "D-009: a recognized-but-unsupported PROC construct exits 2, a typo stays 1
         diag.resetGap();
         var d = diag.Diagnostics.init(a);
         var out: std.ArrayList(u8) = .empty;
-        const toks = try lex.tokenize(a, "proc means data=have; class name / groupinternal; var age; run;", &d);
+        const toks = try lex.tokenize(a, "proc means data=have; class name / mlf; var age; run;", &d);
         try t.expectError(error.ParseError, runMeans(.{ .arena = a, .lib = &lib, .diags = &d }, &out, toks));
         try t.expectEqual(@as(u8, 2), diag.exitCode(diag.gapHit(), d.hasErrors()));
     }
