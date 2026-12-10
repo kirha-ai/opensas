@@ -4846,6 +4846,35 @@ pub fn runReport(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) diag
     // GROUP variables collapse the listing to one summarized row per level; each
     // analysis column shows its stat (SUM by default for a numeric) over the group,
     // a non-group char column shows the level's value (BUG-reportgroup).
+    // A GROUP report consolidates rows only when every other column is an
+    // analysis or computed column: with an ORDER or DISPLAY column (a character
+    // column without a DEFINE is DISPLAY) SAS does not create groups — each GROUP
+    // variable acts as an ORDER variable — and notes a DISPLAY one (SAS 9.4 runs).
+    {
+        var has_group = false;
+        for (src.items, 0..) |maybe_ix, j| {
+            if (maybe_ix != null and meta[j].group) has_group = true;
+        }
+        var blocks = false;
+        var display_col: ?usize = null;
+        if (has_group) for (src.items, 0..) |maybe_ix, j| {
+            if (maybe_ix == null or meta[j].group) continue;
+            if (meta[j].order) {
+                blocks = true;
+            } else if (meta[j].display or (!is_num[j] and meta[j].stat == null)) {
+                blocks = true;
+                if (display_col == null) display_col = j;
+            }
+        };
+        if (blocks) {
+            for (meta) |*m| if (m.group) {
+                m.group = false;
+                m.order = true;
+            };
+            if (display_col) |dj| diags.report(.note, if (toks.len > 1) toks[1].line else 0, "Groups are not created because the usage of {s} is DISPLAY. To avoid this note, change all GROUP variables to ORDER variables.", .{onames.items[dj]}) catch {};
+        }
+    }
+
     // GROUP and ORDER levels are the FORMATTED values unless ORDER=INTERNAL (the
     // DEFINE default is ORDER=FORMATTED): values with the same formatted text are
     // one level, and levels sort by that text — a numeric without a format by its
@@ -5024,34 +5053,12 @@ pub fn runReport(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) diag
     var body_under: std.ArrayList([]const []const Value) = .empty; // raw rows behind each body row (break sums)
     var body_rep: std.ArrayList([]const Value) = .empty; // representative row per body row (break-boundary compare)
     if (gcols.items.len > 0) {
-        // BUG-reportordergroupmix: ORDER-usage columns join the GROUP key so each
-        // distinct (order…, group…) tuple is its own summarized row, ordered by the
-        // ORDER columns (DESCENDING-aware) then the GROUP columns. Without this the
-        // grouping key was GROUP-only, collapsing rows across ORDER values, dropping
-        // later ORDER levels and mislabelling the survivors. Group-only (no ORDER)
-        // keeps the exact .internal sort on the group cols — byte-identical.
+        // A GROUP report here has no ORDER column (an ORDER or DISPLAY column
+        // turned the GROUP variables into ORDER variables above).
+        assert(okeys.items.len == 0);
         const gidx = try arena.alloc(usize, gcols.items.len);
         for (gcols.items, 0..) |g, k| gidx[k] = g.ix;
-        const groups = if (okeys.items.len > 0) blk: {
-            var kk: std.ArrayList(usize) = .empty; // hash/eq key: order cols then group cols
-            var sk: std.ArrayList(SortKey) = .empty; // order cols (with desc) then group cols (DESCENDING-aware, tick240 F1)
-            for (okeys.items) |k| {
-                try kk.append(arena, k.idx);
-                try sk.append(arena, k);
-            }
-            for (gcols.items) |g| {
-                // FREQ/DATA group sequencing can't compose with the ORDER value sort
-                // here — fail loud rather than emit a wrong table (ponytail: deferred).
-                if (g.mode == .freq or g.mode == .data) {
-                    unsupported("PROC REPORT: GROUP ORDER=FREQ/DATA with an ORDER column is unsupported");
-                    return;
-                }
-                try kk.append(arena, g.ix);
-                try sk.append(arena, .{ .idx = g.ix, .desc = g.desc });
-            }
-            sortRows(rows, sk.items); // rows is the ORDER-sorted dupe; re-sort adds the group secondary keys
-            break :blk try collectGroupsRows(arena, rows, kk.items, .data); // .data → first-appearance = fully sorted order
-        } else grp: {
+        const groups = grp: {
             // Group-only sequencing (tick240 F1/F3). Default INTERNAL-ascending is the
             // historical .internal sort (byte-identical). FREQ/DATA sequence the whole
             // group set; INTERNAL+DESCENDING pre-sorts rows by the group keys (desc-aware)

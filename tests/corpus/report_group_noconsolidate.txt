@@ -1,0 +1,37 @@
+g  tt    v
+
+A  x     1
+B  y     2
+   y     3
+   z     4
+C  x     5
+g  tt    v
+
+A  x     1
+B  y     2
+         3
+   z     4
+C  x     5
+g  tt    v
+
+A  x     1
+B  y     2
+         3
+   z     4
+C  x     5
+g  tt     v
+
+A  x      1
+A         1
+B  y      2
+   y      3
+   z      4
+B         9
+C  x      5
+C         5
+         15
+g    v     w
+
+A    1     2
+B    9    18
+C    5    10
