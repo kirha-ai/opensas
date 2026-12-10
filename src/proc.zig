@@ -4436,7 +4436,7 @@ const Define = struct {
 };
 
 /// A GROUP-usage source column plus how its levels sequence (tick240 F1/F3).
-const GCol = struct { ix: usize, desc: bool = false, mode: GroupOrder = .internal };
+const GCol = struct { ix: usize, desc: bool = false, mode: GroupOrder = .internal, rank: ?usize = null };
 
 pub fn runReport(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) diag.Error!void {
     const arena = cx.arena;
@@ -4890,9 +4890,31 @@ pub fn runReport(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) diag
         keyix[j] = ds.columns.items.len + nkeys;
         nkeys += 1;
     }
+    // ORDER=FREQ sequences levels by ascending frequency (DESCENDING: descending),
+    // ties in formatted order; ORDER=DATA by first appearance (SAS 9.4 runs). A
+    // rank column per such variable, after the key columns, carries that order.
+    // Only the leftmost GROUP/ORDER variable may use them: the order of levels
+    // nested inside another variable's levels is not modelled.
+    const rankix = try arena.alloc(?usize, n);
+    var nranks: usize = 0;
+    {
+        var first = true;
+        for (src.items, 0..) |maybe_ix, j| {
+            rankix[j] = null;
+            if (maybe_ix == null or !(meta[j].group or meta[j].order)) continue;
+            defer first = false;
+            if (meta[j].order_mode != .freq and meta[j].order_mode != .data) continue;
+            if (!first or (meta[j].order_mode == .data and meta[j].desc)) {
+                unsupported("PROC REPORT: ORDER=FREQ/DATA on a GROUP/ORDER variable that is not the leftmost one, or ORDER=DATA with DESCENDING");
+                return;
+            }
+            rankix[j] = ds.columns.items.len + nkeys + nranks;
+            nranks += 1;
+        }
+    }
     var gcols: std.ArrayList(GCol) = .empty;
     for (src.items, 0..) |maybe_ix, j| if (maybe_ix != null) {
-        if (meta[j].group) try gcols.append(arena, .{ .ix = keyix[j], .desc = meta[j].desc, .mode = meta[j].order_mode });
+        if (meta[j].group) try gcols.append(arena, .{ .ix = keyix[j], .desc = meta[j].desc, .mode = meta[j].order_mode, .rank = rankix[j] });
     };
     const any_break = break_after != null or rbreak_after or break_before != null or rbreak_before;
 
@@ -4901,15 +4923,10 @@ pub fn runReport(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) diag
     var okeys: std.ArrayList(SortKey) = .empty;
     for (src.items, 0..) |maybe_ix, j| if (maybe_ix != null) {
         if (meta[j].order) {
-            // ORDER=FREQ/DATA sequences by frequency/appearance — the ORDER-usage
-            // detail path only knows value sort. Honored on GROUP vars
-            // (collectGroupsRows) but fail loud here rather than silently value-sort.
-            // ponytail: ORDER-usage FREQ/DATA needs per-value counts; deferred.
-            if (meta[j].order_mode == .freq or meta[j].order_mode == .data) {
-                unsupported("PROC REPORT: ORDER=FREQ/DATA is only supported on a GROUP variable");
-                return;
-            }
-            try okeys.append(arena, .{ .idx = keyix[j], .desc = meta[j].desc });
+            if (rankix[j]) |rk| {
+                try okeys.append(arena, .{ .idx = rk, .desc = false });
+                try okeys.append(arena, .{ .idx = keyix[j], .desc = false });
+            } else try okeys.append(arena, .{ .idx = keyix[j], .desc = meta[j].desc });
         }
     };
     var rows = ds.rows.items;
@@ -4936,7 +4953,7 @@ pub fn runReport(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) diag
     if (nkeys > 0) {
         const ext = try arena.alloc([]const Value, rows.len);
         for (rows, ext) |row, *e| {
-            const r = try arena.alloc(Value, ds.columns.items.len + nkeys);
+            const r = try arena.alloc(Value, ds.columns.items.len + nkeys + nranks);
             @memcpy(r[0..ds.columns.items.len], row[0..ds.columns.items.len]);
             for (src.items, 0..) |maybe_ix, j| {
                 const ix = maybe_ix orelse continue;
@@ -4951,6 +4968,19 @@ pub fn runReport(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) diag
             e.* = r;
         }
         rows = ext;
+        for (src.items, 0..) |_, j| if (rankix[j]) |rk| {
+            // count (FREQ) or first position (DATA) of each formatted level
+            var seen: std.StringHashMapUnmanaged(f64) = .empty;
+            for (rows, 0..) |row, pos| {
+                const gop = try seen.getOrPut(arena, row[keyix[j]].str);
+                if (!gop.found_existing) gop.value_ptr.* = if (meta[j].order_mode == .data) @floatFromInt(pos) else 0;
+                if (meta[j].order_mode == .freq) gop.value_ptr.* += 1;
+            }
+            for (rows) |row| {
+                const v = seen.get(row[keyix[j]].str).?;
+                @constCast(row)[rk] = .{ .num = if (meta[j].order_mode == .freq and meta[j].desc) -v else v };
+            }
+        };
     }
     if (okeys.items.len > 0) {
         rows = try arena.dupe([]const Value, rows);
@@ -5059,31 +5089,24 @@ pub fn runReport(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) diag
         const gidx = try arena.alloc(usize, gcols.items.len);
         for (gcols.items, 0..) |g, k| gidx[k] = g.ix;
         const groups = grp: {
-            // Group-only sequencing (tick240 F1/F3). Default INTERNAL-ascending is the
-            // historical .internal sort (byte-identical). FREQ/DATA sequence the whole
-            // group set; INTERNAL+DESCENDING pre-sorts rows by the group keys (desc-aware)
-            // then keeps that order via .data. FORMATTED needs format bands — fail loud.
-            var freq = false;
-            var data = false;
-            var any_desc = false;
+            // Group sequencing (tick240 F1/F3): ascending formatted (or internal)
+            // levels by default; DESCENDING and ORDER=FREQ/DATA (a rank column ahead
+            // of the level) pre-sort the rows, then keep that order via .data.
+            var plain = true;
+            for (gcols.items) |g| if (g.desc or g.rank != null) {
+                plain = false;
+            };
+            if (plain) break :grp try collectGroupsRows(arena, rows, gidx, .internal);
+            var sk: std.ArrayList(SortKey) = .empty;
             for (gcols.items) |g| {
-                switch (g.mode) {
-                    .freq => freq = true,
-                    .data => data = true,
-                    .formatted, .internal => {}, // value sort of the key column
-                }
-                if (g.desc) any_desc = true;
+                if (g.rank) |rk| {
+                    try sk.append(arena, .{ .idx = rk, .desc = false });
+                    try sk.append(arena, .{ .idx = g.ix, .desc = false });
+                } else try sk.append(arena, .{ .idx = g.ix, .desc = g.desc });
             }
-            if (freq) break :grp try collectGroupsRows(arena, rows, gidx, .freq);
-            if (data) break :grp try collectGroupsRows(arena, rows, gidx, .data);
-            if (any_desc) {
-                var sk: std.ArrayList(SortKey) = .empty;
-                for (gcols.items) |g| try sk.append(arena, .{ .idx = g.ix, .desc = g.desc });
-                rows = try arena.dupe([]const Value, rows);
-                sortRows(rows, sk.items);
-                break :grp try collectGroupsRows(arena, rows, gidx, .data); // sorted → first-appearance = desc order
-            }
-            break :grp try collectGroupsRows(arena, rows, gidx, .internal); // byte-identical to the old path
+            rows = try arena.dupe([]const Value, rows);
+            sortRows(rows, sk.items);
+            break :grp try collectGroupsRows(arena, rows, gidx, .data); // sorted → first-appearance = that order
         };
         var prev_rep: ?[]const Value = null; // for blanking repeated ORDER/GROUP values (SAS listing)
         const grepeat = try arena.alloc(bool, n); // a repeated GROUP/ORDER value, printed blank
