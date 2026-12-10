@@ -369,7 +369,7 @@ pub fn putDefaultWidth(spec_text: []const u8, src_len: ?usize, sql: bool) ?usize
         .{ 5, .{ "monyy", "julian", "hhmm", "mmss" } },
         .{ 6, .{ "comma", "commax", "dollar", "dollarx", "percent", "negparen", "euro", "eurox", "pvalue", "yymmn", "yyq" } },
         .{ 7, .{ "date", "dtdate", "yymm", "yymmc", "mmyy", "mmyys" } },
-        .{ 8, .{ "time", "tod", "mmddyy", "ddmmyy", "yymmdd", "yymmddb", "yymmddd", "yymmddn", "yymmdds", "e8601tm", "b8601tm" } },
+        .{ 8, .{ "time", "tod", "mmddyy", "ddmmyy", "yymmdd", "yymmddb", "yymmddd", "yymmddn", "yymmdds", "mmddyyb", "mmddyyc", "mmddyyd", "mmddyyn", "mmddyyp", "mmddyys", "ddmmyyb", "ddmmyyc", "ddmmyyd", "ddmmyyn", "ddmmyyp", "ddmmyys", "e8601tm", "b8601tm" } },
         .{ 9, .{ "monname", "downame" } },
         .{ 10, .{ "e8601da", "e8601dn", "b8601da", "nengo" } },
         .{ 11, .{"timeampm"} },
@@ -1392,6 +1392,10 @@ pub fn parseTimeSecs(s0: []const u8) ?f64 {
             s = std.mem.trimEnd(u8, s[0 .. s.len - 2], " ");
         }
     }
+    // A leading minus negates the whole time: `-1:00:00.5` is -3600.5 and
+    // `-0:30` is -1800 (SAS 9.4), not -1 h plus the positive rest.
+    const neg = s.len > 1 and s[0] == '-';
+    if (neg) s = s[1..];
     var h: f64 = 0;
     var m: f64 = 0;
     var sec: f64 = 0;
@@ -1412,7 +1416,8 @@ pub fn parseTimeSecs(s0: []const u8) ?f64 {
             if (h < 12) h += 12;
         } else if (h == 12) h = 0;
     }
-    return h * 3600 + m * 60 + sec;
+    const v = h * 3600 + m * 60 + sec;
+    return if (neg) -v else v;
 }
 
 /// HHMMSSw. informat (BUG-hhmmssinformat): the `hh:mm:ss` colon form, OR
@@ -2005,6 +2010,25 @@ fn applyNest(arena: std.mem.Allocator, v: Value, spec_text: []const u8, depth: u
     if (eqi(spec.name, "yymmddd")) return renderYymmddX(arena, valToNum(v), spec.w, '-');
     if (eqi(spec.name, "yymmddp")) return renderYymmddX(arena, valToNum(v), spec.w, '.');
     if (eqi(spec.name, "yymmdds")) return renderYymmddX(arena, valToNum(v), spec.w, '/');
+    // MMDDYYxw. / DDMMYYxw. — the YYMMDDx ladder with the month-day-year or
+    // day-month-year order. Width range 2-10; the N variant 2-8.
+    inline for (.{ .{ "mmddyy", DateOrder.mdy }, .{ "ddmmyy", DateOrder.dmy } }) |fam| {
+        if (spec.name.len == 7 and startsWithCI(spec.name, fam[0])) {
+            const sep: ?u8 = switch (std.ascii.toLower(spec.name[6])) {
+                'b' => ' ',
+                'c' => ':',
+                'd' => '-',
+                'n' => null,
+                'p' => '.',
+                's' => '/',
+                else => 0,
+            };
+            if (sep == null or sep.? != 0) {
+                checkWidthRange(spec_text, spec.w, 2, if (sep == null) 8 else 10);
+                return renderDateX(arena, valToNum(v), spec.w, sep, fam[1]);
+            }
+        }
+    }
     if (eqi(spec.name, "worddate"))
         return renderWordDate(arena, valToNum(v), spec.w);
     if (eqi(spec.name, "weekdate")) // BUG-datefmtcluster: "Saturday, July 4, 2020"
@@ -2119,7 +2143,7 @@ fn applyNest(arena: std.mem.Allocator, v: Value, spec_text: []const u8, depth: u
     if (eqi(spec.name, "nengo")) return renderNengo(arena, valToNum(v), spec.w);
     if (eqi(spec.name, "julday")) return renderJulday(arena, valToNum(v), spec.w);
     if (eqi(spec.name, "pdjulian")) return renderJulian(arena, valToNum(v), spec.w); // yyyyddd, JULIAN twin
-    if (eqi(spec.name, "dateampm")) return renderDateAmpm(arena, valToNum(v), spec.w);
+    if (eqi(spec.name, "dateampm")) return renderDateAmpm(arena, valToNum(v), spec.w, spec.d);
     if (eqi(spec.name, "mmss")) return renderMmss(arena, valToNum(v), spec.w);
     if (eqi(spec.name, "roman")) return renderRoman(arena, valToNum(v), spec.w);
     if (eqi(spec.name, "words")) return renderWords(arena, valToNum(v), spec.w);
@@ -2143,7 +2167,7 @@ fn applyNest(arena: std.mem.Allocator, v: Value, spec_text: []const u8, depth: u
     if (eqi(spec.name, "minute")) return renderMinute(arena, valToNum(v), spec.w);
     if (eqi(spec.name, "second")) return renderSecond(arena, valToNum(v), spec.w);
     if (eqi(spec.name, "binary")) return renderBinaryNum(arena, valToNum(v), spec.w);
-    if (eqi(spec.name, "timeampm")) return renderTimeAmpm(arena, valToNum(v), spec.w);
+    if (eqi(spec.name, "timeampm")) return renderTimeAmpm(arena, valToNum(v), spec.w, spec.d);
     if (eqi(spec.name, "tod")) return renderTod(arena, valToNum(v), spec.w, spec.d);
     if (eqi(spec.name, "z"))
         return renderNum(arena, valToNum(v), spec.w, spec.d, false, false, true); // zero-padded
@@ -2949,7 +2973,7 @@ const DateFamily = enum { date, seconds };
 /// fills with asterisks outside 01JAN1582..31DEC20000 (for a datetime or a time
 /// value: the same days in seconds; tests/corpus/fmt_date_range).
 fn dateFamily(name: []const u8) ?DateFamily {
-    for ([_][]const u8{ "date", "mmddyy", "ddmmyy", "yymmdd", "yymmddn", "yymmddb", "yymmddc", "yymmddd", "yymmddp", "yymmdds", "worddate", "worddatx", "weekdate", "weekdatx", "nldate", "julian", "julday", "pdjulian", "qtr", "qtrr", "yyq", "yyqc", "weekday", "month", "day", "yymmn", "yymm", "yymmc", "yymmd", "yymmp", "yymms", "mmyy", "mmyyc", "mmyyd", "mmyyn", "mmyyp", "mmyys", "monyy", "monname", "downame", "year", "yymon", "e8601da", "b8601da", "nengo" }) |n|
+    for ([_][]const u8{ "date", "mmddyy", "ddmmyy", "yymmdd", "yymmddn", "yymmddb", "yymmddc", "yymmddd", "yymmddp", "yymmdds", "mmddyyb", "mmddyyc", "mmddyyd", "mmddyyn", "mmddyyp", "mmddyys", "ddmmyyb", "ddmmyyc", "ddmmyyd", "ddmmyyn", "ddmmyyp", "ddmmyys", "worddate", "worddatx", "weekdate", "weekdatx", "nldate", "julian", "julday", "pdjulian", "qtr", "qtrr", "yyq", "yyqc", "weekday", "month", "day", "yymmn", "yymm", "yymmc", "yymmd", "yymmp", "yymms", "mmyy", "mmyyc", "mmyyd", "mmyyn", "mmyyp", "mmyys", "monyy", "monname", "downame", "year", "yymon", "e8601da", "b8601da", "nengo" }) |n|
         if (eqi(name, n)) return .date;
     for ([_][]const u8{ "datetime", "dtdate", "dtmonyy", "dtyear", "dtwkdatx", "e8601dt", "e8601dz", "e8601dn", "b8601dt", "b8601dz", "b8601dn", "dateampm", "nldatm", "tod", "time", "timeampm", "nltime", "hhmm", "hour", "mmss", "e8601tm", "b8601tm" }) |n|
         if (eqi(name, n)) return .seconds;
@@ -3049,6 +3073,14 @@ fn renderDate(arena: std.mem.Allocator, x: f64, w: usize, style: DateStyle) Erro
 /// `yymmdd`, w8-9 `yy<sep>mm<sep>dd` (N: w8 `yyyymmdd`), w10 `yyyy<sep>mm<sep>dd`.
 /// No width means 8.
 fn renderYymmddX(arena: std.mem.Allocator, x: f64, w0: usize, sep: ?u8) Error![]const u8 {
+    return renderDateX(arena, x, w0, sep, .ymd);
+}
+
+const DateOrder = enum { ymd, mdy, dmy };
+
+/// The YYMMDDx / MMDDYYx / DDMMYYx ladder: the same rungs in the order the
+/// format names (MMDDYYB5 `07 04`, MMDDYYN8 `07042020`, DDMMYYS10 `04/07/2020`).
+fn renderDateX(arena: std.mem.Allocator, x: f64, w0: usize, sep: ?u8, order: DateOrder) Error![]const u8 {
     const w = if (w0 == 0) 8 else w0;
     if (std.math.isNan(x)) return justRight(arena, missStr(x), w);
     const xr = @round(x);
@@ -3058,15 +3090,20 @@ fn renderYymmddX(arena: std.mem.Allocator, x: f64, w0: usize, sep: ?u8) Error![]
     const ymd = civilFromDays(@as(i64, @intFromFloat(xr)) - unix_epoch_sas_day);
     const four = if (sep == null) w >= 8 else w >= 10;
     const seps = sep != null and (w == 5 or w >= 8);
+    // The three parts in output order; 0 marks the year.
+    const parts: [3]u32 = switch (order) {
+        .ymd => .{ 0, ymd.m, ymd.d },
+        .mdy => .{ ymd.m, ymd.d, 0 },
+        .dmy => .{ ymd.d, ymd.m, 0 },
+    };
+    const n_parts: usize = if (w >= 6) 3 else if (w >= 4) 2 else 1;
     var body: std.ArrayList(u8) = .empty;
-    try appendYear(arena, &body, ymd.y, if (four) 4 else 2);
-    if (w >= 4) {
-        if (seps) try body.append(arena, sep.?);
-        try appendPadded(arena, &body, ymd.m, 2);
-    }
-    if (w >= 6) {
-        if (seps) try body.append(arena, sep.?);
-        try appendPadded(arena, &body, ymd.d, 2);
+    for (parts[0..n_parts], 0..) |part, i| {
+        if (i > 0 and seps) try body.append(arena, sep.?);
+        if (part == 0)
+            try appendYear(arena, &body, ymd.y, if (four) 4 else 2)
+        else
+            try appendPadded(arena, &body, part, 2);
     }
     return justRight(arena, body.items, w);
 }
@@ -3747,43 +3784,94 @@ fn renderNengo(arena: std.mem.Allocator, x: f64, w_in: usize) Error![]const u8 {
     return stars(arena, w); // only w==1 reaches here (doc Range 2–10)
 }
 
-/// DATEAMPMw. — a SAS datetime as `ddMMMyy:hh:mm:ss AM/PM` (1679097600 →
+/// Seconds rounded to `d` decimals: the whole seconds and the fraction as a
+/// `d`-digit integer (`frac_digits` of them significant).
+/// ponytail: rounding stops at 6 decimals (µs); digits past the 6th are 0.
+const RoundedSecs = struct { whole: i64, frac: u64, frac_digits: usize };
+
+fn roundSecs(x: f64, d: usize) RoundedSecs {
+    const dd = @min(d, 6);
+    const fl = @floor(x);
+    const p10 = pow10f(@intCast(dd));
+    var whole: i64 = @intFromFloat(fl);
+    var frac: u64 = @intFromFloat(@round((x - fl) * p10));
+    if (@as(f64, @floatFromInt(frac)) >= p10) { // rounding carried into the seconds
+        whole += 1;
+        frac = 0;
+    }
+    return .{ .whole = whole, .frac = frac, .frac_digits = dd };
+}
+
+/// The first `k` of the `d` fraction digits of `r` (k <= d), truncated.
+fn fracText(arena: std.mem.Allocator, r: RoundedSecs, d: usize, k: usize) Error![]const u8 {
+    var buf: std.ArrayList(u8) = .empty;
+    if (r.frac_digits > 0) try appendPadded(arena, &buf, @intCast(r.frac), r.frac_digits);
+    while (buf.items.len < d) try buf.append(arena, '0');
+    return buf.items[0..k];
+}
+
+/// DATEAMPMw.d — a SAS datetime as `ddMMMyy:hh:mm:ss AM/PM` (1679097600 →
 /// `17MAR13:12:00:00 AM`, Language Reference: Concepts p.150). Default w 19.
-/// The value is rounded to the nearest second, then the width picks the rung
-/// (SAS 9.4 runs; right-justified): w7-8 `ddMMMyy`, w9 `ddMMMyyyy`, w10-12
+/// The value is rounded to `d` decimals, then the width picks the rung (SAS
+/// 9.4 runs; right-justified): w7-8 `ddMMMyy`, w9 `ddMMMyyyy`, w10-12
 /// `ddMMMyy:HH` (24-hour), w13-15 `ddMMMyy:hh AM`, w16-18 `ddMMMyy:hh:mm AM`,
-/// w19-21 `ddMMMyy:hh:mm:ss AM`, w22+ `ddMMMyyyy:hh:mm:ss AM`.
-/// ponytail: `.d` fractional seconds are not written.
-fn renderDateAmpm(arena: std.mem.Allocator, x: f64, w: usize) Error![]const u8 {
+/// w19+ `ddMMMyy:hh:mm:ss AM`, with a 4-digit year from w 22+d. With `.d` the
+/// seconds take a fraction cut to the room left: `.dd` in full, fewer digits
+/// rounded to one digit more and cut (10.456 at DATEAMPM22.3 → `10.45`), a
+/// bare `.` when only the dot fits; with no dot (and on the shorter rungs) the
+/// seconds are rounded to the whole second. A carry from that second rounding
+/// moves the hour on WITHOUT wrapping the day or AM/PM (23:59:59.6 at
+/// DATEAMPM19.1 → `15JUN20:12:00:00 PM`, 12:59:59.96 at DATEAMPM16.2 →
+/// `13:00 PM`) — SAS 9.4 writes exactly that.
+fn renderDateAmpm(arena: std.mem.Allocator, x: f64, w: usize, d: usize) Error![]const u8 {
     const width = if (w == 0) 19 else w;
     if (std.math.isNan(x)) return justRight(arena, missStr(x), width);
     if (!(x > -3.0e12 and x < 3.0e12))
         return justRight(arena, try std.fmt.allocPrint(arena, "{d}", .{x}), width);
     if (width < 7) return stars(arena, width);
-    const total: i64 = @intFromFloat(@round(x));
-    const day = @divFloor(total, 86400);
-    const secs = total - day * 86400; // 0..86399
+    const r = roundSecs(x, d);
+    const day = @divFloor(r.whole, 86400);
+    const secs = r.whole - day * 86400; // 0..86399
     const ymd = civilFromDays(day - unix_epoch_sas_day);
     const h = @divFloor(secs, 3600);
+    const four = width == 9 or width >= 22 + d;
+    // Fraction digits that fit after the dot; -1 = not even the dot.
+    const room: isize = if (width >= 19) @as(isize, @intCast(width)) - @as(isize, if (four) 21 else 19) - 1 else -1;
+    const digits: usize = if (d > 0 and room >= 1) @min(d, @as(usize, @intCast(room))) else 0;
+    // Short of room, the fraction is rounded to one digit more than is written
+    // and then cut (59.96 at DATEAMPM21.2 → `59.9`, at DATEAMPM20.2 → `60.`,
+    // 10.456 at DATEAMPM21.3 → `10.4`); with no dot, to the whole second.
+    const prec: usize = if (d > 0 and room < @as(isize, @intCast(d))) @intCast(room + 1) else d;
+    // Rounded from the value itself (10.456 at DATEAMPM19.1 → `10`, not the
+    // `.5` of 10.456 at one decimal), measured from the hour of the value at d.
+    const rp = if (prec < d) roundSecs(x, prec) else r;
+    const rest: i64 = @max(0, rp.whole - (day * 86400 + h * 3600));
+    const fp = rp.frac;
+    const fp_digits = rp.frac_digits;
+    const carry = @divFloor(rest, 3600);
     var h12 = @mod(h, 12);
     if (h12 == 0) h12 = 12;
     var body: std.ArrayList(u8) = .empty;
     try appendPadded(arena, &body, ymd.d, 2);
     try body.appendSlice(arena, months[ymd.m - 1]);
-    try appendYear(arena, &body, ymd.y, if (width == 9 or width >= 22) 4 else 2);
+    try appendYear(arena, &body, ymd.y, if (four) 4 else 2);
     if (width >= 10 and width <= 12) {
         try body.append(arena, ':');
-        try appendPadded(arena, &body, @intCast(h), 2);
+        try appendPadded(arena, &body, @intCast(h + carry), 2);
     } else if (width >= 13) {
         try body.append(arena, ':');
-        try appendPadded(arena, &body, @intCast(h12), 2);
+        try appendPadded(arena, &body, @intCast(h12 + carry), 2);
         if (width >= 16) {
             try body.append(arena, ':');
-            try appendPadded(arena, &body, @intCast(@divFloor(@mod(secs, 3600), 60)), 2);
+            try appendPadded(arena, &body, @intCast(@divFloor(@mod(rest, 3600), 60)), 2);
         }
         if (width >= 19) {
             try body.append(arena, ':');
-            try appendPadded(arena, &body, @intCast(@mod(secs, 60)), 2);
+            try appendPadded(arena, &body, @intCast(@mod(rest, 60)), 2);
+            if (d > 0 and room >= 0) {
+                try body.append(arena, '.');
+                try body.appendSlice(arena, try fracText(arena, .{ .whole = 0, .frac = fp, .frac_digits = fp_digits }, @max(prec, digits), digits));
+            }
         }
         try body.append(arena, ' ');
         try body.appendSlice(arena, if (h >= 12) "PM" else "AM");
@@ -3940,25 +4028,56 @@ fn renderNldatm(arena: std.mem.Allocator, x: f64, w: usize) Error![]const u8 {
     return justRight(arena, body.items, w);
 }
 
-/// TIMEAMPMw. — a SAS time as 12-hour `h:mm:ss AM/PM`, default w 11 (SAS 9.4 runs).
-/// ponytail: `.d` fractional seconds are not written.
-fn renderTimeAmpm(arena: std.mem.Allocator, x: f64, w0: usize) Error![]const u8 {
+/// TIMEAMPMw.d — a SAS time as 12-hour `h:mm:ss AM/PM`, default w 11 (SAS 9.4 runs).
+/// The value is rounded to `d` decimals and taken as a time of day (25:30 is
+/// 1:30 AM, -1:00 is 11 PM); the hour and AM/PM come from that. With `.d` the
+/// seconds keep as many fraction digits as fit (ROUNDED to them: 9:05:10.456
+/// at TIMEAMPM12.3 → `9:05:10.5 AM`; never a bare dot); a rounding carry there
+/// moves the 12-hour clock on WITHOUT wrapping it or AM/PM (12:59:59.96 at
+/// TIMEAMPM13.2 → `13:00:00.0 PM`, 23:59:59.6 at TIMEAMPM12.1 → `12:00:00 PM`)
+/// — SAS 9.4 writes exactly that. Narrower: `h:mm AM`, then `h AM` from w5,
+/// then `AM`.
+fn renderTimeAmpm(arena: std.mem.Allocator, x: f64, w0: usize, d: usize) Error![]const u8 {
     const w = if (w0 == 0) 11 else w0;
     if (std.math.isNan(x)) return justRight(arena, missStr(x), w);
     if (!(x > -1.0e11 and x < 1.0e11))
         return justRight(arena, try std.fmt.allocPrint(arena, "{d}", .{x}), w);
-    // The nearest second, as a time of day: 25:30 is 1:30 AM, -1:00 is 11 PM.
-    const total: i64 = @mod(@as(i64, @intFromFloat(@round(x))), 86400);
+    const r = roundSecs(x, d);
+    const total: i64 = @mod(r.whole, 86400);
     const h = @divFloor(total, 3600);
     var h12 = @mod(h, 12);
     if (h12 == 0) h12 = 12;
     const ampm: []const u8 = if (h >= 12) "PM" else "AM";
-    const mm: u32 = @intCast(@divFloor(@mod(total, 3600), 60));
-    const ss: u32 = @intCast(@mod(total, 60));
-    // The longest of `h:mm:ss AM` and `h:mm AM` that fits w, else `h AM` from
-    // w5, else `AM`.
-    const full = try std.fmt.allocPrint(arena, "{d}:{d:0>2}:{d:0>2} {s}", .{ h12, mm, ss, ampm });
-    if (full.len <= w) return justRight(arena, full, w);
+    const rest = total - h * 3600; // 0..3599
+    // `h:mm:ss[.f…] AM` at k fraction digits (k <= d), rounded to them.
+    var k = d;
+    while (true) : (k -= 1) {
+        var whole = rest;
+        var frac: u64 = 0;
+        if (k < r.frac_digits) { // round the d-digit fraction to k digits
+            const div = std.math.pow(u64, 10, r.frac_digits - k);
+            frac = (r.frac + div / 2) / div;
+            if (frac >= std.math.pow(u64, 10, k)) {
+                whole += 1;
+                frac = 0;
+            }
+        } else frac = r.frac;
+        const hour = h12 + @divFloor(whole, 3600);
+        var body: std.ArrayList(u8) = .empty;
+        try body.appendSlice(arena, try std.fmt.allocPrint(arena, "{d}:{d:0>2}:{d:0>2}", .{ hour, @as(u64, @intCast(@divFloor(@mod(whole, 3600), 60))), @as(u64, @intCast(@mod(whole, 60))) }));
+        if (k > 0) {
+            try body.append(arena, '.');
+            const kd = @min(k, r.frac_digits);
+            if (kd > 0) try appendPadded(arena, &body, @intCast(frac), kd);
+            for (kd..k) |_| try body.append(arena, '0');
+        }
+        try body.append(arena, ' ');
+        try body.appendSlice(arena, ampm);
+        if (body.items.len <= w) return justRight(arena, body.items, w);
+        if (k == 0) break;
+    }
+    // The longest of `h:mm AM` / `h AM` that fits w, else `AM`.
+    const mm: u32 = @intCast(@divFloor(rest, 60));
     const hm = try std.fmt.allocPrint(arena, "{d}:{d:0>2} {s}", .{ h12, mm, ampm });
     if (hm.len <= w) return justRight(arena, hm, w);
     const ho = try std.fmt.allocPrint(arena, "{d} {s}", .{ h12, ampm });
@@ -5296,6 +5415,27 @@ test "MMDDYYw.: SAS day → mm/dd/yy(yy)" {
     try expectFmt("01/01/1960", .{ .num = 0 }, "MMDDYY10.");
     try expectFmt("01/01/60", .{ .num = 0 }, "mmddyy8."); // 2-digit year
     try expectFmt("01/15/1960", .{ .num = 14 }, "mmddyy10.");
+}
+
+test "DATEAMPMw.d/TIMEAMPMw.d fractions and MMDDYYx/DDMMYYx ladders (BUG-ampmfraction)" {
+    // 15JUN2020:09:05:10 = 1907831110; 15JUN2020:23:59:59.6 = 1907884799.6
+    try expectFmt("15JUN20:09:05:10.00 AM", .{ .num = 1907831110 }, "dateampm22.2");
+    try expectFmt("15JUN20:09:05:10. AM", .{ .num = 1907831110 }, "dateampm20.2");
+    try expectFmt("15JUN20:12:00:00 PM", .{ .num = 1907884799.6 }, "dateampm19.1");
+    try expectFmt("15JUN20:11:59:59. PM", .{ .num = 1907884799.6 }, "dateampm20.1");
+    try expectFmt(" 12:00:00 PM", .{ .num = 86399.6 }, "timeampm12.1");
+    try expectFmt("11:59:59.6 PM", .{ .num = 86399.6 }, "timeampm13.1");
+    try expectFmt("13:00:00.0 PM", .{ .num = 46799.96 }, "timeampm13.2");
+    try expectFmt("9:05:10.5 AM", .{ .num = 32710.456 }, "timeampm12.3");
+    try expectFmt(" 9:05:10 AM", .{ .num = 32710.456 }, "timeampm11.2");
+    // 22100 = 04JUL2020
+    try expectFmt("07 04", .{ .num = 22100 }, "mmddyyb5.");
+    try expectFmt(" 0704", .{ .num = 22100 }, "mmddyyn5.");
+    try expectFmt("07042020", .{ .num = 22100 }, "mmddyyn8.");
+    try expectFmt(" 07:04:20", .{ .num = 22100 }, "mmddyyc9.");
+    try expectFmt("04.07.2020", .{ .num = 22100 }, "ddmmyyp10.");
+    try expectFmt("04/07/20", .{ .num = 22100 }, "ddmmyys.");
+    try expectFmt(" 040720", .{ .num = 22100 }, "ddmmyyd7.");
 }
 
 test "DDMMYY/YYMMDD/TIME/WORDDATE date pictures" {

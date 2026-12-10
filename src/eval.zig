@@ -886,13 +886,17 @@ pub fn timeConst(s: []const u8) ?f64 {
         force0 = true;
         str = std.mem.trim(u8, str[0 .. str.len - 2], " ");
     }
+    // A leading minus negates the whole time: `'-0:30't` is -1800 (SAS 9.4).
+    const neg = str.len > 1 and str[0] == '-';
+    if (neg) str = str[1..];
     var it = std.mem.splitScalar(u8, str, ':');
     var h = std.fmt.parseInt(i64, std.mem.trim(u8, it.next() orelse return null, " "), 10) catch return null;
     const m = std.fmt.parseInt(i64, std.mem.trim(u8, it.next() orelse "0", " "), 10) catch return null;
     const sec = std.fmt.parseFloat(f64, std.mem.trim(u8, it.next() orelse "0", " ")) catch return null;
     if (add12 and h < 12) h += 12;
     if (force0 and h == 12) h = 0;
-    return @as(f64, @floatFromInt(h * 3600 + m * 60)) + sec;
+    const v = @as(f64, @floatFromInt(h * 3600 + m * 60)) + sec;
+    return if (neg) -v else v;
 }
 
 /// `ddMMMyyyy:HH:MM:SS` → SAS datetime (seconds since 1960-01-01 00:00).
@@ -931,6 +935,8 @@ pub fn hexConst(arena: std.mem.Allocator, s: []const u8) ?[]const u8 {
 test "typed-constant conversions (G-const)" {
     try t.expectEqual(@as(f64, 21915), dateConst("01JAN2020").?); // 01JAN2020
     try t.expectEqual(@as(f64, 49530), timeConst("13:45:30").?); // 13*3600+45*60+30
+    try t.expectEqual(@as(f64, -1800), timeConst("-0:30").?); // the sign negates the whole time
+    try t.expectEqual(@as(f64, -3600.5), timeConst("-1:00:00.5").?);
     try t.expectEqual(@as(f64, 77119), timeConst("9:25:19pm").?); // 21:25:19
     try t.expectEqual(@as(f64, 60), datetimeConst("01JAN1960:00:01:00").?);
     try t.expectEqual(@as(f64, 10), bitConst("1010").?);
