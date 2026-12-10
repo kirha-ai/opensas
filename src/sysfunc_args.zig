@@ -218,6 +218,24 @@ pub fn evaluate(text: []const u8) Outcome {
     return out;
 }
 
+/// The character operand of a parenthesized expression that is nothing else
+/// (`(a)` → `a`, `(a b)` → `a b`, `()` → ``), or null. SAS 9.4 passes such an
+/// EITHER-type argument as the operand: `%sysfunc(cats(%str(%(a%))))` is `a`,
+/// `%sysfunc(cats(%str(%(%))))` is `.`, `%sysfunc(catx(-,%str(%(a%)),b))` is
+/// `a-b`.
+pub fn groupedText(text: []const u8) ?[]const u8 {
+    const t = std.mem.trim(u8, text, " \t\r\n");
+    if (t.len == 0 or t[0] != '(') return null;
+    var p = Parser{ .s = t };
+    const v = p.orE();
+    p.ws();
+    if (p.bad or p.i < p.s.len) return null;
+    return switch (v) {
+        .text => |x| std.mem.trim(u8, x, " \t"),
+        .num => null,
+    };
+}
+
 /// True when `text` is one decimal constant or missing value and nothing
 /// else: %SYSEVALF returns such an operand as written (`1e-7`, `005.50`,
 /// `5.`, `.a`), while `10x` and date literals are converted.
@@ -693,4 +711,15 @@ test "BUG-sysfuncifc: %SYSFUNC numeric arguments evaluate as %SYSEVALF expressio
     try t.expectEqual(Kind.num, kindOf("abs", 0));
     try t.expectEqual(Kind.unknown, kindOf("nosuchfunction", 0));
     try t.expect(returnsChar("ifc") and !returnsChar("ifn") and !returnsChar("abs"));
+}
+
+test "GAP-sysccmacro: a parenthesized character operand passes as the operand" {
+    const t = std.testing;
+    try t.expectEqualStrings("a", groupedText("(a)").?);
+    try t.expectEqualStrings("a b", groupedText("(a b)").?);
+    try t.expectEqualStrings("", groupedText("()").?);
+    try t.expectEqualStrings("", groupedText("( )").?);
+    try t.expectEqual(@as(?[]const u8, null), groupedText("a"));
+    try t.expectEqual(@as(?[]const u8, null), groupedText("(1)"));
+    try t.expectEqual(@as(?[]const u8, null), groupedText("()x"));
 }

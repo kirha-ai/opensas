@@ -371,6 +371,9 @@ const State = struct {
     /// boundary a macro statement makes (`y=12 %let q=1;3` is two tokens),
     /// which plain text can only keep as a blank.
     body_out: ?*std.ArrayList(u8) = null,
+    /// &SYSCC folding (`foldSyscc`): the diagnostics before this index are
+    /// already accounted for, or were recorded by a step and do not count.
+    syscc_mark: usize = 0,
     lead_mark: usize = 0,
     /// Set by processSeg for the one process() frame it starts: that text
     /// ends where a macro statement begins, so its trailing blanks drop.
@@ -811,7 +814,9 @@ pub const Session = struct {
     pub fn expand(self: *Session, src: []const u8) Error![]const u8 {
         self.st.plain_put = true; // a Session is a real run (GAP-macroputnote)
         var out: std.ArrayList(u8) = .empty;
+        self.st.syscc_mark = self.st.diags.count(); // the steps run since are not macro messages
         try process(&self.st, src, &out);
+        try foldSyscc(&self.st);
         return unmaskTriggers(self.st.a, out.items);
     }
 
@@ -841,7 +846,9 @@ pub const Session = struct {
         }
         var out: std.ArrayList(u8) = .empty;
         self.st.plain_put = true; // a Session is a real run (GAP-macroputnote)
+        self.st.syscc_mark = self.st.diags.count();
         try process(&self.st, src, &out);
+        try foldSyscc(&self.st);
         return unmaskTriggers(self.st.a, out.items);
     }
 };
@@ -1404,7 +1411,9 @@ fn process(st: *State, src: []const u8, out: *std.ArrayList(u8)) Error!void {
                 stmtBoundary(out.items) and openCodeOnly(out.items))
             {
                 try traceGenerated(st, out);
+                try foldSyscc(st);
                 try st.exec_fn.?(st.exec_ctx.?, try unmaskTriggers(st.a, out.items));
+                st.syscc_mark = st.diags.count();
                 out.clearRetainingCapacity();
                 st.mprint_cursor = 0;
             }
@@ -1435,7 +1444,9 @@ fn process(st: *State, src: []const u8, out: *std.ArrayList(u8)) Error!void {
             try out.appendSlice(st.a, src[i..e]);
             i = e;
             try traceGenerated(st, out);
+            try foldSyscc(st);
             try st.exec_fn.?(st.exec_ctx.?, try unmaskTriggers(st.a, out.items));
+            st.syscc_mark = st.diags.count();
             out.clearRetainingCapacity();
             st.mprint_cursor = 0;
             // GAP-macroautovars: a step just RAN — refresh &SYSERR. The callback
@@ -1446,7 +1457,7 @@ fn process(st: *State, src: []const u8, out: *std.ArrayList(u8)) Error!void {
             // are skipped, so a following %if &syserr must still fire.)
             if (st.diags.hasStepErrors()) {
                 try st.setVar("syserr", "4");
-                try st.setVar("syscc", "4"); // F5: session condition code mirrors &SYSERR
+                try raiseSyscc(st, 4); // F5: never lowers a higher code
             }
         } else if (!in_dq and (c == 'f' or c == 'F') and st.plain_put and stmtBoundary(out.items) and stmtKw(src, i, "filename")) {
             // `FILENAME ref "path";` is a global statement, but main.zig's
@@ -1568,6 +1579,35 @@ fn process(st: *State, src: []const u8, out: *std.ArrayList(u8)) Error!void {
     }
     if (seg_end and bodyText(st, out, in_dq)) trimTo(out, lit_floor);
     try traceGenerated(st, out);
+}
+
+/// &SYSCC after macro-processor messages (SAS 9.4 runs): an ERROR sets 1012,
+/// a WARNING (`Apparent symbolic reference … not resolved`, a %SUBSTR range
+/// warning) sets 4; the code only ever rises (`%let syscc=5;` then a WARNING
+/// leaves 5) until a `%let syscc=` resets it. Messages a step records are not
+/// folded here (`syscc_mark` skips them); a failed step raises it to 4 at the
+/// interleaved step boundary.
+/// ponytail: SAS sets 1012 after a failed DATA step and 3000 after a failed
+/// PROC, where opensas keeps the step boundary's 4.
+fn foldSyscc(st: *State) Error!void {
+    const items = st.diags.list.items;
+    if (st.syscc_mark > items.len) st.syscc_mark = items.len;
+    var level: u32 = 0;
+    for (items[st.syscc_mark..]) |d| {
+        if (d.plain) continue;
+        switch (d.severity) {
+            .err => level = @max(level, 1012),
+            .warning => level = @max(level, 4),
+            .note => {},
+        }
+    }
+    st.syscc_mark = items.len;
+    if (level > 0) try raiseSyscc(st, level);
+}
+
+fn raiseSyscc(st: *State, level: u32) Error!void {
+    const cur = std.fmt.parseInt(u32, std.mem.trim(u8, st.getVar("syscc") orelse "0", " "), 10) catch 0;
+    if (level > cur) try st.setVar("syscc", try std.fmt.allocPrint(st.a, "{d}", .{level}));
 }
 
 /// True when a resolved value holds a `%name` the rescan runs: an unmasked
@@ -2225,6 +2265,7 @@ fn resolveAmpRun(st: *State, run: []const u8, sq_mask: bool) Error![]const u8 {
             } else if (cur[i] == '&' and i + 1 < cur.len and isNameStart(cur[i + 1])) {
                 var j = i + 1;
                 while (j < cur.len and isNameChar(cur[j])) j += 1;
+                if (eqi(cur[i + 1 .. j], "syscc")) try foldSyscc(st);
                 if (st.getVar(cur[i + 1 .. j])) |val| {
                     if (st.symbolgen) try traceLine(st, "SYMBOLGEN:  Macro variable {s} resolves to {s}", .{ try upperDup(st.a, cur[i + 1 .. j]), try unmaskTriggers(st.a, val) });
                     try out.appendSlice(st.a, val);
@@ -2711,6 +2752,8 @@ fn handleLet(st: *State, src: []const u8, from: usize) Error!usize {
     if (st.scopes.items.len > 0 and st.findLocal(name) == null and st.getVar(name) == null)
         try st.declareLocal(name);
     try st.setVar(name, val);
+    // `%let syscc=0;` resets the condition code: earlier messages no longer count.
+    if (eqi(name, "syscc")) st.syscc_mark = st.diags.count();
     return if (k < src.len) k + 1 else k; // past ';'
 }
 
@@ -4075,6 +4118,12 @@ fn handleSysfunc(st: *State, src: []const u8, from: usize, out: *std.ArrayList(u
             try st.diags.macroErr(0, "Required operator not found in expression: {s}", .{tr});
         if (res.value) |x| {
             arg.* = if (std.math.isNan(x)) "." else try std.fmt.allocPrint(st.a, "{d}", .{x});
+        } else if (kind == .either and sysfunc_args.groupedText(try unmaskTriggers(st.a, tr)) != null) {
+            // An either-type argument that is one parenthesized character
+            // operand passes as that operand: `cats(%str(%(a%)))` is `a`,
+            // and the empty group `cats(%str(%(%)))` is a missing value `.`.
+            const g = sysfunc_args.groupedText(try unmaskTriggers(st.a, tr)).?;
+            arg.* = if (g.len == 0) "." else g;
         } else if (kind == .num) {
             try st.diags.macroErr(0, "Argument {d} to function {s} referenced by the %SYSFUNC or %QSYSFUNC macro function is not a number.", .{ i + 1, try upperDup(st.a, fname) });
             try st.diags.macroErr(0, "Invalid arguments detected in %SYSCALL, %SYSFUNC, or %QSYSFUNC argument list.  Execution of %SYSCALL statement or %SYSFUNC or %QSYSFUNC function reference is terminated.", .{});
@@ -8718,4 +8767,14 @@ test "GAP-macromisc: %MEND search pairs quotes; body blanks; value rescan; defau
     try expectExpand("%macro mc; MC %mend;%let w=%nrstr(%mc);\"&w\" &w", "\"%mc\" %mc");
     // A keyword default holding a macro call: parens nest in the header.
     try expectExpand("%macro mk(p=%str(abc), q='a,b');[&p][&q]%mend;%mk()", "[abc]['a,b']");
+}
+
+test "GAP-sysccmacro: &SYSCC is 1012 after a macro ERROR, 4 after a WARNING, never lowered" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var d1 = diag.Diagnostics.init(a);
+    try std.testing.expectEqualStrings("A0;B4;C1012;D0;E5;", try expand(a,
+        "A&syscc;%put &nosuch;B&syscc;%let x=%eval(a+1);C&syscc;%let syscc=0;D&syscc;" ++
+        "%let syscc=5;%put &nosuch2;E&syscc;", &d1));
 }
