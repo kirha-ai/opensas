@@ -905,6 +905,27 @@ fn isMeansDocFlag(kw: []const u8) bool {
 /// option in one place, and the rest of that list is already handled upstream
 /// (DATA=/VARDEF=/MAXDEC=/ALPHA=/ORDER=/SUMSIZE=) or is a bare flag this arm
 /// never sees (audit-exitcodecontract.md §5b re-verdict).
+/// A PROC MEANS / CLASS ORDER= value; EXTERNAL is FORMATTED's alias.
+fn meansOrderValue(v: []const u8) ?GroupOrder {
+    if (eqi(v, "internal") or eqi(v, "unformatted")) return .internal;
+    if (eqi(v, "data")) return .data;
+    if (eqi(v, "freq")) return .freq;
+    if (eqi(v, "formatted") or eqi(v, "external")) return .formatted;
+    return null;
+}
+
+/// The valid CLASS statement options opensas does not implement (gap, rc 2);
+/// any other unknown option is the user's error (rc 1).
+fn isMeansClassGapOption(kw: []const u8) bool {
+    inline for (.{ "groupinternal", "mlf", "exclusive", "preloadfmt" }) |opt|
+        if (eqi(kw, opt)) return true;
+    return false;
+}
+
+/// One CLASS statement's level-order options and the variables it names
+/// (before list expansion).
+const ClassStmtOpt = struct { names: []const []const u8, order: ?GroupOrder = null, desc: bool = false, asc: bool = false };
+
 fn isMeansGapOption(kw: []const u8) bool {
     inline for (.{ "fw", "qmethod", "qntldf", "qmarkers", "classdata", "incas" }) |opt|
         if (eqi(kw, opt)) return true;
@@ -1261,7 +1282,7 @@ pub fn runMeans(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) diag.
     var maxdec: ?u8 = null; // MAXDEC=n: decimals shown for the stat columns (GAP-meansmaxdec)
     var alpha: f64 = 0.05; // ALPHA=p: the CLM confidence level is (1−p)·100% (BUG-meansoptnoop)
     var descending = false; // DESCENDING/DESCENDTYPES: _TYPE_ order high to low (BUG-meansoptnoop)
-    var class_order: GroupOrder = .internal; // ORDER=INTERNAL|DATA|FREQ (BUG-meansoptnoop)
+    var class_order: GroupOrder = .internal; // ORDER=DATA|FORMATTED|FREQ|INTERNAL (BUG-meansoptnoop)
     var i: usize = 2; // past `proc means`
     while (i < toks.len and toks[i].tag != .semicolon) {
         if (optAt(toks, i, "data")) |v| {
@@ -1289,17 +1310,9 @@ pub fn runMeans(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) diag.
             alpha = a;
             i += 3;
         } else if (tkKw(toks[i], "order") and i + 2 < toks.len and toks[i + 1].tag == .eq and toks[i + 2].tag == .name) {
-            // ORDER=INTERNAL|DATA|FREQ — the CLASS level order (BUG-meansoptnoop).
-            const v = toks[i + 2].text;
-            if (eqi(v, "internal")) class_order = .internal //
-            else if (eqi(v, "data")) class_order = .data //
-            else if (eqi(v, "freq")) class_order = .freq //
-            else if (eqi(v, "formatted") or eqi(v, "external"))
-                // ORDER=FORMATTED/EXTERNAL are valid SAS 9.4 — a gap (rc 2);
-                // the else below is the typo arm and stays the user's rc 1.
-                return failGap(diags, toks[i].line, "PROC MEANS: ORDER={s} is not supported yet", .{v})
-            else
-                return diags.fail(error.ParseError, toks[i].line, "PROC MEANS: ORDER={s} is not valid — expected INTERNAL, DATA, or FREQ", .{v});
+            // ORDER= — the default CLASS level order (BUG-meansoptnoop).
+            class_order = meansOrderValue(toks[i + 2].text) orelse
+                return diags.fail(error.ParseError, toks[i].line, "PROC MEANS: ORDER={s} is not valid — expected DATA, FORMATTED, FREQ, or INTERNAL", .{toks[i + 2].text});
             i += 3;
         } else if (toks[i].tag == .lparen) {
             // data=d(keep=/where=…) dataset options — applied via procInput.
@@ -1382,6 +1395,7 @@ pub fn runMeans(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) diag.
     var type_combos: std.ArrayList([]const []const u8) = .empty; // TYPES class-name combos (BUG-meanstypes)
     var ways_degs: std.ArrayList(usize) = .empty; // WAYS combination degrees (BUG-meansways)
     var step_labels: std.ArrayList([2][]const u8) = .empty; // LABEL statement
+    var class_opts: std.ArrayList(ClassStmtOpt) = .empty; // CLASS `/ ORDER= DESCENDING` per statement
     var types_seen = false;
     var ways_seen = false;
     while (i < toks.len and toks[i].tag != .eof) {
@@ -1398,18 +1412,40 @@ pub fn runMeans(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) diag.
             try parseProcBy(arena, diags, toks, &i, &bys);
         } else if (tkKw(toks[i], "class")) {
             i += 1;
+            const first_class = classes.items.len;
             // Repeated CLASS statements add up (SAS run: `class g; class h;`
             // crosses g and h).
             while (i < toks.len and toks[i].tag != .semicolon) : (i += 1) {
                 if (toks[i].tag == .slash) {
-                    // `class v / missing …` — the MISSING option re-includes the
-                    // missing CLASS level (BUG-meansclassmiss); other options ignored.
+                    // `class v … / options` — the options apply to this
+                    // statement's variables.
+                    var opt: ClassStmtOpt = .{ .names = try arena.dupe([]const u8, classes.items[first_class..]) };
+                    i += 1;
                     while (i < toks.len and toks[i].tag != .semicolon) : (i += 1) {
-                        if (toks[i].tag == .name and eqi(toks[i].text, "missing")) missing_opt = true;
-                        // a level-order option would silently leave the levels ascending
-                        if (toks[i].tag == .name and (eqi(toks[i].text, "descending") or eqi(toks[i].text, "descend") or eqi(toks[i].text, "order")))
-                            return failGap(diags, toks[i].line, "PROC MEANS: CLASS option {s} is not supported yet", .{toks[i].text});
+                        const tk = toks[i];
+                        if (tk.tag == .name and eqi(tk.text, "missing")) {
+                            // re-includes the missing CLASS level (BUG-meansclassmiss)
+                            missing_opt = true;
+                        } else if (tk.tag == .name and (eqi(tk.text, "descending") or eqi(tk.text, "descend"))) {
+                            opt.desc = true;
+                        } else if (tk.tag == .name and (eqi(tk.text, "ascending") or eqi(tk.text, "ascend"))) {
+                            opt.asc = true; // the default direction
+                        } else if (tk.tag == .name and eqi(tk.text, "order") and atTag(toks, i + 1, .eq) and atTag(toks, i + 2, .name)) {
+                            opt.order = meansOrderValue(toks[i + 2].text) orelse
+                                return diags.fail(error.ParseError, tk.line, "PROC MEANS: CLASS ORDER={s} is not valid — expected DATA, FORMATTED, FREQ, or INTERNAL", .{toks[i + 2].text});
+                            i += 2;
+                        } else if (tk.tag == .name and isMeansClassGapOption(tk.text)) {
+                            return failGap(diags, tk.line, "PROC MEANS: CLASS option {s} is not supported yet", .{tk.text});
+                        } else {
+                            return diags.fail(error.ParseError, tk.line, "PROC MEANS: CLASS option {s} is not valid", .{tk.text});
+                        }
                     }
+                    if (opt.desc and opt.asc) {
+                        // SAS 9.4 run: both directions → neither applies
+                        try diags.warnStatus(toks[i -| 1].line, "Conflicting ORDER= options ASCENDING and DESCENDING used together. These options will be ignored.", .{});
+                        opt.desc = false;
+                    }
+                    if (opt.desc or opt.order != null) try class_opts.append(arena, opt);
                     break;
                 }
                 if (try appendMeansListItem(arena, toks, &i, &classes)) continue;
@@ -1678,6 +1714,23 @@ pub fn runMeans(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) diag.
         const idx = ds.indexOf(cn) orelse return diags.fail(error.ParseError, 0, "Variable {s} not found.", .{std.ascii.allocUpperString(arena, cn) catch cn});
         try ccols.append(arena, idx);
     }
+    // The level order of each CLASS variable, parallel to ccols: the
+    // procedure's ORDER=, unless the variable's CLASS statement names its own
+    // ORDER= or DESCENDING (SAS 9.4 runs).
+    const cords = try arena.alloc(ClassOrd, ccols.items.len);
+    for (cords) |*c| c.* = .{ .order = class_order };
+    for (class_opts.items) |co| {
+        var names: std.ArrayList([]const u8) = .empty;
+        try names.appendSlice(arena, co.names);
+        try expandVarListPrefixes(arena, ds, &names, diags, toks[0].line, "PROC MEANS");
+        for (names.items) |nm| {
+            const idx = ds.indexOf(nm) orelse continue;
+            for (ccols.items, 0..) |ci, k| if (ci == idx) {
+                if (co.order) |o| cords[k].order = o;
+                cords[k].desc = co.desc;
+            };
+        }
+    }
     // BY variable column indices — OUTPUT OUT= emits one row per BY group.
     var obcols: std.ArrayList(usize) = .empty;
     var obdesc: std.ArrayList(bool) = .empty; // BY direction per obcols entry (BUG-meansoutbydescending)
@@ -1737,8 +1790,6 @@ pub fn runMeans(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) diag.
     var combos: std.ArrayList([]const usize) = .empty;
     const combos_req = types_seen or ways_seen;
     if (combos_req) {
-        if (types_seen and ways_seen)
-            return diags.fail(error.ParseError, 0, "PROC MEANS: TYPES and WAYS together are not yet supported", .{});
         if (classes.items.len == 0)
             return diags.fail(error.ParseError, 0, "PROC MEANS: TYPES/WAYS require a CLASS statement", .{});
         if (types_seen) {
@@ -1760,7 +1811,9 @@ pub fn runMeans(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) diag.
                 }
                 try combos.append(arena, cols.items);
             }
-        } else {
+        }
+        // TYPES and WAYS together request the union of their types (SAS 9.4 run).
+        if (ways_seen) {
             if (ways_degs.items.len == 0)
                 return diags.fail(error.ParseError, 0, "PROC MEANS: empty WAYS statement", .{});
             const n = ccols.items.len;
@@ -1796,6 +1849,16 @@ pub fn runMeans(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) diag.
             }
         };
         std.mem.sort([]const usize, combos.items, TypeKey{ .cc = ccols.items, .desc = descending }, TypeKey.less);
+        // A type requested twice (`types g; ways 1;`) is listed once.
+        var w: usize = 0;
+        for (combos.items, 0..) |c, r| {
+            if (w > 0 and TypeKey.mask(.{ .cc = ccols.items, .desc = descending }, combos.items[w - 1]) == TypeKey.mask(.{ .cc = ccols.items, .desc = descending }, c)) continue;
+            combos.items[w] = combos.items[r];
+            w += 1;
+        }
+        if (w < combos.items.len)
+            try diags.warnStatus(0, "A duplicate type has been defined, duplicate types will be ignored.", .{});
+        combos.items.len = w;
     }
 
     // Resolve each OUTPUT group to (stat, name, acol) triples: the k-th name maps
@@ -1883,9 +1946,9 @@ pub fn runMeans(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) diag.
             // keyed by a _STAT_ char variable (BUG-meansoutnostat).
             if (icols.items.len > 0)
                 return diags.fail(error.ParseError, 0, "PROC MEANS: ID statement with OUTPUT OUT= and no explicit statistic list is not yet supported", .{});
-            try buildMeansOutputDefault(arena, diags, lib, oname, ds, ccols.items, obcols.items, obdesc.items, acols.items, wcol, out_nway, vardef, class_order, descending, alpha, fmt_levels.items, shape);
+            try buildMeansOutputDefault(arena, diags, lib, oname, ds, ccols.items, obcols.items, obdesc.items, acols.items, wcol, out_nway, vardef, cords, descending, alpha, fmt_levels.items, shape);
         } else
-            try buildMeansOutput(arena, diags, lib, oname, ds, ccols.items, obcols.items, obdesc.items, wcol, icols.items, os.stats.items, out_nway, true, vardef, class_order, descending, out_alpha, fmt_levels.items, shape);
+            try buildMeansOutput(arena, diags, lib, oname, ds, ccols.items, obcols.items, obdesc.items, wcol, icols.items, os.stats.items, out_nway, true, vardef, cords, descending, out_alpha, fmt_levels.items, shape);
         if (os.opts.len > 0) if (lib.find(oname)) |od|
             try io.applyDatasetOptions(arena, od, os.opts, diags, false); // out=X(keep=/drop=) — BUG-procoutkeep
     }
@@ -1923,8 +1986,8 @@ pub fn runMeans(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) diag.
                 if (page == 0 and k == 0) try out.append(arena, '\n');
             };
             if (page == 0 and k == 0) try lay.line(arena, out, if (is_summary) "The SUMMARY Procedure" else "The MEANS Procedure");
-            const groups = try collectGroupsRows(arena, bs.rows, cols, class_order);
-            if (class_order == .internal) reorderGroupsFmt(groups, cols, fmt_levels.items); // VALUE.-format CLASS bands → raw-value order (BUG-freqfmtorder)
+            const groups = try collectGroupsRows(arena, bs.rows, cols, .data);
+            try sortClassGroups(arena, groups, bs.rows, cols, try ordsFor(arena, ccols.items, cords, cols), fmt_levels.items);
             try means_listing.render(arena, out, lay, try ctx.table(arena, diags, cols, groups, bs.rows));
         }
     }
@@ -3026,11 +3089,90 @@ fn collectGroupsRows(arena: std.mem.Allocator, rows: []const []const Value, ccol
     for (reps.items, 0..) |rep, k| groups[k] = .{ .rep = rep, .rows = buckets.items[k].items };
     switch (order) {
         .internal => std.mem.sort(MeansGroup, groups, ccols, groupLess),
-        .formatted => unreachable, // MEANS rejects ORDER=FORMATTED at parse (BUG-meansoptnoop); TABULATE-only (GAP-tabulateopts)
+        .formatted => unreachable, // no caller groups by FORMATTED here (MEANS sorts in sortClassGroups)
         .data => {}, // reps/buckets were appended in first-appearance order
         .freq => std.mem.sort(MeansGroup, groups, {}, groupFreqDesc), // stable → ties keep appearance order
     }
     return groups;
+}
+
+/// One CLASS variable's level order in PROC MEANS/SUMMARY.
+const ClassOrd = struct { order: GroupOrder = .internal, desc: bool = false };
+
+/// The ClassOrd of each column of `cols`, from `cords` parallel to `ccols`.
+fn ordsFor(arena: std.mem.Allocator, ccols: []const usize, cords: []const ClassOrd, cols: []const usize) ![]const ClassOrd {
+    const r = try arena.alloc(ClassOrd, cols.len);
+    for (cols, 0..) |ci, k| {
+        r[k] = .{};
+        for (ccols, 0..) |cc, j| if (cc == ci) {
+            r[k] = cords[j];
+            break;
+        };
+    }
+    return r;
+}
+
+/// Sort PROC MEANS CLASS groups (SAS 9.4 runs). Each CLASS variable ranks its
+/// own levels over `rows` (the BY group), and the groups sort by those ranks,
+/// leftmost variable first:
+/// - INTERNAL: ascending unformatted value (a FORMAT-collapsed level by its
+///   lowest raw value), missing first;
+/// - FORMATTED: ascending formatted value as text; a numeric variable
+///   without a format compares its BEST12. text, right-aligned;
+/// - DATA: first appearance;
+/// - FREQ: descending frequency, ties in first-appearance order.
+/// DESCENDING reverses INTERNAL, FORMATTED and DATA; under FREQ it has no
+/// effect.
+fn sortClassGroups(arena: std.mem.Allocator, groups: []MeansGroup, rows: []const []const Value, cols: []const usize, ords: []const ClassOrd, fmt_levels: []const FmtLevels) !void {
+    if (groups.len < 2 or cols.len == 0) return;
+    const keys = try arena.alloc([]usize, groups.len);
+    for (keys) |*k| k.* = try arena.alloc(usize, cols.len);
+    for (cols, 0..) |ci, k| {
+        const one = cols[k .. k + 1];
+        const levels = try collectGroupsRows(arena, rows, one, .data); // first appearance
+        const Lvl = struct { g: MeansGroup, text: []const u8, ci: usize, fl: ?FmtLevels };
+        const lv = try arena.alloc(Lvl, levels.len);
+        for (levels, 0..) |g, j| {
+            const v = g.rep[ci];
+            lv[j] = .{ .g = g, .ci = ci, .fl = fmtLevelsFor(fmt_levels, ci), .text = switch (v) {
+                .str => |s| s,
+                .num => if (ords[k].order == .formatted) try format.apply(arena, v, "BEST12.") else "",
+            } };
+        }
+        switch (ords[k].order) {
+            .data => {},
+            .freq => std.mem.sort(Lvl, lv, {}, struct {
+                fn less(_: void, l: Lvl, r: Lvl) bool {
+                    return l.g.rows.len > r.g.rows.len;
+                }
+            }.less),
+            .formatted => std.mem.sort(Lvl, lv, {}, struct {
+                fn less(_: void, l: Lvl, r: Lvl) bool {
+                    return std.mem.order(u8, std.mem.trimEnd(u8, l.text, " "), std.mem.trimEnd(u8, r.text, " ")) == .lt;
+                }
+            }.less),
+            .internal => std.mem.sort(Lvl, lv, {}, struct {
+                fn less(_: void, l: Lvl, r: Lvl) bool {
+                    if (l.fl) |f| return fmtRank(f, l.text) < fmtRank(f, r.text);
+                    return cmpValue(l.g.rep[l.ci], r.g.rep[r.ci]) == .lt;
+                }
+            }.less),
+        }
+        if (ords[k].desc and ords[k].order != .freq) std.mem.reverse(Lvl, lv);
+        var index: GroupIndex = .empty;
+        const ctx = GroupKeyCtx{ .ccols = one };
+        for (lv, 0..) |l, rank| try index.putContext(arena, l.g.rep, rank, ctx);
+        for (groups, 0..) |g, gi| keys[gi][k] = index.getContext(g.rep, ctx).?;
+    }
+    const Item = struct { g: MeansGroup, key: []const usize };
+    const items = try arena.alloc(Item, groups.len);
+    for (groups, 0..) |g, gi| items[gi] = .{ .g = g, .key = keys[gi] };
+    std.mem.sort(Item, items, {}, struct {
+        fn less(_: void, l: Item, r: Item) bool {
+            return std.mem.order(usize, l.key, r.key) == .lt;
+        }
+    }.less);
+    for (items, 0..) |it, gi| groups[gi] = it.g;
 }
 
 fn groupFreqDesc(_: void, l: MeansGroup, r: MeansGroup) bool {
@@ -3067,31 +3209,6 @@ fn groupLessDir(ctx: GroupDirCtx, l: MeansGroup, r: MeansGroup) bool {
 fn sortByGroupsByDir(bygroups: []MeansGroup, bycols: []const usize, by_desc: []const bool) void {
     if (std.mem.indexOfScalar(bool, by_desc, true) != null)
         std.mem.sort(MeansGroup, bygroups, GroupDirCtx{ .ccols = bycols, .desc = by_desc }, groupLessDir);
-}
-
-/// Re-order ORDER=INTERNAL CLASS groups so a VALUE.-format band sorts by its
-/// smallest raw value, not label text (BUG-freqfmtorder). A formatted class col
-/// compares by fmtRank; a non-formatted one falls back to cmpValue — so mixed
-/// formatted/plain CLASS lists stay multi-key correct. No-op when no col is
-/// format-grouped.
-fn reorderGroupsFmt(groups: []MeansGroup, ccols: []const usize, levels: []const FmtLevels) void {
-    if (levels.len == 0) return;
-    const FCtx = struct { ccols: []const usize, levels: []const FmtLevels };
-    std.mem.sort(MeansGroup, groups, FCtx{ .ccols = ccols, .levels = levels }, struct {
-        fn less(c: FCtx, l: MeansGroup, r: MeansGroup) bool {
-            for (c.ccols) |ci| {
-                if (fmtLevelsFor(c.levels, ci)) |fl| {
-                    const lr = fmtRank(fl, valStr(l.rep[ci]));
-                    const rr = fmtRank(fl, valStr(r.rep[ci]));
-                    if (lr != rr) return lr < rr;
-                } else {
-                    const o = cmpValue(l.rep[ci], r.rep[ci]);
-                    if (o != .eq) return o == .lt;
-                }
-            }
-            return false;
-        }
-    }.less);
 }
 
 /// A proc-level FORMAT statement pair (`format age agf.;` → {"age", "agf."}).
@@ -3282,7 +3399,7 @@ pub fn valStr(v: Value) []const u8 {
 /// per group) variables and, unless NWAY, emits every `_TYPE_` level 0…2^k-1
 /// (overall … full cross, in _TYPE_ order — BUG-meansouttype-multiclass). Each
 /// output stat column computes from its OWN analysis var (BUG-meansoutmulti).
-fn buildMeansOutput(arena: std.mem.Allocator, diags: *diag.Diagnostics, lib: *Library, oname: []const u8, ds: *Dataset, ccols: []const usize, bycols: []const usize, by_desc: []const bool, wcol: ?usize, icols: []const usize, out_stats: []const OutStat, nway: bool, emit_meta: bool, vardef: VarDef, order: GroupOrder, descending: bool, alpha: f64, fmt_levels: []const FmtLevels, shape: MeansOutShape) !void {
+fn buildMeansOutput(arena: std.mem.Allocator, diags: *diag.Diagnostics, lib: *Library, oname: []const u8, ds: *Dataset, ccols: []const usize, bycols: []const usize, by_desc: []const bool, wcol: ?usize, icols: []const usize, out_stats: []const OutStat, nway: bool, emit_meta: bool, vardef: VarDef, cords: []const ClassOrd, descending: bool, alpha: f64, fmt_levels: []const FmtLevels, shape: MeansOutShape) !void {
     const o = try arena.create(Dataset);
     o.* = Dataset.init(arena, oname);
     // GAP-sysinfometa (SAS 9.4 runs): BY, CLASS and ID variables keep their
@@ -3423,7 +3540,8 @@ fn buildMeansOutput(arena: std.mem.Allocator, diags: *diag.Diagnostics, lib: *Li
             for (ccols, 0..) |ci, j| {
                 if ((tp >> @intCast(kbits - 1 - j)) & 1 == 1) try subcols.append(arena, ci);
             }
-            const groups = try collectGroupsRows(arena, bg.rows, subcols.items, order);
+            const groups = try collectGroupsRows(arena, bg.rows, subcols.items, .data);
+            try sortClassGroups(arena, groups, bg.rows, subcols.items, try ordsFor(arena, ccols, cords, subcols.items), fmt_levels);
             for (groups, 1..) |g, level| {
                 const cells = try arena.alloc(Value, ncol);
                 for (bycols, 0..) |ci, k| cells[k] = bg.rep[ci];
@@ -3531,7 +3649,7 @@ fn putIdCells(cells: []Value, ds: *const Dataset, rows: []const []const Value, i
 /// one column per analysis var, `_TYPE_`/`_FREQ_` present (BUG-meansoutnostat).
 /// ponytail: no CLASS in this path (the corpus/study use the plain / BY-group
 /// form); a CLASS default-output would need the _TYPE_ bitmask rows too.
-fn buildMeansOutputDefault(arena: std.mem.Allocator, diags: *diag.Diagnostics, lib: *Library, oname: []const u8, ds: *Dataset, ccols: []const usize, bycols: []const usize, by_desc: []const bool, acols: []const usize, wcol: ?usize, nway: bool, vardef: VarDef, order: GroupOrder, descending: bool, alpha: f64, fmt_levels: []const FmtLevels, shape: MeansOutShape) !void {
+fn buildMeansOutputDefault(arena: std.mem.Allocator, diags: *diag.Diagnostics, lib: *Library, oname: []const u8, ds: *Dataset, ccols: []const usize, bycols: []const usize, by_desc: []const bool, acols: []const usize, wcol: ?usize, nway: bool, vardef: VarDef, cords: []const ClassOrd, descending: bool, alpha: f64, fmt_levels: []const FmtLevels, shape: MeansOutShape) !void {
     const defs = [_]struct { k: StatKind, nm: []const u8 }{
         .{ .k = .n, .nm = "N" }, .{ .k = .min, .nm = "MIN" }, .{ .k = .max, .nm = "MAX" },
         .{ .k = .mean, .nm = "MEAN" }, .{ .k = .std, .nm = "STD" },
@@ -3542,7 +3660,7 @@ fn buildMeansOutputDefault(arena: std.mem.Allocator, diags: *diag.Diagnostics, l
     for (defs, 0..) |d, di| for (acols, 0..) |ci, j|
         try stats.append(arena, .{ .stat = d.k, .name = try std.fmt.allocPrint(arena, "_s{d}_{d}", .{ di, j }), .acol = ci });
     var aside = Library.init(arena);
-    try buildMeansOutput(arena, diags, &aside, "_wide", ds, ccols, bycols, by_desc, wcol, &.{}, stats.items, nway, true, vardef, order, descending, alpha, fmt_levels, shape);
+    try buildMeansOutput(arena, diags, &aside, "_wide", ds, ccols, bycols, by_desc, wcol, &.{}, stats.items, nway, true, vardef, cords, descending, alpha, fmt_levels, shape);
     const wide = aside.find("_wide").?;
     // …, [_WAY_], _TYPE_, [_LEVEL_], _FREQ_
     const keys = bycols.len + ccols.len + 2 + @as(usize, @intFromBool(shape.ways)) + @intFromBool(shape.levels);
@@ -15567,7 +15685,7 @@ test "proc means single var honors requested stats, not the default 5 (BUG-means
     try t.expect(std.mem.indexOf(u8, s, "25.0000000") != null); // mean & median both 25
 }
 
-test "BUG-meansoptnoop: DESCENDING/ORDER=/ALPHA= honored; COMPLETETYPES, ORDER=FORMATTED, bad ALPHA fail loud" {
+test "BUG-meansoptnoop: DESCENDING/ORDER=/ALPHA= honored; COMPLETETYPES, bad CLASS options, bad ALPHA fail loud" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const a = arena.allocator();
@@ -15620,8 +15738,10 @@ test "BUG-meansoptnoop: DESCENDING/ORDER=/ALPHA= honored; COMPLETETYPES, ORDER=F
     // The rest fail LOUD (captured) — never a silent no-op.
     const loud = [_][]const u8{
         "proc means data=have completetypes n; class g; var x; run;",
-        "proc means data=have order=formatted n; class g; var x; run;",
         "proc means data=have order=bogus n; class g; var x; run;",
+        "proc means data=have n; class g / order=bogus; var x; run;",
+        "proc means data=have n; class g / zonk; var x; run;",
+        "proc means data=have n; class g / mlf; var x; run;",
         "proc means data=have alpha=0 clm; var x; run;",
         "proc means data=have alpha=1.5 clm; var x; run;",
     };
@@ -15632,6 +15752,66 @@ test "BUG-meansoptnoop: DESCENDING/ORDER=/ALPHA= honored; COMPLETETYPES, ORDER=F
         try t.expectError(error.ParseError, runMeans(.{ .arena = a, .lib = &lib, .diags = &diags }, &out, toks));
         try t.expect(diags.hasErrors());
         try t.expectEqual(@as(usize, 0), out.items.len); // no partial table on a rejected option
+    }
+}
+
+test "BUG-sqlsortorder: MEANS CLASS / ORDER= DESCENDING order the OUTPUT rows; TYPES with WAYS is their union" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+
+    var lib = Library.init(a);
+    const ds = try a.create(Dataset);
+    ds.* = Dataset.init(a, "have");
+    _ = try ds.addColumn("g", .char);
+    _ = try ds.addColumn("h", .num);
+    _ = try ds.addColumn("x", .num);
+    // g: b(3) a(2) c(1) in data order b a c; h: 2 then 1
+    for ([_][]const u8{ "b", "a", "b", "a", "c", "b" }, [_]f64{ 2, 1, 1, 2, 1, 2 }) |nm, h|
+        try ds.appendRow(&.{ strV(nm), numV(h), numV(1) });
+    try lib.put("have", ds);
+
+    const Case = struct { src: []const u8, gs: []const u8 };
+    const cases = [_]Case{
+        // _TYPE_ 1 rows (g) in the requested level order
+        .{ .src = "proc means data=have noprint; class g / descending; var x; output out=o n=n; run;", .gs = "cba" },
+        .{ .src = "proc means data=have noprint; class g / order=data; var x; output out=o n=n; run;", .gs = "bac" },
+        .{ .src = "proc means data=have noprint; class g / order=data descending; var x; output out=o n=n; run;", .gs = "cab" },
+        // DESCENDING has no effect under FREQ
+        .{ .src = "proc means data=have noprint order=freq; class g / descending; var x; output out=o n=n; run;", .gs = "bac" },
+        // the CLASS statement's ORDER= beats the procedure's
+        .{ .src = "proc means data=have noprint order=freq; class g / order=internal; var x; output out=o n=n; run;", .gs = "abc" },
+    };
+    for (cases) |cs| {
+        var diags = diag.Diagnostics.init(a);
+        var out: std.ArrayList(u8) = .empty;
+        const toks = try lex.tokenize(a, cs.src, &diags);
+        try runMeans(.{ .arena = a, .lib = &lib, .diags = &diags }, &out, toks);
+        const o = lib.find("o").?;
+        var got: std.ArrayList(u8) = .empty;
+        for (o.rows.items) |r| if (r[o.indexOf("_TYPE_").?].num == 1) try got.append(a, r[o.indexOf("g").?].str[0]);
+        try t.expectEqualStrings(cs.gs, got.items);
+    }
+    // TYPES g with WAYS 1 is g and h, the duplicate g warned about; _TYPE_ order.
+    {
+        var diags = diag.Diagnostics.init(a);
+        var out: std.ArrayList(u8) = .empty;
+        const toks = try lex.tokenize(a, "proc means data=have noprint; class g h; types g; ways 1; var x; output out=o n=n; run;", &diags);
+        try runMeans(.{ .arena = a, .lib = &lib, .diags = &diags }, &out, toks);
+        const o = lib.find("o").?;
+        try t.expectEqual(@as(usize, 5), o.rowCount()); // h: 1 2, then g: a b c
+        try t.expectEqual(@as(f64, 1), o.row(0)[o.indexOf("_TYPE_").?].num);
+        try t.expectEqual(@as(f64, 2), o.row(4)[o.indexOf("_TYPE_").?].num);
+        try t.expect(std.mem.indexOf(u8, try diags.render(), "duplicate type") != null);
+    }
+    // ASCENDING with DESCENDING: SAS warns and applies neither.
+    {
+        var diags = diag.Diagnostics.init(a);
+        var out: std.ArrayList(u8) = .empty;
+        const toks = try lex.tokenize(a, "proc means data=have noprint; class g / descending ascending; var x; output out=o n=n; run;", &diags);
+        try runMeans(.{ .arena = a, .lib = &lib, .diags = &diags }, &out, toks);
+        try t.expect(std.mem.indexOf(u8, try diags.render(), "Conflicting ORDER= options") != null);
+        try t.expectEqualStrings("a", lib.find("o").?.row(1)[0].str);
     }
 }
 
@@ -16274,7 +16454,7 @@ test "BUG-meanstypes/meansways: TYPES/WAYS restrict the CLASS combos; misuse fai
     // Misuse fails loud, never silently regroups.
     for ([_][]const u8{
         "proc means data=d; class a b; types c; var x; run;", // not a CLASS var
-        "proc means data=d; class a b; types a; ways 1; var x; run;", // TYPES+WAYS
+        "proc means data=d; class a b; types a; ways 3; var x; run;", // WAYS degree > #CLASS beside TYPES
         "proc means data=d; class a b; ways 3; var x; run;", // degree > #CLASS
         "proc means data=d; types a; var x; run;", // no CLASS
     }) |src| {
@@ -19715,7 +19895,7 @@ test "D-009: a recognized-but-unsupported PROC construct exits 2, a typo stays 1
         diag.resetGap();
         var d = diag.Diagnostics.init(a);
         var out: std.ArrayList(u8) = .empty;
-        const toks = try lex.tokenize(a, "proc means data=have order=formatted; var age; run;", &d);
+        const toks = try lex.tokenize(a, "proc means data=have; class name / groupinternal; var age; run;", &d);
         try t.expectError(error.ParseError, runMeans(.{ .arena = a, .lib = &lib, .diags = &d }, &out, toks));
         try t.expectEqual(@as(u8, 2), diag.exitCode(diag.gapHit(), d.hasErrors()));
     }
