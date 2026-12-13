@@ -32,21 +32,20 @@ pub fn main(init: std.process.Init) !void {
     const io = init.io;
 
     const args = try init.minimal.args.toSlice(a);
-    // Parse `--sasautos <dir>` (autocall library) anywhere in the args; the first
-    // non-flag arg is the input `.sas`. `$SASAUTOS` is the fallback.
+    // Parse `--sasautos <dir>` (autocall library) anywhere in the args; the one
+    // non-flag arg is the input `.sas`. `$SASAUTOS` is the fallback. A command
+    // line that names no program to run is the user's error: exit 1 (D-009).
     var file: ?[]const u8 = null;
     var graphics_dir: ?[]const u8 = null;
     var sasautos: ?[]const u8 = init.environ_map.get("SASAUTOS");
     var ai: usize = 1;
     while (ai < args.len) : (ai += 1) {
-        if (std.mem.eql(u8, args[ai], "--sasautos") and ai + 1 < args.len) {
-            sasautos = args[ai + 1];
+        if (std.mem.eql(u8, args[ai], "--sasautos")) {
+            if (ai + 1 >= args.len or args[ai + 1].len == 0) usageExit("--sasautos requires a directory", "");
             ai += 1;
+            sasautos = args[ai];
         } else if (std.mem.eql(u8, args[ai], "--graphics-dir")) {
-            if (ai + 1 >= args.len or args[ai + 1].len == 0) {
-                std.debug.print("opensas: --graphics-dir requires a directory\n", .{});
-                std.process.exit(1);
-            }
+            if (ai + 1 >= args.len or args[ai + 1].len == 0) usageExit("--graphics-dir requires a directory", "");
             ai += 1;
             graphics_dir = args[ai];
         } else if (std.mem.eql(u8, args[ai], "--version") or std.mem.eql(u8, args[ai], "-V")) {
@@ -61,19 +60,20 @@ pub fn main(init: std.process.Init) !void {
             vfw.interface.print("opensas {s}\n", .{build_options.version}) catch {};
             vfw.interface.flush() catch {};
             return;
+        } else if (args[ai].len > 1 and args[ai][0] == '-') {
+            usageExit("unknown option ", args[ai]);
         } else if (file == null) {
             file = args[ai];
+        } else {
+            usageExit("only one program file may be given, also got ", args[ai]);
         }
     }
-    if (file == null) {
-        std.debug.print("usage: opensas [--sasautos <dir>] [--graphics-dir <dir>] <file.sas>\n", .{});
-        return;
-    }
+    if (file == null) usageExit("no program file", "");
     sas.macro.setAutocallDir(sasautos);
 
     const src = Io.Dir.cwd().readFileAlloc(io, file.?, a, max_file) catch |e| {
         std.debug.print("sas: cannot read {s} ({t})\n", .{ file.?, e });
-        return;
+        std.process.exit(1);
     };
 
     var diags = sas.diag.Diagnostics.init(a);
@@ -100,6 +100,12 @@ pub fn main(init: std.process.Init) !void {
 
     const rc = processExitCode(&diags);
     if (rc != 0) std.process.exit(rc);
+}
+
+/// A command line opensas cannot act on: say why, show the usage, exit 1.
+fn usageExit(why: []const u8, what: []const u8) noreturn {
+    std.debug.print("opensas: {s}{s}\nusage: opensas [--sasautos <dir>] [--graphics-dir <dir>] <file.sas>\n", .{ why, what });
+    std.process.exit(1);
 }
 
 /// THE exit code for a finished run — D-009, including its ABORT override.

@@ -101,7 +101,7 @@ demographics dataset mapped to the SDTM DM domain, with the expected output.
 | Code | Meaning |
 |:---:|---|
 | `0` | Clean run |
-| `1` | Error in your program: syntax, missing dataset, bad data |
+| `1` | Error in your program or command line: syntax, missing dataset, bad data, unreadable program file, no program, unknown option |
 | `2` | Feature not supported, or an OpenSAS bug. [Open an issue](https://github.com/kirha-ai/opensas/issues/new) with the program. |
 
 A script or an agent can route on the code without parsing the log: 1 is your
