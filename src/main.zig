@@ -560,6 +560,11 @@ fn runExpanded(ctx: *StepCtx, text: []const u8) sas.diag.Error!void {
                 try ctx.diags.note(0, step_halt_note, .{});
                 continue;
             };
+            if (unresolvedCall(step_toks)) |t| {
+                try ctx.diags.report(.err, t.line, "Statement is not valid or it is used out of proper order: {s}", .{t.text});
+                try ctx.diags.note(0, step_halt_note, .{});
+                continue;
+            }
             // PROC COPY runs here, not in runProc: it needs the CURRENT libref
             // bindings and Io to write through them eagerly (GAP-proccopy).
             if (step_toks.len > 1 and eqi(step_toks[0].text, "proc") and eqi(step_toks[1].text, "copy")) {
@@ -595,6 +600,22 @@ fn runExpanded(ctx: *StepCtx, text: []const u8) sas.diag.Error!void {
     ctx.line_off = saved_off;
     var mit = ctx.lib.macro_vars.iterator();
     while (mit.next()) |e| try ctx.session.seedVar(e.key_ptr.*, e.value_ptr.*);
+}
+
+/// The first `%word` in a step's own statements: a macro call that did not
+/// resolve, left as text (SAS 9.4: a syntax error). TITLE, FOOTNOTE and the
+/// other global statements are passed over; they keep the text.
+fn unresolvedCall(toks: []const Token) ?Token {
+    var i: usize = 0;
+    var stmt_start = true;
+    while (i < toks.len) : (i += 1) {
+        const t = toks[i];
+        if (stmt_start and t.tag == .name and sas.parser.isMidStepSkippable(t.text)) {
+            while (i + 1 < toks.len and toks[i].tag != .semicolon) i += 1;
+        } else if (t.tag == .name and t.text.len > 1 and t.text[0] == '%') return t;
+        stmt_start = toks[i].tag == .semicolon;
+    }
+    return null;
 }
 
 /// &SYSERR for the step whose diagnostics start at `mark` (SAS 9.4): 0 clean,
@@ -7545,17 +7566,17 @@ test "QL-D2: prx/dsfns/hashing globals reset per run — stale handles die, not 
     try std.testing.expect(std.mem.indexOf(u8, out.items, "m=0 f=-1 t=.") != null);
 }
 
-test "BUG-barepctundef: undefined bare %word warns+drops, no LexError halts the pipeline" {
-    // Full pipeline (expand→lex→run), NOT expectExpand: a bare %undefmac must not
-    // leak its % to the lexer. Before the fix this halted with Lex|unexpected '%'.
+test "BUG-likepercentname: an unresolved %word stays text; as a statement it is invalid" {
+    // Full pipeline (expand, lex, run). In a string the text is data; on its own
+    // it is SAS 9.4's ERROR 180-322, never a lexer error.
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const a = arena.allocator();
     var diags = sas.diag.Diagnostics.init(a);
     var out: std.ArrayList(u8) = .empty;
-    try interpret(a, &out, &diags, "%undefmac; data _null_; put \"x\"; run;", null);
-    try std.testing.expectEqualStrings("x\n", out.items); // step ran; % never reached lexer
-    try std.testing.expect(!diags.hasErrors()); // warn-and-drop, not a hard error
+    try interpret(a, &out, &diags, "data _null_; x=\"a%undefmac(1)b\"; put x; run; %undefmac; data _null_; put \"after\"; run;", null);
+    try std.testing.expectEqualStrings("a%undefmac(1)b\n", out.items); // then syntax-check mode
+    try std.testing.expect(std.mem.indexOf(u8, try diags.render(), "used out of proper order: %undefmac (open code)") != null);
 }
 
 test "BUG-errhalt: a DATA-step ERROR poisons downstream steps (syntax-check mode)" {

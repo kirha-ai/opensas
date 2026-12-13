@@ -125,6 +125,17 @@ pub fn tokenize(arena: std.mem.Allocator, src: []const u8, diags: *diag.Diagnost
                     i += 1;
                 }
             },
+            // `%word` the macro processor left as text (no macro of that name)
+            // is one name, `%` included: a TITLE keeps it as written, and code
+            // that uses it is rejected by name (main.zig unresolvedCall).
+            '%' => if (i + 1 < src.len and (std.ascii.isAlphabetic(src[i + 1]) or src[i + 1] == '_')) {
+                const start = i;
+                i += 1;
+                while (i < src.len and (std.ascii.isAlphanumeric(src[i]) or src[i] == '_')) i += 1;
+                try emit(arena, &out, .name, src[start..i], line);
+            } else {
+                i = try lexOp(arena, &out, src, i, line, diags);
+            },
             'a'...'z', 'A'...'Z', '_' => {
                 const start = i;
                 while (i < src.len and (std.ascii.isAlphanumeric(src[i]) or src[i] == '_')) i += 1;
