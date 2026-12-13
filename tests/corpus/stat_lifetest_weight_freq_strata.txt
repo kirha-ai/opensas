@@ -1,0 +1,244 @@
+
+two strata
+
+The LIFETEST Procedure
+ 
+Stratum 1: g = 0
+
+                               Product-Limit Survival Estimates
+ 
+                                     Survival          Weighted
+                                     Standard     Number      Number
+       t     Survival    Failure      Error       Failed       Left          Freq      Weight
+
+  0.0000       1.0000           0           0           0     15.0000           0           0
+  2.0000       0.7000      0.3000      0.1349      4.5000     10.5000      3.0000      1.5000
+  4.0000       0.5667      0.4333      0.1438      6.5000      8.5000      2.0000      1.0000
+  6.0000       0.4667      0.5333      0.1448      8.0000      7.0000      1.0000      1.5000
+  8.0000       0.2667      0.7333      0.1269     11.0000      4.0000      3.0000      1.0000
+ 10.0000*           .           .           .     11.0000      1.0000      2.0000      1.5000
+ 12.0000            0      1.0000           .     12.0000           0      1.0000      1.0000
+
+NOTE: The marked survival times are censored observations.
+
+
+Summary Statistics for Time Variable t
+
+                   Quartile Estimates
+ 
+              Point         95% Confidence Interval
+Percent    Estimate    Transform      [Lower      Upper)
+
+     75     12.0000    LOGLOG         6.0000       .    
+     50      6.0000    LOGLOG         2.0000       .    
+     25      2.0000    LOGLOG         2.0000      6.0000
+
+
+            Standard
+    Mean       Error
+
+  6.5333      1.2046
+
+two strata
+
+The LIFETEST Procedure
+ 
+Stratum 2: g = 1
+
+                               Product-Limit Survival Estimates
+ 
+                                     Survival          Weighted
+                                     Standard     Number      Number
+       t     Survival    Failure      Error       Failed       Left          Freq      Weight
+
+  0.0000       1.0000           0           0           0     18.0000           0           0
+  1.0000       0.8611      0.1389      0.1012      2.5000     15.5000      2.0000      1.2500
+  3.0000       0.7639      0.2361      0.1252      4.2500     13.7500      1.0000      1.7500
+  5.0000*           .           .           .      4.2500     10.0000      3.0000      1.2500
+  7.0000       0.4965      0.5035      0.1704      7.7500      6.5000      2.0000      1.7500
+  9.0000       0.4010      0.5990      0.1693      9.0000      5.2500      1.0000      1.2500
+ 11.0000            0      1.0000           .     14.2500           0      3.0000      1.7500
+
+NOTE: The marked survival times are censored observations.
+
+
+Summary Statistics for Time Variable t
+
+                   Quartile Estimates
+ 
+              Point         95% Confidence Interval
+Percent    Estimate    Transform      [Lower      Upper)
+
+     75     11.0000    LOGLOG         7.0000       .    
+     50      7.0000    LOGLOG         1.0000       .    
+     25      7.0000    LOGLOG         1.0000      9.0000
+
+
+            Standard
+    Mean       Error
+
+  7.5729      1.1790
+
+
+      Summary of the Number of Censored and Uncensored Values
+ 
+                                                            Percent
+Stratum               g       Total  Failed    Censored    Censored
+
+      1               0          12      10           2       16.67
+      2               1          12       9           3       25.00
+-------------------------------------------------------------------
+  Total                          24      19           5       20.83
+
+two strata
+
+The LIFETEST Procedure
+
+Testing Homogeneity of Survival Curves for t over Strata
+
+
+        Rank Statistics
+ 
+g           Log-Rank    Wilcoxon
+
+0             1.0757      41.125
+1            -1.0757     -41.125
+
+
+Covariance Matrix for the Log-Rank Statistics
+ 
+g             0             1
+
+0       15.8187      -15.8187
+1      -15.8187       15.8187
+
+
+Covariance Matrix for the Wilcoxon Statistics
+ 
+g             0             1
+
+0       8755.59      -8755.59
+1      -8755.59       8755.59
+
+
+       Test of Equality over Strata
+ 
+                                   Pr >
+Test      Chi-Square      DF    Chi-Square
+
+Log-Rank      0.0731       1      0.7868  
+Wilcoxon      0.1932       1      0.6603  
+
+three strata, tied times, NOTABLE
+
+The LIFETEST Procedure
+
+      Summary of the Number of Censored and Uncensored Values
+ 
+                                                            Percent
+Stratum               g       Total  Failed    Censored    Censored
+
+      1               0          15      13           2       13.33
+      2               1          15      12           3       20.00
+      3               2          15      13           2       13.33
+-------------------------------------------------------------------
+  Total                          45      38           7       15.56
+
+three strata, tied times, NOTABLE
+
+The LIFETEST Procedure
+
+Testing Homogeneity of Survival Curves for t over Strata
+
+
+        Rank Statistics
+ 
+g           Log-Rank    Wilcoxon
+
+0            -4.1951     -235.25
+1             3.8065      279.75
+2             0.3886      -44.50
+
+
+Covariance Matrix for the Log-Rank Statistics
+ 
+g             0             1             2
+
+0       33.1209      -11.6692      -21.4518
+1      -11.6692       22.1556      -10.4864
+2      -21.4518      -10.4864       31.9381
+
+
+Covariance Matrix for the Wilcoxon Statistics
+ 
+g             0             1             2
+
+0       68337.0      -27943.6      -40393.4
+1      -27943.6       54917.2      -26973.6
+2      -40393.4      -26973.6       67367.0
+
+
+       Test of Equality over Strata
+ 
+                                   Pr >
+Test      Chi-Square      DF    Chi-Square
+
+Log-Rank      0.8318       2      0.6597  
+Wilcoxon      1.5845       2      0.4528  
+
+FREQ=2 rows of stratum 1 split in two
+
+The LIFETEST Procedure
+
+      Summary of the Number of Censored and Uncensored Values
+ 
+                                                            Percent
+Stratum               g       Total  Failed    Censored    Censored
+
+      1               0          15      13           2       13.33
+      2               1          15      12           3       20.00
+      3               2          15      13           2       13.33
+-------------------------------------------------------------------
+  Total                          45      38           7       15.56
+
+FREQ=2 rows of stratum 1 split in two
+
+The LIFETEST Procedure
+
+Testing Homogeneity of Survival Curves for t over Strata
+
+
+        Rank Statistics
+ 
+g           Log-Rank    Wilcoxon
+
+0            -4.1951     -235.25
+1             3.8065      279.75
+2             0.3886      -44.50
+
+
+Covariance Matrix for the Log-Rank Statistics
+ 
+g             0             1             2
+
+0       31.8830       -9.2755      -22.6074
+1       -9.2755       17.5169       -8.2414
+2      -22.6074       -8.2414       30.8488
+
+
+Covariance Matrix for the Wilcoxon Statistics
+ 
+g             0             1             2
+
+0       64796.5      -21092.7      -43703.8
+1      -21092.7       41641.9      -20549.2
+2      -43703.8      -20549.2       64252.9
+
+
+       Test of Equality over Strata
+ 
+                                   Pr >
+Test      Chi-Square      DF    Chi-Square
+
+Log-Rank      1.0033       2      0.6055  
+Wilcoxon      2.0411       2      0.3604  

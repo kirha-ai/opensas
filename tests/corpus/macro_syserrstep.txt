@@ -1,0 +1,2 @@
+0/0 0/0 4/4 1012/1012 0/1012 3000/3000 1012/3000 3000/3000 3000 1012 4/4 1012/5000 1012
+Attempt to assign a value to a read-only symbolic variable (SYSERR).

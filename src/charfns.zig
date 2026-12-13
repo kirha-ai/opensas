@@ -484,6 +484,7 @@ pub fn dispatch(ev: *eval.Evaluator, name: []const u8, args: []const Value) eval
         return numVal(@floatFromInt(if (tr.len == 0) @as(usize, 1) else tr.len)); // blank → 1
     }
     if (eqi(name, "substr")) return try substr(ev, name, args);
+    if (eqi(name, "ksubstr") or eqi(name, "ksubstrb")) return try fns.ksubstr(ev, name, args);
     if (eqi(name, "index")) {
         if (args.len != 2) return badArity(ev, name, "2", args.len);
         // ponytail: trim BOTH operands (BUG-likepadwidth) — this doubles as the

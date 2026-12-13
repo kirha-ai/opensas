@@ -1,9 +1,12 @@
-region  prod    sales
-
-East    A           5
-        B          11
-East               16
-West    A          14
-        B           8
-West               22
-                   38
+  region    prod          sales
+  East      A                 3
+                              2
+            B                 5
+                              6
+  East                       16
+  West      A                10
+                              4
+            B                 7
+                              1
+  West                       22
+                             38

@@ -92,4 +92,5 @@ SepalLength      Sepal Length (mm)      -0.09944      -0.81211      -0.49562    
 SepalWidth       Sepal Width (mm)       -0.91998      -0.00031       1.75389      -0.98503
 PetalLength      Petal Length (mm)       5.73200      -5.80047       1.94859      -5.66782
 PetalWidth       Petal Width (mm)        2.02937       6.63478      -0.64954       2.44134
+Fisher (1936) Iris Data
 missing row: Can1=. Can2=. Can3=. Can4=.

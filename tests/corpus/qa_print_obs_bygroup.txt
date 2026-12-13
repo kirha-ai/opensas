@@ -1,30 +1,30 @@
 sex=F
 
-Obs   name      sex   age
+Obs   name      age
 
-  1   Alice     F      13
-  2   Barbara   F      13
-  3   Carol     F      14
+  1   Alice      13
+  2   Barbara    13
+  3   Carol      14
 
 sex=M
 
-Obs   name      sex   age
+Obs   name      age
 
-  4   Alfred    M      14
-  5   Henry     M      14
-  6   James     M      12
+  4   Alfred     14
+  5   Henry      14
+  6   James      12
 sex=F
 
-Obs   name     sex   age
+Obs   name     age
 
-  3   Carol    F      14
+  3   Carol     14
 
 sex=M
 
-Obs   name     sex   age
+Obs   name     age
 
-  4   Alfred   M      14
-  5   Henry    M      14
+  4   Alfred    14
+  5   Henry     14
 Obs     v
 
   1   100

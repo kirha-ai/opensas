@@ -1,9 +1,8 @@
-/* BUG-meansstmtreplace: in PROC MEANS/SUMMARY a REPEATED VAR / CLASS / BY / ID
-   statement REPLACES the prior one (SAS 9.4: last statement wins) — opensas used
-   to APPEND, so `var a; var b;` analyzed BOTH a and b and `class x; class y;`
-   kept both class vars (extra _TYPE_ levels). Step 1 must analyze ONLY b; step 2
-   must group by ONLY y (one _TYPE_=1 level, no x levels); step 3 proves the
-   one-statement multi-var form `var a b;` still analyzes both. */
+/* In PROC MEANS/SUMMARY repeated VAR and CLASS statements add up (SAS 9.4
+   runs): `var a; var b;` analyzes a and b, `class x; class y;` crosses x and
+   y; the one-statement forms `var a b;` and `class x y;` are the same. (A
+   repeated BY statement replaces the earlier one.) Invented data. Expected
+   output: SAS 9.4 listing of this program. */
 data d;
   input a b x $ y $;
   datalines;

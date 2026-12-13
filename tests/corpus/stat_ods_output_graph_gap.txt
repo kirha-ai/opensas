@@ -1,0 +1,5 @@
+# corpus assertions
+empty-listing
+svg-count 1
+stderr-count 1 WARNING: Output 'CDFPlot' was not created.
+stderr-count 1 ERROR: ODS OUTPUT CDFPlot= for PROC UNIVARIATE is not implemented; SAS creates this graph data set

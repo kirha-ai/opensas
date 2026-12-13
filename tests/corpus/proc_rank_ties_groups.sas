@@ -1,6 +1,6 @@
 /* QA r24: PROC RANK uncovered surface — default (ties=mean), DESCENDING, GROUPS=.
    Ties share the average rank (2.5); GROUPS=4 = floor(rank*k/(n+1)). Verified
-   against SAS 9.4 default TIES=MEAN. FRACTION fails loud (GAP-rankguards). */
+   against SAS 9.4 default TIES=MEAN. Scores: rank_scores.sas. */
 data d; input x @@; datalines;
 10 20 20 40 50 60 70 80
 ;

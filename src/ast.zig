@@ -193,6 +193,9 @@ pub const PutItem = union(enum) {
     // GAP-puttrailingat: a trailing `@` or `@@` — always the last item. The
     // output line stays open for the next PUT.
     hold,
+    // PUTLOG: always the first item. The line goes to the log even while a
+    // FILE statement is active.
+    to_log,
     variable: struct { name: []const u8, fmt: ?[]const u8 = null }, // a value, optional format (`put x 8.2`)
     literal: []const u8, // put a quoted string
     rel: isize, // `+n` / `+(-n)` — move the output column pointer relatively
@@ -236,9 +239,13 @@ pub const Infile = struct {
     firstobs: usize = 1, // 1-based first line to read (skips a header)
     inline_data: bool = false, // path is a DATALINES/CARDS device → read the embedded block, not a file
     overflow: OverflowMode = .flowover, // record-boundary behavior (BUG-infilemissover)
-    // (BUG-infilepadinert: the `pad` field lived here, parsed-stored-never-read.
-    // PAD now takes parser.zig's loud unsupported-option path, so nothing writes
-    // or reads it — removed rather than left as a field that looks implemented.)
+    /// LRECL=n (from INFILE, or from its FILENAME): an external record longer
+    /// than n is truncated to n. null → the LRECL system option (32767).
+    lrecl: ?usize = null,
+    /// PAD: an external record shorter than the LRECL reads as blank-padded to it.
+    pad: bool = false,
+    /// LENGTH=name → temp var, the length of the record INPUT last read.
+    length_var: ?[]const u8 = null,
     end_var: ?[]const u8 = null, // END=name → temp var, 1 when the current read consumes the last record (FEAT-infileend)
     obs: ?usize = null, // OBS=n → last record number read (absolute, 1-based; FEAT-infileobslinesize)
     linesize: ?usize = null, // LINESIZE=/LS=n → truncate each record to n columns (FEAT-infileobslinesize)
@@ -255,6 +262,8 @@ pub const File = struct {
     /// to the normal output (listing/log are one stdout stream here, main.zig),
     /// no external file is written. A QUOTED "print"/"log" stays external.
     print_log: bool = false,
+    /// `file print notitles;` — FILE PRINT pages carry no title lines.
+    notitles: bool = false,
     /// LRECL= of an external file, from FILE or its FILENAME: PUT wraps there.
     lrecl: ?usize = null,
 };

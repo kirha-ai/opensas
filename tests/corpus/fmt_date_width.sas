@@ -12,5 +12,4 @@ data _null_;
   put d yymmdd10.;  /* 2013-03-17 (unchanged) */
   put d mmddyy4.;   /* 0317 */
   put d yymmdd5.;   /* 13-03 */
-  put d date4.;     /* **** (below minimum width) */
 run;

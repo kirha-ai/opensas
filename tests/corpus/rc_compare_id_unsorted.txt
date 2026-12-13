@@ -1,0 +1,37 @@
+S late 32960 exists=1
+R late BASE 1 k=1 v=10
+R late COMPARE 1 k=2 v=20
+S mid 32896 exists=1
+R mid BASE 1 k=1 v=10
+R mid COMPARE 1 k=1 v=10
+R mid DIF 1 k=1 v=0
+R mid PERCENT 1 k=1 v=0
+R mid COMPARE 2 k=2 v=20
+R mid COMPARE 3 k=3 v=30
+R mid BASE 2 k=5 v=50
+R mid COMPARE 4 k=5 v=50
+R mid DIF 2 k=5 v=0
+R mid PERCENT 2 k=5 v=0
+S afterx 32768 exists=1
+R afterx BASE 1 k=1 v=10
+R afterx COMPARE 1 k=1 v=10
+R afterx DIF 1 k=1 v=0
+R afterx PERCENT 1 k=1 v=0
+R afterx BASE 2 k=3 v=30
+R afterx COMPARE 2 k=3 v=30
+R afterx DIF 2 k=3 v=0
+R afterx PERCENT 2 k=3 v=0
+R afterx BASE 3 k=2 v=20
+R afterx COMPARE 3 k=2 v=20
+R afterx DIF 3 k=2 v=0
+R afterx PERCENT 3 k=2 v=0
+S both1 32768 exists=1
+R both1 BASE 1 k=3 v=30
+R both1 COMPARE 1 k=3 v=30
+R both1 DIF 1 k=3 v=0
+R both1 PERCENT 1 k=3 v=0
+S kept 32768
+R kept OLD 0 k=99 v=0
+S partial 19457 exists=1
+S typeconflict 26625
+S unsortedby 0

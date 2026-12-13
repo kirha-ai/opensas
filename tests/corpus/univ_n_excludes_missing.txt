@@ -61,15 +61,18 @@ UNIVARIATE already COMPUTES the count: n=4 nmiss=2 via OUTPUT
 n_   nm_
 
  4     2
-MEANS: the same two numbers from the sibling PROC
-                                       The MEANS Procedure
 
-                              Analysis Variable : x
+                                         MEANS: the same two numbers from the sibling PROC
 
-           N      N Miss
-     -------------------
-           4           2
-     -------------------
+                                                        The MEANS Procedure
+
+                                                       Analysis Variable : x
+
+                                                                     N
+                                                             N    Miss
+                                                             ---------
+                                                             4       2
+                                                             ---------
 FREQ: prints Frequency Missing = 2 where UNIVARIATE prints nothing
                                       The FREQ Procedure
 

@@ -1,10 +1,7 @@
-/* PROC REPORT: a data set option group on DATA= is accepted, but a
-   proc-statement layout option after it (HEADLINE) is still not modelled and
-   must fail loud, printing nothing for that step (D-002) — the group must not
-   make the header scan lenient (GH#71). The captured diagnostic is pinned by
-   the "BREAK/RBREAK and proc options fail loud" test in src/proc.zig.
-   Failing step LAST. Invented data.
-   expect-rc: 2 */
+/* PROC REPORT: a data set option group on DATA= followed by a proc-statement
+   layout option (HEADLINE) — the group must not end the header scan (GH#71);
+   HEADLINE underlines the headers with dashes. The listing is identical to a
+   SAS 9.4 run of this program. Invented data. */
 data items;
   length grp $4;
   input grp $ val;

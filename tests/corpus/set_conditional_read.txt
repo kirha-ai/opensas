@@ -1,0 +1,51 @@
+A k=1 v=1
+A k=2 v=2
+A k=3 v=2
+A obs n=3
+B k=1 v=1
+B k=2 v=1
+C v=. v2=1
+D i=3 e=0 v=2 _ERROR_=0 _N_=1
+D i=3 e=0 v=4 _ERROR_=0 _N_=2
+D obs n=2
+E i=1 g=1 v=1 f=1 l=0
+E i=2 g=1 v=2 f=0 l=1
+E i=1 g=2 v=3 f=1 l=0
+E i=2 g=2 v=4 f=0 l=0
+E i=1 g=2 v=5 f=0 l=1
+E i=2 g=3 v=6 f=1 l=1
+F pre _N_=1
+F pre _N_=2
+F2 pre _N_=1
+H v=1 w=.
+H v=2 w=.
+H v=3 w=.
+H v=4 w=10
+H v=5 w=11
+I ey=0 w=10 ex=0 v=1 _ERROR_=0 _N_=1
+I ey=0 w=10 ex=0 v=2 _ERROR_=0 _N_=2
+I ey=0 w=10 ex=0 v=3 _ERROR_=0 _N_=3
+I ey=0 w=10 ex=0 v=4 _ERROR_=0 _N_=4
+I ey=0 w=10 ex=1 v=5 _ERROR_=0 _N_=5
+J k=1 v=1
+J obs n=1
+L k=1 v=1
+L k=2 v=2
+L k=3 v=3
+L k=4 v=3
+M k=1 v=1 m=1
+M k=2 v=1 m=1
+N v=1 w=10
+O v=. k=1
+P k=1 a=1 b=0 e=0 nn=8 v=1 w=. _ERROR_=0 _N_=1
+P k=1 a=1 b=0 e=0 nn=8 v=2 w=. _ERROR_=0 _N_=2
+P k=1 a=1 b=0 e=0 nn=8 v=3 w=. _ERROR_=0 _N_=3
+P k=1 a=1 b=0 e=0 nn=8 v=4 w=. _ERROR_=0 _N_=4
+P k=1 a=1 b=0 e=0 nn=8 v=5 w=. _ERROR_=0 _N_=5
+P k=1 a=0 b=1 e=0 nn=8 v=. w=10 _ERROR_=0 _N_=6
+P k=1 a=0 b=1 e=0 nn=8 v=. w=11 _ERROR_=0 _N_=7
+P k=1 a=0 b=1 e=1 nn=8 v=. w=12 _ERROR_=0 _N_=8
+Q a=1 b=1 e=0 v=1 w=10 _ERROR_=0 _N_=1
+R nn=3 last=0 w=10 _ERROR_=0 _N_=1
+R nn=3 last=0 w=11 _ERROR_=0 _N_=2
+R nn=3 last=1 w=12 _ERROR_=0 _N_=3

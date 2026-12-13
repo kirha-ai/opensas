@@ -1,0 +1,19 @@
+v1  '&t'
+v2  "'RESOLVED'"
+v3  '&T'
+v4  4
+v5  '&t'x
+v6  RESOLVED
+v7  'RESOLVED'
+v8  '%m'
+v9  '&t'
+v10 '&t'
+v11 same
+v12 yes
+v13 1
+v14 '&q'
+dq v1  'RESOLVED'
+dq v15 'RESOLVED'
+sq v1  &t
+lit    &t %m
+late   'CHANGED'

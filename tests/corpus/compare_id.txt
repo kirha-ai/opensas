@@ -1,0 +1,9 @@
+S 192
+R BASE 1 id=1 v=10
+R BASE 2 id=2 v=20
+R BASE 3 id=3 v=30
+R COMPARE 1 id=3 v=30
+R DIF 1 id=3 v=0
+R PERCENT 1 id=3 v=0
+R COMPARE 2 id=1 v=10
+R COMPARE 3 id=2 v=20

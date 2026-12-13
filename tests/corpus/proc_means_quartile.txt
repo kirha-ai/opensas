@@ -1,8 +1,10 @@
-                                       The MEANS Procedure
 
-                              Analysis Variable : x
+                                                        The MEANS Procedure
 
-  Lower Quartile          Median  Upper Quartile
-     -------------------------------------------
-       2.5000000       4.5000000       6.5000000
-     -------------------------------------------
+                                                       Analysis Variable : x
+
+                                                   Lower                           Upper
+                                                Quartile          Median        Quartile
+                                            --------------------------------------------
+                                               2.5000000       4.5000000       6.5000000
+                                            --------------------------------------------

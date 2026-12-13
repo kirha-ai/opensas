@@ -1,0 +1,498 @@
+two BY variables
+g=A h=P
+
+Obs   k      x    y
+
+  1   1      1   10
+  2   2      2   20
+---       ----
+  h          3
+
+g=A h=Q
+
+Obs   k      x    y
+
+  3   1      3   30
+---       ----
+  g          6
+
+g=B h=P
+
+Obs   k      x    y
+
+  4   1      4   40
+  5   1      5   50
+---       ----
+  h          9
+
+g=B h=Q
+
+Obs   k      x    y
+
+  6   2      6   60
+  7   2   1007   70
+---       ----
+  h       1013
+  g       1022
+          ====
+          1028
+three BY variables, two SUM variables
+g=A h=P k=1
+
+Obs      x     y
+
+  1      1    10
+
+g=A h=P k=2
+
+Obs      x     y
+
+  2      2    20
+---   ----   ---
+  h      3    30
+
+g=A h=Q k=1
+
+Obs      x     y
+
+  3      3    30
+---   ----   ---
+  g      6    60
+
+g=B h=P k=1
+
+Obs      x     y
+
+  4      4    40
+  5      5    50
+---   ----   ---
+  k      9    90
+  h      9    90
+
+g=B h=Q k=2
+
+Obs      x     y
+
+  6      6    60
+  7   1007    70
+---   ----   ---
+  k   1013   130
+  h   1013   130
+  g   1022   220
+      ====   ===
+      1028   280
+SUMBY the outer level
+g=A h=P k=1
+
+Obs      x    y
+
+  1      1   10
+
+g=A h=P k=2
+
+Obs      x    y
+
+  2      2   20
+
+g=A h=Q k=1
+
+Obs      x    y
+
+  3      3   30
+---   ----
+  g      6
+
+g=B h=P k=1
+
+Obs      x    y
+
+  4      4   40
+  5      5   50
+
+g=B h=Q k=2
+
+Obs      x    y
+
+  6      6   60
+  7   1007   70
+---   ----
+  g   1022
+      ====
+      1028
+NOOBS: label in the first column
+g=A h=P
+
+k      x    y
+
+1      1   10
+2      2   20
+-   ----
+h      3
+
+g=A h=Q
+
+k      x    y
+
+1      3   30
+-   ----
+g      6
+
+g=B h=P
+
+k      x    y
+
+1      4   40
+1      5   50
+-   ----
+h      9
+
+g=B h=Q
+
+k      x    y
+
+2      6   60
+2   1007   70
+-   ----
+h   1013
+g   1022
+    ====
+    1028
+ID on a non-BY variable
+g=A h=P
+
+k      x    y
+
+1      1   10
+2      2   20
+-   ----
+h      3
+
+g=A h=Q
+
+k      x    y
+
+1      3   30
+-   ----
+g      6
+
+g=B h=P
+
+k      x    y
+
+1      4   40
+1      5   50
+-   ----
+h      9
+
+g=B h=Q
+
+k      x    y
+
+2      6   60
+2   1007   70
+-   ----
+h   1013
+g   1022
+    ====
+    1028
+SUMBY without SUM
+g=A h=P
+
+Obs    k      x     y
+
+  1    1      1    10
+  2    2      2    20
+
+g=A h=Q
+
+Obs    k      x     y
+
+  3    1      3    30
+---   --   ----   ---
+  g    4      6    60
+
+g=B h=P
+
+Obs    k      x     y
+
+  4    1      4    40
+  5    1      5    50
+
+g=B h=Q
+
+Obs    k      x     y
+
+  6    2      6    60
+  7    2   1007    70
+---   --   ----   ---
+  g    6   1022   220
+      ==   ====   ===
+      10   1028   280
+format on the summed variable
+g=A h=P
+
+Obs   k          x    y
+
+  1   1        1.0   10
+  2   2        2.0   20
+---       --------
+  h            3.0
+
+g=A h=Q
+
+Obs   k          x    y
+
+  3   1        3.0   30
+---       --------
+  g            6.0
+
+g=B h=P
+
+Obs   k          x    y
+
+  4   1        4.0   40
+  5   1        5.0   50
+---       --------
+  h            9.0
+
+g=B h=Q
+
+Obs   k          x    y
+
+  6   2        6.0   60
+  7   2    1,007.0   70
+---       --------
+  h        1,013.0
+  g        1,022.0
+          ========
+           1,028.0
+PAGEBY
+g=A h=P
+
+Obs   k      x    y
+
+  1   1      1   10
+  2   2      2   20
+---       ----
+  h          3
+
+g=A h=Q
+
+Obs   k      x    y
+
+  3   1      3   30
+---       ----
+  g          6
+
+PAGEBY
+g=B h=P
+
+Obs   k      x    y
+
+  4   1      4   40
+  5   1      5   50
+---       ----
+  h          9
+
+g=B h=Q
+
+Obs   k      x    y
+
+  6   2      6   60
+  7   2   1007   70
+---       ----
+  h       1013
+  g       1022
+          ====
+          1028
+long BY names widen the Obs column; one-obs groups get no subtotal
+Area Name=A visitnum=1
+
+     Obs   k    x
+
+       1   1    1
+       2   2    2
+--------       --
+visitnum        3
+
+Area Name=A visitnum=2
+
+     Obs   k    x
+
+       3   1    3
+       4   1    3
+--------       --
+visitnum        6
+  region        9
+
+Area Name=B visitnum=1
+
+     Obs   k    x
+
+       5   1    4
+       6   1    .
+--------       --
+visitnum        4
+  region        4
+
+Area Name=C visitnum=1
+
+     Obs   k    x
+
+       7   1    .
+       8   2    .
+--------       --
+visitnum        0
+  region        0
+               ==
+               13
+SUMLABEL uses the BY label, GRANDTOTAL_LABEL labels the grand total
+Area Name=A visitnum=1
+
+      Obs   k    x
+
+        1   1    1
+        2   2    2
+---------       --
+ visitnum        3
+
+Area Name=A visitnum=2
+
+      Obs   k    x
+
+        3   1    3
+        4   1    3
+---------       --
+ visitnum        6
+Area Name        9
+
+Area Name=B visitnum=1
+
+      Obs   k    x
+
+        5   1    4
+        6   1    .
+---------       --
+ visitnum        4
+Area Name        4
+
+Area Name=C visitnum=1
+
+      Obs   k    x
+
+        7   1    .
+        8   2    .
+---------       --
+ visitnum        0
+Area Name        0
+=========       ==
+      All       13
+SUMLABEL= text
+Area Name=A visitnum=1
+
+        Obs   k    x
+
+          1   1    1
+          2   2    2
+-----------       --
+        Tot        3
+
+Area Name=A visitnum=2
+
+        Obs   k    x
+
+          3   1    3
+          4   1    3
+-----------       --
+        Tot        6
+        Tot        9
+
+Area Name=B visitnum=1
+
+        Obs   k    x
+
+          5   1    4
+          6   1    .
+-----------       --
+        Tot        4
+        Tot        4
+
+Area Name=C visitnum=1
+
+        Obs   k    x
+
+          7   1    .
+          8   2    .
+-----------       --
+        Tot        0
+        Tot        0
+===========       ==
+Grand Total       13
+NOOBS: a numeric label column right-justifies
+Area Name=A visitnum=1
+
+       k    x
+
+       1    1
+       2    2
+--------   --
+visitnum    3
+
+Area Name=A visitnum=2
+
+       k    x
+
+       1    3
+       1    3
+--------   --
+visitnum    6
+  region    9
+
+Area Name=B visitnum=1
+
+       k    x
+
+       1    4
+       1    .
+--------   --
+visitnum    4
+  region    4
+
+Area Name=C visitnum=1
+
+       k    x
+
+       1    .
+       2    .
+--------   --
+visitnum    0
+  region    0
+           ==
+           13
+NOBYLINE: one page per BY group
+   Obs    x
+
+     1    1
+     2    2
+     3    3
+     4    3
+------   --
+region    9
+
+NOBYLINE: one page per BY group
+   Obs    x
+
+     5    4
+     6    .
+------   --
+region    4
+
+NOBYLINE: one page per BY group
+   Obs    x
+
+     7    .
+     8    .
+------   --
+region    0
+         ==
+         13

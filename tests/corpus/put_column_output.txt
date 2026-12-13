@@ -1,0 +1,15 @@
+Column output
+3.142 |
+ 3.142|
+3.142 |
+             3.14|
+    -2.5|
+       3|
+  ab  |
+second
+
+Column output
+page two
+Column output
+another step
+no titles

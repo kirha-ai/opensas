@@ -1,5 +1,5 @@
 a=[ello ]
 b=[ello ]
 c=[llo ]
-d=[hello ]
+d=[  ]
 e=[ell ]

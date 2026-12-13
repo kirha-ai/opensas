@@ -1,0 +1,6 @@
+g=a x=1.5 y=10.00 d=04OCT2014
+g=a x=1.5 y=10.00 d=04OCT2014 _ERROR_=0 _N_=1
+x=1.5 y=10.00 d=04OCT2014
+g=a x=1.5 y=10.00 d=04OCT2014
+next
+slept

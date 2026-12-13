@@ -25,7 +25,8 @@ run;
 proc print data=o1; run;
 
 /* ID (formatted) + BY + COPY + IDLABEL + a LABEL statement + a WHERE statement,
-   with a numbered VAR range and out= dataset options */
+   with an explicit VAR list and out= dataset options (`var v-w;` is not
+   valid: SAS 9.4 stops with "V does not have a numeric suffix.") */
 proc transpose data=src out=o2(rename=(_NAME_=which));
   where k >= 1;
   by grp;
@@ -33,7 +34,7 @@ proc transpose data=src out=o2(rename=(_NAME_=which));
   idlabel k;
   copy w;
   label v='ignored';
-  var v-w;
+  var v w;
 run;
 proc print data=o2; run;
 

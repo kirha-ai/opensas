@@ -48,6 +48,8 @@ proc sql;
     group by g
     having sum(v) > 75000;
 quit;
+/* SAS orders the rows inside one group arbitrarily; fix the order for the check. */
+proc sort data=p; by g k; run;
 data _null_;
   set p;
   if k <= 20 or k >= 990 then

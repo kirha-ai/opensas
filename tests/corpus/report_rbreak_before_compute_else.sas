@@ -3,11 +3,12 @@
    detail and summary, in COLUMN order (Procedures Guide, PROC REPORT, "How PROC
    REPORT Builds a Report" pp.2196-2197); _BREAK_ is _RBREAK_ on a break at the
    beginning or the end of the report and blank on a detail row (p.2106);
-   IF-THEN/ELSE is a legal compute statement (p.2100). On a summary line the
-   character column starts blank and the analysis column holds its sum, so dbl
-   is twice the sum there.
-     detail:  tag = small (pts < 20) or big;  dbl = pts * 2
-     summary: tag = all;                      dbl = 40 * 2 */
+   IF-THEN/ELSE is a legal compute statement (p.2100). pts is an
+   analysis column, so a bare `pts` is missing inside the blocks: dbl is missing
+   on every row and `pts < 20` is true for a missing value (tag = small on every
+   detail row; real SAS 9.4 run).
+     detail:  tag = small;  dbl = .
+     summary: tag = all;    dbl = . */
 data scores;
   length grp $8 tag $8;
   grp = 'G1'; tag = 'x'; pts = 10; output;

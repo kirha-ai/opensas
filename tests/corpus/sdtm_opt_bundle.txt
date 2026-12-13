@@ -1,9 +1,12 @@
-                                       The MEANS Procedure
 
-                            Analysis Variable : AVAL
+                              The MEANS Procedure
 
-ARM           N            Mean
--------------------------------
-DRUG          2     125.0000000
-PLACEBO       1     140.0000000
--------------------------------
+                           Analysis Variable : AVAL
+
+                                    N
+                      ARM         Obs    N            Mean
+                      ------------------------------------
+                      DRUG          2    2     125.0000000
+
+                      PLACEBO       1    1     140.0000000
+                      ------------------------------------

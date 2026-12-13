@@ -456,6 +456,11 @@ fn macroVarValue(name: []const u8) ?[]const u8 {
     return letVar(name);
 }
 
+/// The FILENAME fileref registry's lookup (fileref → path), installed by the
+/// interpreter driver (main.zig owns the registry). Null → no filerefs:
+/// PATHNAME then answers librefs only.
+pub var fileref_path_fn: ?*const fn ([]const u8) ?[]const u8 = null;
+
 pub fn dispatch(ev: *eval.Evaluator, name: []const u8, args: []const Value) eval.Error!Value {
     conv_ev = ev; // stash for the ev-less leaf `toNum` (see conv_ev docs)
     // Internal assignment desugar — the parser's `truncate` rewrites `c = rhs`
@@ -542,25 +547,43 @@ pub fn dispatch(ev: *eval.Evaluator, name: []const u8, args: []const Value) eval
         return .{ .num = dsfns.exist(try toStr(ev, args[0])) };
     }
     if (eqi(name, "pathname")) {
-        // PATHNAME(ref[, type]): the OS path bound to a libref — our LIBNAME map,
-        // via the dsfns libref binding (GAP-pathname). Blank for an unknown ref.
-        // SAS searches filerefs first then librefs; type 'F' restricts to filerefs.
-        // ponytail: no FILENAME store yet, so 'F' is always blank and the default
-        // search is librefs-only — extend when a program defines filerefs.
+        // PATHNAME(ref[, type]) — SAS 9.4 (BUG-pathnamefileref):
+        //   - no type (or any type but F/L): a LIBREF first, then a FILEREF —
+        //     a name that is both returns the library path, whichever was
+        //     assigned last;
+        //   - 'F' (any case): filerefs only; 'L': librefs only;
+        //   - a fileref returns its file path, FILENAME TEMP's included;
+        //   - an unassigned name returns blank with no message;
+        //   - trailing blanks are padding, a LEADING blank is part of the name
+        //     (' f1' → blank); a name over 8 characters is truncated with a
+        //     NOTE and its first 8 are looked up.
+        // Concatenated librefs/filerefs (`libname x (a b);`) are refused at
+        // their LIBNAME/FILENAME statement, so PATHNAME never sees one.
         if (args.len < 1 or args.len > 2) return badArity(ev, name, "1 or 2", args.len);
+        var want_lib = true;
+        var want_file = true;
         if (args.len == 2) {
             const ty = std.mem.trim(u8, try toStr(ev, args[1]), " ");
-            if (ty.len > 0 and (ty[0] == 'F' or ty[0] == 'f')) return .{ .str = "" };
+            if (eqi(ty, "f")) want_lib = false;
+            if (eqi(ty, "l")) want_file = false;
         }
-        const ref = std.mem.trim(u8, try toStr(ev, args[0]), " ");
-        // WORK always has a physical temp path in real SAS, and study macros use
-        // PATHNAME(WORK) non-blankness as a health check (SPLIT: "LIBRARY WORK
-        // DOES NOT EXIST" killed gen-2 AE/CM — QA-pathnamework). Our WORK is
-        // in-memory; answer the OS temp root. ponytail: a real per-run WORK dir
-        // if a program ever writes through this path.
-        if (eqi(ref, "work")) return .{ .str = "/tmp" };
-        const dir = dsfns.librefDir(ref) orelse "";
-        return .{ .str = try ev.arena.dupe(u8, dir) };
+        var ref = std.mem.trimEnd(u8, try toStr(ev, args[0]), " ");
+        if (ref.len > 8) {
+            note(ev, "In a call to the PATHNAME routine, the fileref/libref {s} exceeds 8 characters, and will be truncated.", .{ref});
+            ref = ref[0..8];
+        }
+        if (want_lib) {
+            // WORK always has a physical temp path in real SAS, and study macros
+            // use PATHNAME(WORK) non-blankness as a health check (SPLIT: "LIBRARY
+            // WORK DOES NOT EXIST" killed gen-2 AE/CM — QA-pathnamework). Our
+            // WORK is in-memory; answer the OS temp root. ponytail: a real
+            // per-run WORK dir if a program ever writes through this path.
+            if (eqi(ref, "work")) return .{ .str = "/tmp" };
+            if (dsfns.librefDir(ref)) |dir| return .{ .str = try ev.arena.dupe(u8, dir) };
+        }
+        if (want_file) if (fileref_path_fn) |lookup| if (lookup(ref)) |path|
+            return .{ .str = try ev.arena.dupe(u8, path) };
+        return .{ .str = "" };
     }
     if (eqi(name, "libref")) {
         // LIBREF(libref): 0 when the libref is assigned, else 70006 (GH#67
@@ -766,6 +789,7 @@ pub fn dispatch(ev: *eval.Evaluator, name: []const u8, args: []const Value) eval
         // declared numeric LENGTH<8 (3..7) is the storage length; else 8 (GH#59)
         if (v.type == .num) return numVal(if (v.numlen >= 3 and v.numlen < 8) @floatFromInt(v.numlen) else 8);
         if (v.len > 0) return numVal(@floatFromInt(v.len)); // declared char length (BUG-vlength)
+        if (v.type == .char and v.desc_len > 0) return numVal(@floatFromInt(v.desc_len)); // computed-assignment length
         return numVal(@floatFromInt(switch (v.value) { // undeclared char → its value width
             .str => |s| s.len,
             .num => 0,
@@ -998,6 +1022,22 @@ pub fn dispatch(ev: *eval.Evaluator, name: []const u8, args: []const Value) eval
             return .{ .str = try format.charInformat(ev.arena, informatName(spec), v.str) };
         return v;
     }
+    if (eqi(name, "put") and args.len == 3 and args[2] == .str and args[2].str.len == 2 and args[2].str[0] == '-') {
+        // PUT(source, format. -L|-C|-R) — the parser's third argument: the
+        // formatted field, its blanks moved left, centred or right.
+        const field = (try dispatch(ev, name, args[0..2])).str;
+        const body = std.mem.trim(u8, field, " ");
+        const out = try ev.arena.alloc(u8, field.len);
+        @memset(out, ' ');
+        const pad = field.len - body.len;
+        const at: usize = switch (args[2].str[1]) {
+            'L' => 0,
+            'C' => pad / 2,
+            else => pad,
+        };
+        @memcpy(out[at .. at + body.len], body);
+        return .{ .str = out };
+    }
     if (eqi(name, "put") or eqi(name, "putn") or eqi(name, "putc")) {
         if (args.len != 2) return badArity(ev, name, "2", args.len);
         // BUG-putbarenumnote: a bare-numeric spec (`put(x, 8.2)`) is a format, not
@@ -1011,7 +1051,19 @@ pub fn dispatch(ev: *eval.Evaluator, name: []const u8, args: []const Value) eval
         // zeros dropped) — not a fixed `w.d`. The generic engine treats it as
         // `w.` (d=0) and would round 36.2 → "36"; handle it here, right-justified.
         if (bestWidth(spec)) |w| return .{ .str = try bestFmt(ev.arena, toNum(v), w) };
-        return .{ .str = try format.apply(ev.arena, v, spec) };
+        const text = try format.apply(ev.arena, v, spec);
+        // The PUT function returns a ROMAN or NLDATE result without the
+        // trailing blanks of its left-justified field, while PUTN and the PUT
+        // statement keep them (SAS 9.4: lengthc(put(7,roman6.)) is 3,
+        // lengthc(putn(7,'roman6.')) 6; BUG-bestwidthless).
+        if (eqi(name, "put")) {
+            const sp = format.parseSpec(spec);
+            if (!sp.is_char and (eqi(sp.name, "roman") or eqi(sp.name, "nldate"))) {
+                const trimmed = std.mem.trimEnd(u8, text, " ");
+                return .{ .str = if (trimmed.len == 0) text[0..1] else trimmed };
+            }
+        }
+        return .{ .str = text };
     }
 
     // ── system / environment: correct in a base session with no options set
@@ -1223,17 +1275,16 @@ pub fn substr(ev: *eval.Evaluator, name: []const u8, args: []const Value) eval.E
     const s = try toStr(ev, args[0]);
     const posf = toNum(args[1]);
     if (isMiss(posf)) return .{ .str = "" };
-    // SAS 9.4: a NONPOSITIVE position is INVALID for SUBSTR (read) — it logs a NOTE
-    // that the 2nd argument is invalid and returns the WHOLE remainder from the
-    // (clamped) start to the end, IGNORING length. This is deliberately UNLIKE
-    // SUBSTRN, which begins at char 1 with the length reduced (SAS 9.4 functions
-    // ref, SUBSTRN comparison table, p.1535). Was: clamp start→1 but keep length →
-    // 'he' instead of 'hello' (SUBSTR-posclamp, silent-wrong). MISC-fnseterror:
-    // SAS also sets _ERROR_=1 alongside the NOTE.
+    // A NONPOSITIVE position is INVALID for SUBSTR (read): NOTE naming the 2nd
+    // argument, _ERROR_=1 (MISC-fnseterror) and a BLANK result, length ignored —
+    // the same outcome as a position past the end below. Live SAS 9.4 returns
+    // blank for `substr('hello',0)`, `substr('hello',0,2)` and
+    // `substr('hello',-1,3)` alike. SUBSTRN differs: it starts at char 1 with the
+    // length reduced, silently.
     if (posf < 1) {
         note(ev, "Invalid second argument to function SUBSTR.", .{});
         try ev.setError();
-        return .{ .str = s };
+        return .{ .str = "" };
     }
     // Compare against string bounds as floats first — pos may be huge and not fit
     // i64, so guard before @intFromFloat (which panics on overflow).
@@ -1270,6 +1321,43 @@ pub fn substr(ev: *eval.Evaluator, name: []const u8, args: []const Value) eval.E
                 try ev.setError();
                 take = avail;
             } else take = @intFromFloat(lenf); // lenf < avail <= s.len, no overflow
+        }
+    }
+    return .{ .str = s[start .. start + take] };
+}
+
+/// KSUBSTR / KSUBSTRB (source, pos <, len>) — on single-byte text both pick
+/// the same bytes as SUBSTR, and the result keeps the source's length; the
+/// invalid-argument handling is their own (SAS 9.4 M9 runs): a position
+/// below 1 or past the end → NOTE, _ERROR_=1, blank; a length past the end →
+/// NOTE, the remainder; a length below 1 → ERROR, blank.
+pub fn ksubstr(ev: *eval.Evaluator, name: []const u8, args: []const Value) eval.Error!Value {
+    if (args.len < 2 or args.len > 3) return badArity(ev, name, "2 or 3", args.len);
+    const up = if (eqi(name, "ksubstrb")) "KSUBSTRB" else "KSUBSTR";
+    const s = try toStr(ev, args[0]);
+    const posf = toNum(args[1]);
+    if (isMiss(posf)) return .{ .str = "" };
+    if (posf < 1 or posf > @as(f64, @floatFromInt(s.len))) {
+        note(ev, "Argument 2 to function {s} is invalid.", .{up});
+        try ev.setError();
+        return .{ .str = "" };
+    }
+    const start: usize = @intFromFloat(posf - 1);
+    const avail = s.len - start;
+    var take = avail;
+    if (args.len == 3) {
+        const lenf = toNum(args[2]);
+        if (!isMiss(lenf)) {
+            if (lenf < 1) {
+                // SAS logs an ERROR here yet runs the step on
+                ev.diags.recoverableErr(0, "Argument three to {s} is invalid. The value must be greater than zero.", .{up}) catch {};
+                note(ev, "Argument 3 to function {s} is invalid.", .{up});
+                try ev.setError();
+                return .{ .str = "" };
+            }
+            if (lenf > @as(f64, @floatFromInt(avail))) {
+                note(ev, "Argument three to {s} exceeds the length of the input string, the function has recalculated the length of the string.", .{up});
+            } else take = @intFromFloat(lenf);
         }
     }
     return .{ .str = s[start .. start + take] };
@@ -1629,6 +1717,10 @@ fn varFmtOf(ev: *eval.Evaluator, vn: []const u8) ?VarFmt {
     const v = ev.pdv.vars.items[i];
     if (v.format orelse libColFmt(vn, false)) |f| {
         const s = format.parseSpec(f);
+        // A width-less numeric format reports the width SAS assigns it
+        // (`f.` → F1., `best.` → BEST12.).
+        if (!s.is_char and s.w == 0 and s.d == 0) if (format.numFmtDefaultWD(s.name)) |wd|
+            return .{ .char = false, .name = s.name, .w = wd[0], .d = wd[1] };
         return .{ .char = s.is_char, .name = s.name, .w = s.w, .d = s.d };
     }
     if (v.type == .char) {
@@ -5732,10 +5824,10 @@ test "MISC-fnseterror: invalid function argument sets _ERROR_=1 via the PDV (NOT
     h.prime();
     var e = h.ev();
 
-    // SUBSTR nonpositive position → NOTE + _ERROR_=1, value still the remainder.
+    // SUBSTR nonpositive position → NOTE + _ERROR_=1, blank value (BUG-substrpadded).
     try h.pdv.set("_error_", .{ .num = 0 });
     const r1 = try dispatch(&e, "substr", &.{ strV("hello"), numV(0), numV(2) });
-    try t.expectEqualStrings("hello", r1.str);
+    try t.expectEqualStrings("", r1.str);
     try t.expectEqual(@as(f64, 1), h.pdv.get("_error_").?.num);
     try t.expectEqual(@as(usize, 1), h.diags.count());
     try t.expect(std.mem.indexOf(u8, h.diags.list.items[0].message, "Invalid second argument to function SUBSTR") != null);
@@ -6621,7 +6713,7 @@ test "string: upcase/lowcase/trim/strip/left/length/substr/index" {
     // guards: absurd pos/len must clamp, not panic on @intFromFloat overflow
     try t.expectEqualStrings("", (try dispatch(&e, "substr", &.{ strV("abcde"), numV(1e19) })).str);
     try t.expectEqualStrings("abcde", (try dispatch(&e, "substr", &.{ strV("abcde"), numV(1), numV(1e19) })).str);
-    try t.expectEqualStrings("abcde", (try dispatch(&e, "substr", &.{ strV("abcde"), numV(-1e19) })).str);
+    try t.expectEqualStrings("", (try dispatch(&e, "substr", &.{ strV("abcde"), numV(-1e19) })).str); // pos<1 → blank
     try t.expectEqual(@as(f64, 3), (try dispatch(&e, "index", &.{ strV("abcde"), strV("cd") })).num);
     try t.expectEqual(@as(f64, 0), (try dispatch(&e, "index", &.{ strV("abcde"), strV("zz") })).num);
 
@@ -8073,7 +8165,7 @@ test "PRX regex functions wired through dispatch (prxparse/match/posn/paren/chan
     try t.expect((try dispatch(&e, "prxparse", &.{strV("/(unclosed/")})).isMissing());
 }
 
-test "PATHNAME(libref) returns the bound dir; blank for unknown ref / type 'F' (GAP-pathname)" {
+test "PATHNAME: libref, then fileref; F/L restrict; blank for an unknown ref (GAP-pathname, BUG-pathnamefileref)" {
     var h = harness();
     defer h.deinit();
     h.prime();
@@ -8083,12 +8175,35 @@ test "PATHNAME(libref) returns the bound dir; blank for unknown ref / type 'F' (
     bindLibrefs(&refs);
     defer bindLibrefs(&.{}); // test isolation — the slice dies with this frame
 
-    // case-insensitive libref, trimmed arg (the %sysfunc text route pads)
+    // case-insensitive libref; trailing blanks pad, a leading blank is part
+    // of the name (SAS 9.4)
     try t.expectEqualStrings("/study/sdtm", (try dispatch(&e, "pathname", &.{strV("TARGET")})).str);
-    try t.expectEqualStrings("/study/sdtm", (try dispatch(&e, "pathname", &.{strV(" target ")})).str);
-    // explicit type 'L' still resolves; 'F' (fileref) has no store → blank
+    try t.expectEqualStrings("/study/sdtm", (try dispatch(&e, "pathname", &.{strV("target  ")})).str);
+    try t.expectEqualStrings("", (try dispatch(&e, "pathname", &.{strV(" target")})).str);
+    // explicit type 'L' still resolves; 'F' restricts to filerefs
     try t.expectEqualStrings("/study/sdtm", (try dispatch(&e, "pathname", &.{ strV("target"), strV("L") })).str);
     try t.expectEqualStrings("", (try dispatch(&e, "pathname", &.{ strV("target"), strV("F") })).str);
+    // Filerefs (BUG-pathnamefileref): a libref wins the default search, 'F'
+    // picks the fileref; a fileref-only name resolves under the default and
+    // 'F' but not 'L'; any other type letter is the default search.
+    const Fr = struct {
+        fn find(n: []const u8) ?[]const u8 {
+            if (eqi(n, "target")) return "/study/target.txt";
+            if (eqi(n, "raw")) return "/study/raw.csv";
+            if (eqi(n, "longname")) return "/study/long.txt";
+            return null;
+        }
+    };
+    fileref_path_fn = Fr.find;
+    defer fileref_path_fn = null;
+    try t.expectEqualStrings("/study/sdtm", (try dispatch(&e, "pathname", &.{strV("target")})).str);
+    try t.expectEqualStrings("/study/target.txt", (try dispatch(&e, "pathname", &.{ strV("target"), strV("f") })).str);
+    try t.expectEqualStrings("/study/raw.csv", (try dispatch(&e, "pathname", &.{strV("RAW")})).str);
+    try t.expectEqualStrings("/study/raw.csv", (try dispatch(&e, "pathname", &.{ strV("raw"), strV("F") })).str);
+    try t.expectEqualStrings("", (try dispatch(&e, "pathname", &.{ strV("raw"), strV("L") })).str);
+    try t.expectEqualStrings("/study/raw.csv", (try dispatch(&e, "pathname", &.{ strV("raw"), strV("X") })).str);
+    // over 8 characters: truncated to the first 8 (with a NOTE)
+    try t.expectEqualStrings("/study/long.txt", (try dispatch(&e, "pathname", &.{strV("longnamexyz")})).str);
     // unknown ref → blank
     try t.expectEqualStrings("", (try dispatch(&e, "pathname", &.{strV("nope")})).str);
     // WORK is never blank — real SAS always has a WORK temp dir; study macros
@@ -8200,6 +8315,26 @@ test "VFORMATX/VVALUEX correct when the PDV var carries a format (stub root caus
     h.pdv.setFormat("amt", "dollar10.2");
     try t.expectEqualStrings("DOLLAR10.2", (try dispatch(&e, "vformatx", &.{strV("amt")})).str);
     try t.expectEqualStrings(" $1,234.50", (try dispatch(&e, "vvaluex", &.{strV("amt")})).str);
+}
+
+test "BUG-substrpadded: VFORMAT of a width-less numeric format reports SAS's assigned width" {
+    var h = harness();
+    defer h.deinit();
+    h.prime();
+    var e = h.ev();
+    const cases = [_][3][]const u8{
+        .{ "f.", "F1.", "1" },          .{ "best.", "BEST12.", "12" },   .{ "d.", "D12.3", "12" },
+        .{ "octal.", "OCTAL3.", "3" },  .{ "wordf.", "WORDF10.", "10" }, .{ "month.", "MONTH2.", "2" },
+        .{ "dtmonyy.", "DTMONYY5.", "5" }, .{ "pvalue.", "PVALUE6.4", "6" }, .{ "comma8.", "COMMA8.", "8" },
+    };
+    _ = try h.pdv.define("x", .num);
+    try h.pdv.set("x", .{ .num = 1 });
+    for (cases) |c| {
+        h.pdv.setFormat("x", c[0]);
+        try t.expectEqualStrings(c[1], (try dispatch(&e, "vformatx", &.{strV("x")})).str);
+        const w = try std.fmt.parseFloat(f64, c[2]);
+        try t.expectEqual(w, (try dispatch(&e, "vformatwx", &.{strV("x")})).num);
+    }
 }
 
 test "V-attribute cluster: VINFORMAT*X + VFORMAT*X decompose the PDV var's attrs" {

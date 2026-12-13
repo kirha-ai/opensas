@@ -1,6 +1,7 @@
 /* FEAT-infileobslinesize: INFILE OBS=n caps the records read (the last record
    number, absolute 1-based); LINESIZE=n (alias LS=n) truncates each record to
-   n columns, so INPUT never sees past column n. */
+   n columns of an external file — SAS 9.4 accepts 10..32767 and ignores it
+   for DATALINES, whose card image is read whole (BUG-pathnamefileref). */
 data capped;
   infile datalines obs=2;
   input x;
@@ -13,10 +14,10 @@ run;
 proc print data=capped noobs; run;
 
 data trunc;
-  infile datalines ls=3;
-  input s $;
+  infile datalines ls=10;
+  input s $ 1-14;
 datalines;
-abcdef
+abcdefghijklmn
 xy
 ;
 run;

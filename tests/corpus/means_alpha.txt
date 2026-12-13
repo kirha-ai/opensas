@@ -1,8 +1,10 @@
-                                       The MEANS Procedure
 
-                              Analysis Variable : x
+                                                        The MEANS Procedure
 
- Lower 90% CL for Mean Upper 90% CL for Mean            Mean
-     -------------------------------------------------------
-             3.7449280             7.2550720       5.5000000
-     -------------------------------------------------------
+                                                       Analysis Variable : x
+
+                                               Lower 90%       Upper 90%
+                                             CL for Mean     CL for Mean            Mean
+                                            --------------------------------------------
+                                               3.7449280       7.2550720       5.5000000
+                                            --------------------------------------------

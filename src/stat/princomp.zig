@@ -19,6 +19,7 @@ const Value = @import("../value.zig").Value;
 const by = @import("by_groups.zig");
 const lists = @import("variable_lists.zig");
 const scree = @import("scree_plot.zig");
+const ods_table = @import("ods_table.zig");
 const A = std.mem.Allocator;
 const Out = std.ArrayList(u8);
 const eq = std.ascii.eqlIgnoreCase;
@@ -591,6 +592,30 @@ fn render(a: A, out: *Out, names: []const []const u8, lay: Layout, n: usize, m: 
     }
 }
 
+/// ODS OUTPUT ScreePlot= (SAS 9.4 runs, with and without BY): the BY
+/// variables, then Eigenvalue (format 10.8), Number, Proportion and
+/// Cumulative, one row per component, labelled "Scree Plot and Proportion of
+/// Variance Explained". SAS creates it whenever it draws the plot, so it is
+/// published also when opensas cannot draw it (the missing-graph warning
+/// still marks the step).
+fn publishScree(cx: proc.ProcCtx, capture: *@import("../ods.zig").Capture, s: Spec, rep: []const Value, values: []const f64) diag.Error!void {
+    const a = cx.arena;
+    var t = try ods_table.Builder.init(a, s.input.ds, s.by_cols, rep);
+    t.ds.label = "Scree Plot and Proportion of Variance Explained";
+    try t.num("Eigenvalue", "10.8");
+    try t.num("Number", null);
+    try t.num("Proportion", null);
+    try t.num("Cumulative", null);
+    var total: f64 = 0;
+    for (values) |v| total += v;
+    var cumulative: f64 = 0;
+    for (values, 1..) |v, k| {
+        cumulative += v;
+        try t.row(&.{ .{ .num = v }, .{ .num = @floatFromInt(k) }, .{ .num = v / total }, .{ .num = cumulative / total } });
+    }
+    try capture.publish(a, cx.diags, "ScreePlot", &t.ds);
+}
+
 pub fn run(cx: proc.ProcCtx, out: *Out, t: []const lex.Token) diag.Error!void {
     const a = cx.arena;
     const s = try parse(cx, t);
@@ -605,7 +630,6 @@ pub fn run(cx: proc.ProcCtx, out: *Out, t: []const lex.Token) diag.Error!void {
     // SAS 9.4 creates the plot data whenever it draws the plot, whatever the
     // listing selection says; without a plot it warns, as the ODS step does.
     const graphs = !s.noprint and !s.plots_none and cx.graphsOn();
-    if (graphs and cx.capture != null and cx.capture.?.wants("ScreePlot")) return gap(cx.diags, l0, "PROC PRINCOMP: ODS OUTPUT ScreePlot= is not implemented (STAT-PRINCOMP-006)", .{});
     if (s.partial.len > 0) return gap(cx.diags, l0, "PROC PRINCOMP: the PARTIAL statement is not implemented (STAT-PRINCOMP-003)", .{});
     if (s.outstat != null) return gap(cx.diags, l0, "PROC PRINCOMP: the OUTSTAT= data set is not implemented (STAT-PRINCOMP-004)", .{});
     if (s.cov) return gap(cx.diags, l0, "PROC PRINCOMP: the COV analysis and its listing are not verified against SAS output (STAT-PRINCOMP-002)", .{});
@@ -643,6 +667,7 @@ pub fn run(cx: proc.ProcCtx, out: *Out, t: []const lex.Token) diag.Error!void {
             try render(a, &body, names, lay, @intFromFloat(sel.n), m, e, s.prefix);
         }
         if (graphs) try plots.append(a, try scree.render(a, e.values));
+        if (graphs) if (cx.capture) |capture| if (capture.wants("ScreePlot")) try publishScree(cx, capture, s, group.rows[0], e.values);
         if (created) |o| {
             // p.8007: scores of the standardized variables; omitted
             // observations get missing scores. STD scales to unit variance.

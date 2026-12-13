@@ -1,0 +1,45 @@
+  grp         val
+  a             3
+  b          1234
+             1237
+  grp         num        val
+  a             1          1
+  b             5       1234
+  grp         num        val
+  a             1          1
+  a                        1
+  b             5       1234
+  b                     1234
+                        1235
+  grp         num        val
+  a             1          1
+                2          3
+  b             5       1234
+  grp         val
+  a             1
+  a             2
+                3
+  b          1234
+                7
+  grp         val
+               10
+  a             3
+  b          1234
+             1247
+  grp         val
+                3
+                7
+  a             1
+                2
+  b          1234
+        num        val
+          .          9
+          1          1
+          2          3
+          5       1234
+  grp         num        val
+                .          7
+                2          3
+  a             .          2
+                1          1
+  b             5       1234

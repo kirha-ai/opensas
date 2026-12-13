@@ -1,0 +1,312 @@
+
+ORDER=FREQ: per variable, ties in data order
+
+The MEANS Procedure
+
+               Analysis Variable : x 
+ 
+                              N
+g                      h    Obs     N            Mean
+-----------------------------------------------------
+c                      3      1     1       9.0000000
+
+                       2      1     1       5.0000000
+
+                       1      1     1       3.0000000
+
+a                      3      1     1       8.0000000
+
+                       1      2     2       5.0000000
+
+z                      3      1     1       1.0000000
+
+                       2      2     2       4.5000000
+
+q                      3      1     1       2.0000000
+-----------------------------------------------------
+
+CLASS ORDER=FREQ DESCENDING: DESCENDING has no effect
+
+The MEANS Procedure
+
+               Analysis Variable : x 
+ 
+                              N
+g                      h    Obs     N            Mean
+-----------------------------------------------------
+c                      3      1     1       9.0000000
+
+                       2      1     1       5.0000000
+
+                       1      1     1       3.0000000
+
+a                      3      1     1       8.0000000
+
+                       1      2     2       5.0000000
+
+z                      3      1     1       1.0000000
+
+                       2      2     2       4.5000000
+
+q                      3      1     1       2.0000000
+-----------------------------------------------------
+
+CLASS DESCENDING, CLASS ORDER=DATA, TYPES
+
+The MEANS Procedure
+
+               Analysis Variable : x 
+ 
+                              N
+g                      h    Obs     N            Mean
+-----------------------------------------------------
+z                      2      2     2       4.5000000
+
+                       3      1     1       1.0000000
+
+q                      3      1     1       2.0000000
+
+c                      2      1     1       5.0000000
+
+                       1      1     1       3.0000000
+
+                       3      1     1       9.0000000
+
+a                      1      2     2       5.0000000
+
+                       3      1     1       8.0000000
+-----------------------------------------------------
+
+
+       Analysis Variable : x 
+ 
+              N
+g           Obs     N            Mean
+-------------------------------------
+z             3     3       3.3333333
+
+q             1     1       2.0000000
+
+c             3     3       5.6666667
+
+a             3     3       6.0000000
+-------------------------------------
+
+
+          Analysis Variable : x 
+ 
+                  N
+           h    Obs     N            Mean
+-----------------------------------------
+           2      3     3       4.6666667
+
+           1      3     3       4.3333333
+
+           3      4     4       5.0000000
+-----------------------------------------
+
+CLASS ORDER=DATA DESCENDING; procedure ORDER=FREQ elsewhere
+
+The MEANS Procedure
+
+       Analysis Variable : x 
+ 
+                              N
+g                      h    Obs     N
+-------------------------------------
+q                      3      1     1
+
+z                      3      1     1
+
+                       2      2     2
+
+a                      3      1     1
+
+                       1      2     2
+
+c                      3      1     1
+
+                       2      1     1
+
+                       1      1     1
+-------------------------------------
+
+ORDER=FORMATTED, ascending and DESCENDING; DESCENDING by value
+
+The MEANS Procedure
+
+Analysis Variable : x 
+ 
+           N
+h        Obs     N
+------------------
+one        3     3
+
+three      4     4
+
+two        3     3
+------------------
+
+ORDER=FORMATTED, ascending and DESCENDING; DESCENDING by value
+
+The MEANS Procedure
+
+Analysis Variable : x 
+ 
+           N
+h        Obs     N
+------------------
+two        3     3
+
+three      4     4
+
+one        3     3
+------------------
+
+ORDER=FORMATTED, ascending and DESCENDING; DESCENDING by value
+
+The MEANS Procedure
+
+Analysis Variable : x 
+ 
+           N
+h        Obs     N
+------------------
+three      4     4
+
+two        3     3
+
+one        3     3
+------------------
+
+ORDER=FREQ within BY groups
+
+k=1
+
+The MEANS Procedure
+
+Analysis Variable : x 
+ 
+              N
+g           Obs     N
+---------------------
+c             2     2
+
+a             1     1
+---------------------
+
+
+k=2
+
+Analysis Variable : x 
+ 
+              N
+g           Obs     N
+---------------------
+z             3     3
+
+a             2     2
+
+c             1     1
+
+q             1     1
+---------------------
+
+TYPES and WAYS together
+
+The MEANS Procedure
+
+          Analysis Variable : x 
+ 
+                  N
+           h    Obs     N            Mean
+-----------------------------------------
+           1      3     3       4.3333333
+
+           2      3     3       4.6666667
+
+           3      4     4       5.0000000
+-----------------------------------------
+
+
+               Analysis Variable : x 
+ 
+                              N
+g                      h    Obs     N            Mean
+-----------------------------------------------------
+a                      1      2     2       5.0000000
+
+                       3      1     1       8.0000000
+
+c                      1      1     1       3.0000000
+
+                       2      1     1       5.0000000
+
+                       3      1     1       9.0000000
+
+q                      3      1     1       2.0000000
+
+z                      2      2     2       4.5000000
+
+                       3      1     1       1.0000000
+-----------------------------------------------------
+
+numeric ORDER=FORMATTED compares BEST12. text; MISSING levels
+
+The MEANS Procedure
+
+ Analysis Variable : x 
+ 
+                  N
+           h    Obs    N
+------------------------
+           .      1    1
+
+           9      2    2
+
+          -1      1    1
+
+          10      1    1
+
+         100      1    1
+------------------------
+
+numeric ORDER=FORMATTED compares BEST12. text; MISSING levels
+
+The MEANS Procedure
+
+ Analysis Variable : x 
+ 
+                  N
+           h    Obs    N
+------------------------
+         100      1    1
+
+          10      1    1
+
+           9      2    2
+
+          -1      1    1
+
+           .      1    1
+------------------------
+
+numeric ORDER=FORMATTED compares BEST12. text; MISSING levels
+
+The SUMMARY Procedure
+
+ Analysis Variable : x 
+ 
+                  N
+           h    Obs    N
+------------------------
+           9      2    2
+
+          10      1    1
+
+         100      1    1
+
+          -1      1    1
+
+           .      1    1
+------------------------

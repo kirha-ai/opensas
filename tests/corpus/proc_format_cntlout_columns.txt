@@ -1,0 +1,80 @@
+name      type  length  label
+-------------------------------------------------
+FMTNAME   char      32  Format name
+START     char      16  Starting value for format
+END       char      16  Ending value for format
+LABEL     char      51  Format value label
+MIN       num        3  Minimum length
+MAX       num        3  Maximum length
+DEFAULT   num        3  Default length
+LENGTH    num        3  Format length
+FUZZ      num        8  Fuzz value
+PREFIX    char       2  Prefix characters
+MULT      num        8  Multiplier
+FILL      char       1  Fill character
+NOEDIT    num        3  Is picture string noedit?
+TYPE      char       1  Type of format
+SEXCL     char       1  Start exclusion
+EEXCL     char       1  End exclusion
+HLO       char      13  Additional information
+DECSEP    char       1  Decimal separator
+DIG3SEP   char       1  Three-digit separator
+DATATYPE  char       8  Date/time/datetime?
+LANGUAGE  char       8  Language for date strings
+Obs   FMTNAME   START              END                LABEL
+
+  1   AGEGRP    LOW                              18   Child
+  2   AGEGRP                  18                 65   Adult
+  3   AGEGRP                  65   HIGH               Senior
+  4   AGEGRP    **OTHER**          **OTHER**          Unknown
+  5   BIG                      0   HIGH               000,000
+  6   DT        LOW                HIGH               DATE9.
+  7   LONGLAB                  1                  1   A label that is longer than forty characters in all
+  8   PCT       LOW                               0   009.9%
+  9   PCT                      0   HIGH               009.99%
+ 10   SEX       A                  C                  Range
+ 11   SEX       F                  F                  Female
+ 12   SEX       M                  M                  Male
+Obs   FMTNAME   MIN   MAX   DEFAULT   LENGTH    FUZZ   PREFIX   MULT   FILL   NOEDIT   TYPE   SEXCL   EEXCL   HLO   DECSEP   DIG3SEP   DATATYPE   LANGUAGE
+
+  1   AGEGRP      1    40         7        7   1E-12               0               0   N      N       Y       L
+  2   AGEGRP      1    40         7        7   1E-12               0               0   N      N       Y
+  3   AGEGRP      1    40         7        7   1E-12               0               0   N      N       N       H
+  4   AGEGRP      1    40         7        7   1E-12               0               0   N      N       N       O
+  5   BIG         1    40         7        7   1E-12               1               0   P      N       N       RH    .        ,
+  6   DT          1    40         9        9   1E-12               0               0   N      N       N       LHF
+  7   LONGLAB     1    51        51       51   1E-12               0               0   N      N       N
+  8   PCT         1    40         7        7   1E-12   -        1000               0   P      N       Y       L     .        ,
+  9   PCT         1    40         7        7   1E-12             100               0   P      N       N       H     .        ,
+ 10   SEX         1    40         6        6       0               0               0   C      Y       N
+ 11   SEX         1    40         6        6       0               0               0   C      N       N
+ 12   SEX         1    40         6        6       0               0               0   C      N       N
+MIN=1 MAX=40 DEFAULT=7 LENGTH=7 FUZZ=1E-12 MULT=0 NOEDIT=0
+n=12
+a=Child b=1.23% d=1,235 e=01JAN1960 f=Range g=Senior
+
+                          The COMPARE Procedure
+  Comparison of c with c2
+
+  Data Set Summary
+    c: 21 variables, 12 observations
+    c2: 21 variables, 12 observations
+
+  Variables Summary
+    Variables in common: 21
+    In c only: 0
+    In c2 only: 0
+
+  Observation Summary
+    Observations in common: 12
+    In c only: 0
+    In c2 only: 0
+
+  Values Comparison Summary
+    Variables compared: 21
+    Variables all equal: 21
+    Variables with unequal values: 0
+    Total unequal values: 0
+
+  NOTE: No unequal values were found. All values compared are exactly equal.
+a=abc c=xy

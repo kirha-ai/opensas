@@ -1,0 +1,219 @@
+
+Z12
+
+The MEANS Procedure
+
+    Analysis Variable : v 
+ 
+       N
+g    Obs    N             Sum
+-----------------------------
+1      1    1      10.0000000
+
+2      2    2      50.0000000
+
+3      1    1      50.0000000
+
+*      1    1      40.0000000
+-----------------------------
+
+F12.2
+
+The MEANS Procedure
+
+         Analysis Variable : v 
+ 
+                  N
+           g    Obs    N             Sum
+----------------------------------------
+        1.00      1    1      10.0000000
+
+        2.00      2    2      50.0000000
+
+        3.00      1    1      50.0000000
+
+       10.00      1    1      40.0000000
+----------------------------------------
+
+TIME8
+
+The MEANS Procedure
+
+       Analysis Variable : v 
+ 
+              N
+       t    Obs    N             Sum
+------------------------------------
+ -100:00      1    1      50.0000000
+
+ 1:00:00      2    2      50.0000000
+
+ 2:00:00      1    1      40.0000000
+
+  525937      1    1      10.0000000
+------------------------------------
+
+TWO CLASS
+
+The MEANS Procedure
+
+                 Analysis Variable : v 
+ 
+                                  N
+           g               h    Obs    N             Sum
+--------------------------------------------------------
+          10               2      1    1      40.0000000
+
+           3               1      1    1      50.0000000
+
+           2               1      1    1      20.0000000
+
+                           2      1    1      30.0000000
+
+           1               1      1    1      10.0000000
+--------------------------------------------------------
+
+TWO CLASS b
+
+The MEANS Procedure
+
+         Analysis Variable : v 
+ 
+                  N
+           g    Obs    N             Sum
+----------------------------------------
+           1      1    1      10.0000000
+
+           2      2    2      50.0000000
+
+           3      1    1      50.0000000
+
+          10      1    1      40.0000000
+----------------------------------------
+
+GI one-to-one
+
+The MEANS Procedure
+
+     Analysis Variable : v 
+ 
+           N
+g        Obs    N             Sum
+---------------------------------
+One        1    1      10.0000000
+
+Two        2    2      50.0000000
+
+Three      1    1      50.0000000
+
+Ten        1    1      40.0000000
+---------------------------------
+
+GI formatted
+
+The MEANS Procedure
+
+     Analysis Variable : v 
+ 
+          N
+g       Obs    N             Sum
+--------------------------------
+High      1    1      40.0000000
+
+Low       4    4     110.0000000
+--------------------------------
+
+PRELOAD alone
+
+The MEANS Procedure
+
+     Analysis Variable : v 
+ 
+           N
+g        Obs    N             Sum
+---------------------------------
+One        1    1      10.0000000
+
+Two        2    2      50.0000000
+
+Three      1    1      50.0000000
+
+Ten        1    1      40.0000000
+---------------------------------
+
+EXCL
+
+The MEANS Procedure
+
+     Analysis Variable : v 
+ 
+          N
+g       Obs    N             Sum
+--------------------------------
+One       1    1      10.0000000
+
+Two       2    2      50.0000000
+--------------------------------
+
+EXCL no preload
+
+The MEANS Procedure
+
+     Analysis Variable : v 
+ 
+          N
+g       Obs    N             Sum
+--------------------------------
+One       1    1      10.0000000
+
+Two       2    2      50.0000000
+
+   3      1    1      50.0000000
+
+  10      1    1      40.0000000
+--------------------------------
+
+EXCL OTHER
+
+The MEANS Procedure
+
+    Analysis Variable : v 
+ 
+         N
+g      Obs    N             Sum
+-------------------------------
+One      1    1      10.0000000
+
+Two      2    2      50.0000000
+
+Oth      2    2      90.0000000
+-------------------------------
+
+EXCL CHAR
+
+The MEANS Procedure
+
+     Analysis Variable : v 
+ 
+           N
+c        Obs    N             Sum
+---------------------------------
+Alpha      2    2      60.0000000
+
+Beta       1    1      20.0000000
+---------------------------------
+g=. h=. _TYPE_=0 _FREQ_=5 s=150
+g=. h=1 _TYPE_=1 _FREQ_=3 s=80
+g=. h=2 _TYPE_=1 _FREQ_=2 s=70
+g=10 h=. _TYPE_=2 _FREQ_=1 s=40
+g=3 h=. _TYPE_=2 _FREQ_=1 s=50
+g=2 h=. _TYPE_=2 _FREQ_=2 s=50
+g=1 h=. _TYPE_=2 _FREQ_=1 s=10
+g=10 h=2 _TYPE_=3 _FREQ_=1 s=40
+g=3 h=1 _TYPE_=3 _FREQ_=1 s=50
+g=2 h=1 _TYPE_=3 _FREQ_=1 s=20
+g=2 h=2 _TYPE_=3 _FREQ_=1 s=30
+g=1 h=1 _TYPE_=3 _FREQ_=1 s=10
+g=. _TYPE_=0 _FREQ_=3 s=60
+g=One _TYPE_=1 _FREQ_=1 s=10
+g=Two _TYPE_=1 _FREQ_=2 s=50

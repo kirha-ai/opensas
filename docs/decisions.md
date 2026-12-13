@@ -143,18 +143,11 @@ header or function comment), with its guard and its check.
   note only what is observable — a substring match on "out" would have noted the
   commonest DM idiom in the corpus (`dm 'log;clear;output;clear'`, whose "output"
   is the OUTPUT WINDOW) for nothing, so the predicate matches WHOLE WORDS.
-  **RESIDUAL, deliberately left (main.zig is another owner's, GH#83 part 2):**
-  the NOTE fires at the MID-STEP sites only (`parser.zig` noteUnexecuted, from
-  parseProgram's global swallow and parseStmtRaw's x/dm arm). A TRUE OPEN-CODE
-  `x "…";` / `dm log "file …";` — i.e. one that follows a completed step — is
-  segmented by `main.zig` (`isXStmt` :1142 → handleGlobal, `isInertGlobalKw`
-  :1148) and STILL EXITS SILENT. Probed both ways, not assumed (D-021): a
-  standalone file with no step falls into the anonymous `data _null_` fallback
-  and DOES note, which is why this needs saying. GH#83 part 2 already holds
-  main.zig for the open-code-vs-mid-step recognizer split — the open-code NOTE
-  belongs in that pass, calling the same emitter. Until then
-  `tests/corpus/open_code_stmt_allowlist` is UNCHANGED and correct: it exercises
-  the open-code path only.
+  **Open code (BUG-opencodeinvalid):** there is no anonymous `data _null_`
+  fallback any more; a file with no step is segmented like any other. An
+  open-code `x "…";` or `dm log "file …";` NOTEs once at rc 0 whether or not a
+  step comes before it, and `dm 'log;clear'` stays silent (probed both ways).
+  `tests/corpus/open_code_stmt_allowlist` exercises the open-code path.
 - D-015 Compatibility target is SAS 9.4; later products are not evidence.
   [files: src/functions.zig, src/main.zig]
   Implement only what applicable SAS 9.4 evidence supports. Viya or other later

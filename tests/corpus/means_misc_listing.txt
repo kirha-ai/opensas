@@ -1,0 +1,340 @@
+
+CLASS / MISSING applies to its own statement
+
+The MEANS Procedure
+
+       Analysis Variable : x 
+ 
+                              N
+g                      h    Obs    N
+------------------------------------
+                       2      1    1
+
+a                      1      1    1
+
+b                      2      1    1
+------------------------------------
+
+CLASS / MISSING applies to its own statement
+
+The MEANS Procedure
+
+       Analysis Variable : x 
+ 
+                              N
+           h    g           Obs    N
+------------------------------------
+           1    a             1    1
+
+           2                  1    1
+
+                b             1    1
+------------------------------------
+
+prefix lists matching nothing
+
+The MEANS Procedure
+
+Variable    N
+-------------
+h           3
+x           5
+y           5
+d           5
+v           5
+dt          5
+-------------
+
+prefix lists matching nothing
+
+The MEANS Procedure
+
+Analysis Variable : x 
+ 
+N
+-
+5
+-
+
+prefix lists matching nothing
+
+The MEANS Procedure
+
+Analysis Variable : x 
+ 
+N
+-
+5
+-
+
+CLASS formats
+
+The MEANS Procedure
+
+       Analysis Variable : x 
+ 
+             N
+      d    Obs    N            Mean
+-----------------------------------
+31DEC19      1    1       4.0000000
+
+01JAN20      2    2       2.0000000
+
+15MAR21      2    2       3.5000000
+-----------------------------------
+
+CLASS formats
+
+The MEANS Procedure
+
+Analysis Variable : x 
+ 
+             N
+      d    Obs    N
+-------------------
+31DEC19      1    1
+
+01JAN20      2    2
+
+15MAR21      2    2
+-------------------
+
+CLASS formats
+
+The MEANS Procedure
+
+Analysis Variable : x 
+ 
+             N
+      d    Obs    N
+-------------------
+31DEC19      1    1
+
+01JAN20      2    2
+
+15MAR21      2    2
+-------------------
+
+CLASS formats
+
+The MEANS Procedure
+
+Analysis Variable : x 
+ 
+              N
+       d    Obs    N
+--------------------
+19-12-31      1    1
+
+20-01-01      2    2
+
+21-03-15      2    2
+--------------------
+
+CLASS formats
+
+The MEANS Procedure
+
+Analysis Variable : x 
+ 
+              N
+       d    Obs    N
+--------------------
+12/31/19      1    1
+
+01/01/20      2    2
+
+03/15/21      2    2
+--------------------
+
+CLASS formats
+
+The MEANS Procedure
+
+    Analysis Variable : x 
+ 
+                        N
+                 d    Obs    N
+------------------------------
+ December 31, 2019      1    1
+
+   January 1, 2020      2    2
+
+    March 15, 2021      2    2
+------------------------------
+
+CLASS formats
+
+The MEANS Procedure
+
+Analysis Variable : x 
+ 
+            N
+     v    Obs    N
+------------------
+ -0.25      1    1
+
+  7.00      2    2
+
+1234.5      1    1
+
+1.23E6      1    1
+------------------
+
+CLASS formats
+
+The MEANS Procedure
+
+Analysis Variable : x 
+ 
+            N
+     v    Obs    N
+------------------
+ -0.25      1    1
+
+  7.00      2    2
+
+1234.5      1    1
+
+1.23E6      1    1
+------------------
+
+CLASS formats
+
+The MEANS Procedure
+
+Analysis Variable : x 
+ 
+            N
+     v    Obs    N
+------------------
+$-0.25      1    1
+
+ $7.00      2    2
+
+1234.5      1    1
+
+1.23E6      1    1
+------------------
+
+CLASS formats
+
+The MEANS Procedure
+
+Analysis Variable : x 
+ 
+              N
+       v    Obs    N
+--------------------
+   -0.25      1    1
+
+    7.00      2    2
+
+ 1234.50      1    1
+
+ 1234567      1    1
+--------------------
+
+CLASS formats
+
+The MEANS Procedure
+
+ Analysis Variable : x 
+ 
+                  N
+           v    Obs    N
+------------------------
+      -0.250      1    1
+
+       7.000      2    2
+
+    1234.500      1    1
+
+ 1234567.250      1    1
+------------------------
+
+CLASS formats
+
+The MEANS Procedure
+
+Analysis Variable : x 
+ 
+            N
+     v    Obs    N
+------------------
+( 25%)      1    1
+
+ 700%       2    2
+
+ 1E5%       1    1
+
+ 1E8%       1    1
+------------------
+
+CLASS formats
+
+The MEANS Procedure
+
+ Analysis Variable : x 
+ 
+                  N
+           v    Obs    N
+------------------------
+-2.50000E-01      1    1
+
+ 7.00000E+00      2    2
+
+ 1.23450E+03      1    1
+
+ 1.23457E+06      1    1
+------------------------
+
+CLASS formats
+
+The MEANS Procedure
+
+Analysis Variable : x 
+ 
+            N
+     v    Obs    N
+------------------
+    -0      1    1
+
+     7      2    2
+
+  1235      1    1
+
+1.23E6      1    1
+------------------
+
+CLASS formats
+
+The MEANS Procedure
+
+   Analysis Variable : x 
+ 
+                      N
+              dt    Obs    N
+----------------------------
+31DEC19:01:00:00      1    1
+
+01JAN20:01:00:00      2    2
+
+15MAR21:01:00:00      2    2
+----------------------------
+
+CLASS formats
+
+The MEANS Procedure
+
+   Analysis Variable : x 
+ 
+                      N
+              dt    Obs    N
+----------------------------
+31DEC19:01:00:00      1    1
+
+01JAN20:01:00:00      2    2
+
+15MAR21:01:00:00      2    2
+----------------------------

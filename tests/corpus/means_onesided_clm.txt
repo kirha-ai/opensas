@@ -1,95 +1,117 @@
-                                       The MEANS Procedure
 
-                              Analysis Variable : x
+                                                        The MEANS Procedure
 
- Lower 95% CL for Mean
-     -----------------
-             1.2051294
-     -----------------
-                                       The MEANS Procedure
+                                                       Analysis Variable : x
 
-                              Analysis Variable : x
+                                                               Lower 95%
+                                                             CL for Mean
+                                                            ------------
+                                                               1.2051294
+                                                            ------------
 
- Upper 95% CL for Mean
-     -----------------
-             5.5948706
-     -----------------
-                                       The MEANS Procedure
+                                                        The MEANS Procedure
 
-                              Analysis Variable : x
+                                                       Analysis Variable : x
 
- Lower 95% CL for Mean Upper 95% CL for Mean
-     ---------------------------------------
-             0.5414748             6.2585252
-     ---------------------------------------
-                                       The MEANS Procedure
+                                                               Upper 95%
+                                                             CL for Mean
+                                                            ------------
+                                                               5.5948706
+                                                            ------------
 
-                              Analysis Variable : x
+                                                        The MEANS Procedure
 
- Lower 95% CL for Mean Upper 95% CL for Mean
-     ---------------------------------------
-             0.5414748             6.2585252
-     ---------------------------------------
-                                       The MEANS Procedure
+                                                       Analysis Variable : x
 
-                              Analysis Variable : x
+                                                       Lower 95%       Upper 95%
+                                                     CL for Mean     CL for Mean
+                                                    ----------------------------
+                                                       0.5414748       6.2585252
+                                                    ----------------------------
 
- Lower 90% CL for Mean
-     -----------------
-             1.8214675
-     -----------------
-                                       The MEANS Procedure
+                                                        The MEANS Procedure
 
-                              Analysis Variable : x
+                                                       Analysis Variable : x
 
-g       N            Mean Upper 95% CL for Mean
------------------------------------------------
-a       3       2.0000000             3.6858545
-b       2       5.5000000            14.9706273
------------------------------------------------
-                                       The MEANS Procedure
+                                                       Lower 95%       Upper 95%
+                                                     CL for Mean     CL for Mean
+                                                    ----------------------------
+                                                       0.5414748       6.2585252
+                                                    ----------------------------
 
-                                       g=a
+                                                        The MEANS Procedure
 
-                              Analysis Variable : x
+                                                       Analysis Variable : x
 
- Lower 95% CL for Mean
-     -----------------
-             0.3141455
-     -----------------
+                                                               Lower 90%
+                                                             CL for Mean
+                                                            ------------
+                                                               1.8214675
+                                                            ------------
 
-                                       g=b
+                                                        The MEANS Procedure
 
-                              Analysis Variable : x
+                                                       Analysis Variable : x
 
- Lower 95% CL for Mean
-     -----------------
-            -3.9706273
-     -----------------
-                                       The MEANS Procedure
+                                                      N                            Upper 95%
+                                        g           Obs    N            Mean     CL for Mean
+                                        ----------------------------------------------------
+                                        a             3    3       2.0000000       3.6858545
 
-                              Analysis Variable : x
+                                        b             2    2       5.5000000      14.9706273
+                                        ----------------------------------------------------
 
- Lower 95% CL for Mean
-     -----------------
-                     .
-     -----------------
-                                       The MEANS Procedure
+--------------------------------------------------------------- g=a ----------------------------------------------------------------
 
-                              Analysis Variable : x
+                                                        The MEANS Procedure
 
-         Std Dev       Std Error         t Value        Pr > |t| Lower 95% CL for Mean Upper 95% CL for Mean
-     -------------------------------------------------------------------------------------------------------
-       2.3021729               .               .               .                     .                     .
-     -------------------------------------------------------------------------------------------------------
-                                       The MEANS Procedure
+                                                       Analysis Variable : x
 
-                              Analysis Variable : x
+                                                               Lower 95%
+                                                             CL for Mean
+                                                            ------------
+                                                               0.3141455
+                                                            ------------
 
-         Std Dev       Std Error
-     ---------------------------
-       2.0591260               .
-     ---------------------------
+
+--------------------------------------------------------------- g=b ----------------------------------------------------------------
+
+                                                       Analysis Variable : x
+
+                                                               Lower 95%
+                                                             CL for Mean
+                                                            ------------
+                                                              -3.9706273
+                                                            ------------
+
+                                                        The MEANS Procedure
+
+                                                       Analysis Variable : x
+
+                                                               Lower 95%
+                                                             CL for Mean
+                                                            ------------
+                                                                       .
+                                                            ------------
+
+                                                        The MEANS Procedure
+
+                                                       Analysis Variable : x
+
+                                                                                  Lower 95%       Upper 95%
+                             Std Dev       Std Error    t Value    Pr > |t|     CL for Mean     CL for Mean
+                        -----------------------------------------------------------------------------------
+                           2.3021729               .        .         .                   .               .
+                        -----------------------------------------------------------------------------------
+
+                                                        The MEANS Procedure
+
+                                                       Analysis Variable : x
+
+                                                         Std Dev       Std Error
+                                                    ----------------------------
+                                                       2.0591260               .
+                                                    ----------------------------
 _TYPE_   _FREQ_        lo
 
      0        5   1.20513

@@ -1,0 +1,27 @@
+A pre _N_=1 s=1 r=0
+A pre _N_=2 s=2 r=1
+A pre _N_=3 s=3 r=3
+A obs n=2
+F obs n=3
+LOOP n=1 x=1
+LOOP n=2 x=2
+LOOP n=3 x=.
+LOOP obs n=3
+HOLD pre _N_=1
+HOLD pre _N_=2
+HOLD pre _N_=3
+HOLD pre _N_=4
+EMPTY pre _N_=1
+EMPTY obs n=0
+END pre _N_=1 e=0
+END post z=1 e=0
+END pre _N_=2 e=0
+END post z=2 e=0
+END pre _N_=3 e=0
+END post z=3 e=1
+END pre _N_=4 e=1
+TWO pre _N_=1
+TWO pre _N_=2
+TWO pre _N_=3
+TWO pre _N_=4
+TWO obs n=3

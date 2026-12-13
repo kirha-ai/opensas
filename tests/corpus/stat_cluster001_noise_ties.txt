@@ -1,0 +1,70 @@
+
+The CLUSTER Procedure
+Average Linkage Cluster Analysis
+
+Root-Mean-Square Distance Between Observations    3.425713
+
+
+                             Cluster History
+  Number
+      of                                                 Norm RMS
+Clusters    ------Clusters Joined-------         Freq    Distance    Tie
+
+      23    OB2             OB8                     2           0    T  
+      22    OB1             OB9                     2           0    T  
+      21    OB5             OB10                    2           0    T  
+      20    OB3             OB15                    2           0    T  
+      19    CL23            OB18                    3           0    T  
+      18    OB14            OB19                    2           0    T  
+      17    OB13            OB20                    2           0    T  
+      16    CL18            OB21                    3           0    T  
+      15    OB11            OB22                    2           0    T  
+      14    OB23            OB24                    2           0       
+      13    CL22            OB6                     3      0.2919    T  
+      12    OB4             OB7                     2      0.2919    T  
+      11    CL19            OB12                    4      0.2919    T  
+      10    CL20            CL14                    4      0.2919       
+       9    CL12            CL17                    4      0.3575       
+       8    CL13            OB17                    4      0.3769       
+       7    CL11            CL16                    7      0.4841    T  
+       6    CL9             OB16                    5      0.5262       
+       5    CL7             CL10                   11       0.589       
+       4    CL8             CL15                    6      0.6018       
+       3    CL4             CL21                    8      0.9308       
+       2    CL5             CL6                    16      1.0309       
+       1    CL3             CL2                    24      1.2146       
+
+The CLUSTER Procedure
+Ward's Minimum Variance Cluster Analysis
+
+Root-Mean-Square Distance Between Observations    3.425713
+
+
+                                    Cluster History
+  Number
+      of                                                 Semipartial
+Clusters    ------Clusters Joined-------         Freq       R-Square    R-Square    Tie
+
+      23    OB2             OB8                     2         0.0000        1.00    T  
+      22    OB1             OB9                     2         0.0000        1.00    T  
+      21    OB5             OB10                    2         0.0000        1.00    T  
+      20    OB3             OB15                    2         0.0000        1.00    T  
+      19    CL23            OB18                    3         0.0000        1.00    T  
+      18    OB14            OB19                    2         0.0000        1.00    T  
+      17    OB13            OB20                    2         0.0000        1.00    T  
+      16    CL18            OB21                    3         0.0000        1.00    T  
+      15    OB11            OB22                    2         0.0000        1.00    T  
+      14    OB23            OB24                    2         0.0000        1.00       
+      13    OB4             OB7                     2         0.0037        .996    T  
+      12    OB6             OB17                    2         0.0037        .993       
+      11    CL15            OB12                    3         0.0049        .988       
+      10    CL20            CL14                    4         0.0074        .980       
+       9    CL22            CL12                    4         0.0093        .971    T  
+       8    CL13            CL17                    4         0.0093        .962       
+       7    CL19            OB16                    4         0.0111        .951       
+       6    CL7             CL16                    7         0.0270        .924       
+       5    CL9             CL11                    7         0.0625        .861       
+       4    CL6             CL10                   11         0.0771        .784       
+       3    CL5             CL21                    9         0.1040        .680       
+       2    CL4             CL8                    15         0.2527        .427       
+       1    CL3             CL2                    24         0.4273        .000       

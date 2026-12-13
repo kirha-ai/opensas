@@ -1,4 +1,7 @@
-grp    val
-
-A       10
-B       20
+  grp         val
+  A            10
+  B            20
+  grp         val
+  ---------------
+  A            10
+  B            20

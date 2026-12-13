@@ -870,6 +870,14 @@ pub const Parser = struct {
                 // a dot — not a valid expression, so reconstruct it as a string.
                 else if (try self.tryInformatSpec()) |spec| {
                     try args.append(self.arena, .{ .str = spec });
+                    if (isPut(name_tok.text) and args.items.len == 2) try self.putAlign(&args);
+                } else if (isPut(name_tok.text) and args.items.len == 1 and self.check(.number) and
+                    self.tokAt(1).tag == .minus and alignKey(self.tokAt(2)) != null and self.tokAt(3).tag == .rparen)
+                {
+                    // `put(x, 7.1 -c)`: a bare w.d spec, not the subtraction 7.1 - c
+                    const num = self.advance();
+                    try args.append(self.arena, .{ .str = num.text });
+                    try self.putAlign(&args);
                 } else {
                     const arg = try self.parseExpr();
                     try args.append(self.arena, arg.*);
@@ -943,6 +951,17 @@ pub const Parser = struct {
             .args = try args.toOwnedSlice(self.arena),
             .qq = qq,
         } });
+    }
+
+    /// PUT(source, format. -L|-C|-R): the alignment modifier rides as a third
+    /// argument (`-L`/`-C`/`-R`) that the PUT function applies to its
+    /// formatted field. Consumes `- L` when the cursor is at one.
+    fn putAlign(self: *Parser, args: *std.ArrayList(ast.Expr)) Error!void {
+        if (!self.check(.minus)) return;
+        const m = alignKey(self.tokAt(1)) orelse return;
+        _ = self.advance();
+        _ = self.advance();
+        try args.append(self.arena, .{ .str = m });
     }
 
     /// If the cursor is at an informat spec — `[$] NAME (. | .digits)`, e.g.
@@ -1054,6 +1073,21 @@ fn isBoundFn(name: []const u8) bool {
     return std.ascii.eqlIgnoreCase(name, "dim") or
         std.ascii.eqlIgnoreCase(name, "hbound") or
         std.ascii.eqlIgnoreCase(name, "lbound");
+}
+
+fn isPut(name: []const u8) bool {
+    return std.ascii.eqlIgnoreCase(name, "put");
+}
+
+/// `L`/`C`/`R` after a PUT format's `-`, as the third-argument marker.
+fn alignKey(t: Token) ?[]const u8 {
+    if (t.tag != .name or t.text.len != 1) return null;
+    return switch (std.ascii.toUpper(t.text[0])) {
+        'L' => "-L",
+        'C' => "-C",
+        'R' => "-R",
+        else => null,
+    };
 }
 
 /// The INPUT family, whose informat argument accepts the `?`/`??`

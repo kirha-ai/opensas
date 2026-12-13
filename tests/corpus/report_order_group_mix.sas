@@ -1,10 +1,8 @@
-/* BUG-reportordergroupmix: PROC REPORT with an ORDER-usage var mixed with a
-   GROUP-usage var. The ORDER col (region) joins the GROUP key, so each distinct
-   (region, prod) is one summarized row: sales SUMmed per group, rows ordered by
-   region (ORDER), then prod (GROUP). Repeated ORDER values blank in the listing.
-   Before the fix the key was GROUP-only, collapsing across regions (both rows
-   labelled the first region, West silently dropped). Hand-verified sums:
-   East/A 3+2=5, East/B 5+6=11, West/A 10+4=14, West/B 7+1=8. */
+/* BUG-reportordergroupmix, corrected: PROC REPORT with an ORDER-usage var
+   (region) and a GROUP-usage var (prod). SAS 9.4 does not create groups when
+   a report has an ORDER column: prod acts as an ORDER variable, so every
+   observation is its own row, ordered by region then prod, repeated values
+   blank (SAS 9.4 run of this program). */
 data d;
   input region $ prod $ sales;
   datalines;

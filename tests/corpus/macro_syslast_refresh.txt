@@ -17,6 +17,9 @@ x
 
 1
 2
+print creates nothing
 P1 after-print [WORK.NEWBASE] [2]
+print creates nothing
 T1 [WORK.MIXEDCASE] [3]
+print creates nothing
 E1 before-fail [WORK.MARKER] [1]

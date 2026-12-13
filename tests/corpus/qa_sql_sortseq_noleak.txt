@@ -1,10 +1,10 @@
 UNION keeps apple and APPLE as separate rows
 name
 ------
-Zebra
 apple
-Banana
 APPLE
+Banana
+Zebra
 subquery IN stays byte-exact: only the two lowercase apple rows
 name   v
 --------

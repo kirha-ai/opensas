@@ -1,0 +1,28 @@
+Obs   FMTNAME   START              END                LABEL    TYPE
+
+  1   AGEF                     1                  5   low      N
+  2   AGEF                     6   HIGH               high     N
+  3   SEXF      F                  F                  Female   C
+  4   SEXF      M                  M                  Male     C
+Obs   FMTNAME   START   END   LABEL   TYPE
+
+  1   AGX       1       1     one     N
+  2   BMI       1       1     x       N
+Obs   FMTNAME   START   END                LABEL   TYPE
+
+  1   AGEF      1                      5   low     N
+  2   AGEF      6       HIGH               high    N
+  3   AGX       1                      1   one     N
+Obs   FMTNAME   START              END                LABEL   TYPE   HLO   SEXCL   EEXCL
+
+  1   AA                       1                  1   one     N            N       N
+  2   AA                       2                  2   two     N            N       N
+  3   PP        LOW                HIGH               009.9   P      LH    N       N
+  4   ZZ        LOW                               0   neg     N      L     N       Y
+  5   ZZ                       1                  4   small   N            N       N
+  6   ZZ                       5                  5   five    N            N       N
+  7   ZZ        **OTHER**          **OTHER**          oth     N      O     N       N
+  8   AA        a                  a                  A       C            N       N
+  9   AA        b                  b                  B       C            N       N
+ 10   AA        **OTHER**          **OTHER**          O       C      O     N       N
+numeric START is right-aligned

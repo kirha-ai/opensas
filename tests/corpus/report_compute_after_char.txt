@@ -1,8 +1,7 @@
-Group     Label    Points
-
-G1        Alpha        10
-          Gamma         5
-G1        Sub          15
-G2        Beta         25
-G2        Sub          25
-TOTAL-lo               40
+  Group     Label            Points
+  G1        Alpha                10
+            Gamma                 5
+  G1        Sub                  15
+  G2        Beta                 25
+  G2        Sub                  25
+  TOTAL-lo                       40

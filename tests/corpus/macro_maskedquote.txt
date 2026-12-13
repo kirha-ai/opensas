@@ -1,0 +1,3 @@
+A v=abc
+B v='def
+D syserr=1012

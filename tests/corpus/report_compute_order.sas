@@ -2,7 +2,8 @@
    COLUMN order (left-to-right in the COLUMN statement), NOT source-text order.
    Here the block for `d` is written BEFORE the block for `c` it depends on;
    because column c precedes d, c must still be computed first so d = (a+b)*2,
-   never missing. Pins the column-order eval fix. */
+   never missing. a and b are DISPLAY columns (a bare analysis column would be
+   missing inside a block). Pins the column-order eval fix. */
 data t;
   input a b;
   datalines;
@@ -13,6 +14,8 @@ run;
 
 proc report data=t nowd;
   column a b c d;
+  define a / display;
+  define b / display;
   define c / computed;
   define d / computed;
   compute d;

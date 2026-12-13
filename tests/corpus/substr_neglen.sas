@@ -3,12 +3,12 @@
    the REMAINDER from the position to the end (NOT ""). Ref: SAS 9.4 Functions
    Reference, SUBSTRN comparison table (p.1535, "length nonpositive" row).
    Also covers the pos<1 + neg-length combo: the invalid position wins and the
-   whole remainder is returned consistently. */
+   value is blank (BUG-substrpadded). */
 data _null_;
   a = substr('hello', 2, -1);   /* neg length: remainder from pos 2 -> ello  */
   b = substr('hello', 2, 0);    /* zero length: remainder from pos 2 -> ello  */
   c = substr('hello', 3, -5);   /* neg length: remainder from pos 3 -> llo    */
-  d = substr('hello', 0, -1);   /* pos<1 AND neg length: whole remainder -> hello */
+  d = substr('hello', 0, -1);   /* pos<1 AND neg length: blank */
   e = substr('hello', 2, 3);    /* positive length unchanged            -> ell  */
   put "a=[" a "]";
   put "b=[" b "]";

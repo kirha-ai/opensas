@@ -1,0 +1,61 @@
+single default x3
+within 1e-12 x3
+beyond 1e-12 .3
+putn x3
+fuzz=0 .3
+lvl 2.1 B
+lvl 2.2 B
+lvl 2.25 2
+pair 1.1 A
+oct 1.55 F
+oct 1.7 F
+oct 1.9 H
+exa 0.3 0
+exa 0.1+0.2 a
+exb 1 b
+exb 1+1e-13 a
+exc 1 1
+exc 0.95 in
+exc 2.05 in
+opn lo
+opn hi
+oth x3
+big 1000000
+zer zero
+neg 1
+chr b
+pz 2.15 2.1
+Obs   i    x
+
+  1   1   .1
+  2   2   .2
+  3   3   x3
+                      The FREQ Procedure
+
+              x        Frequency     Percent
+              ---------------------------------
+              .1             1       33.33
+              .2             1       33.33
+              x3             1       33.33
+Obs   FMTNAME   START              END                LABEL         FUZZ   TYPE
+
+  1   DEC                    0.3                0.3   x3       1.000E-12   N
+  2   DECZ                   0.3                0.3   x3       0.000E+00   N
+  3   LVL                      1                  1   A        2.000E-01   N
+  4   LVL                      2                  2   B        2.000E-01   N
+  5   LVL                      3                  3   C        2.000E-01   N
+  6   PZ                       1                  2   9.9      2.000E-01   P
+  7   PZ                       3                  4   99.99    2.000E-01   P
+  8   CHR       a                  a                  x        1.000E+00   C
+cfz 2.15 B
+cfz 1.21 1
+cfm x3
+cfn .3
+Obs   FMTNAME   START   LABEL         FUZZ
+
+  1   CFM       0.3     x3       1.000E-12
+  2   CFN       0.3     x3       0.000E+00
+  3   CFZ         1     A        2.000E-01
+  4   CFZ         2     B        2.000E-01
+reread lvl 2.1 B
+reread decz .3
