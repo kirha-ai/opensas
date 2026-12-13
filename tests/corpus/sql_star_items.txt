@@ -1,0 +1,42 @@
+remerge by group
+subj  term    sev  n
+--------------------
+s1    head      1  2
+s3    head      3  2
+s2    nausea    2  1
+s4    rash      1  1
+star after an aggregate
+n  subj  term    sev
+--------------------
+4  s1    head      1
+4  s2    nausea    2
+4  s3    head      3
+4  s4    rash      1
+star with only the group column
+term    n
+---------
+head    2
+nausea  1
+rash    1
+join
+id   x  id    y    z
+--------------------
+ 2  20   2  200  220
+ 3  30   3  300  330
+create from a join keeps one column per name
+id   x    y
+-----------
+ 3  30  300
+ 2  20  200
+create from a join keeps one column per name
+id   x    y    z
+----------------
+ 2  20  200  220
+ 3  30  300  330
+create from a join keeps one column per name
+subj  term    sev
+-----------------
+s1    head      1
+s2    nausea    2
+id=3 x=30 y=300
+id=2 x=20 y=200

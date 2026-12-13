@@ -1525,7 +1525,8 @@ fn runCreate(arena: std.mem.Allocator, lib: *Library, diags: *diag.Diagnostics, 
     }
     if (atKw(stmt, i, "as")) {
         i += 1;
-        const res = applyOutobs((try execSelect(arena, lib, diags, stmt[i..])) orelse return); // OUTOBS= caps written rows (F2)
+        var res = applyOutobs((try execSelect(arena, lib, diags, stmt[i..])) orelse return); // OUTOBS= caps written rows (F2)
+        try dropDuplicateCols(arena, diags, name, &res);
         const ds = try arena.create(Dataset);
         ds.* = Dataset.init(arena, name);
         try addResultCols(diags, ds, res.cols); // GH#49: carry attached formats
@@ -1575,6 +1576,34 @@ fn runCreate(arena: std.mem.Allocator, lib: *Library, diags: *diag.Diagnostics, 
         return;
     }
     unsupported("PROC SQL: unsupported CREATE TABLE");
+}
+
+/// A table holds one column per name. A query may list a name twice (`*` over
+/// joined tables, `*` with one of its columns again): the first column is kept
+/// and each later one is dropped with a WARNING.
+fn dropDuplicateCols(arena: std.mem.Allocator, diags: *diag.Diagnostics, table: []const u8, res: *Result) !void {
+    var keep: std.ArrayList(usize) = .empty;
+    for (res.cols, 0..) |c, k| {
+        const dup = for (keep.items) |j| {
+            if (eqi(res.cols[j].name, c.name)) break true;
+        } else false;
+        if (!dup) {
+            try keep.append(arena, k);
+            continue;
+        }
+        const upper = try std.ascii.allocUpperString(arena, table);
+        const libref: []const u8 = if (std.mem.indexOfScalar(u8, upper, '.') == null) "WORK." else "";
+        try diags.warnStatus(0, "Variable {s} already exists on file {s}{s}.", .{ c.name, libref, upper });
+    }
+    if (keep.items.len == res.cols.len) return;
+    const cols = try arena.alloc(OutCol, keep.items.len);
+    for (keep.items, cols) |k, *c| c.* = res.cols[k];
+    for (res.rows) |*row| {
+        const cells = try arena.alloc(Value, keep.items.len);
+        for (keep.items, cells) |k, *v| v.* = row.*[k];
+        row.* = cells;
+    }
+    res.cols = cols;
 }
 
 /// A table-level constraint clause with an OPTIONAL `constraint <name>` prefix —
@@ -2487,7 +2516,9 @@ fn parseQuery(arena: std.mem.Allocator, toks: []const Token) !Query {
         i += 1;
     }
 
-    if (atTag(toks, i, .star)) {
+    // `q.star` is a `*` that is the whole select list. A `*` followed by further
+    // items is one item among them, expanded with the rest at exec time.
+    if (atTag(toks, i, .star) and (atKw(toks, i + 1, "from") or atKw(toks, i + 1, "into"))) {
         q.star = true;
         i += 1;
     } else {
@@ -3999,6 +4030,16 @@ fn execQuery(arena: std.mem.Allocator, lib: *Library, diags: *diag.Diagnostics, 
         res.rows = try dedupRows(arena, res.rows);
         if (q.order.len == 0) sortRowsAscending(res.rows); // an ORDER BY already fixed the order
     } else res.sort = try querySort(arena, lib, ds, q, res, has_agg);
+    // `select *` over a join copies the working set's `table.column` names;
+    // the result's columns are named by the column alone.
+    if (q.star and q.joins.len > 0) {
+        for (res.cols) |*c| c.name = unqualify(c.name);
+        if (res.sort) |*sort| {
+            const keys = try arena.dupe(SortedKey, sort.keys);
+            for (keys) |*k| k.name = unqualify(k.name);
+            sort.keys = keys;
+        }
+    }
     return res;
 }
 
@@ -7238,6 +7279,17 @@ const OrderSrc = struct {
     }
 };
 
+/// The output column an ORDER BY name refers to. The columns of `select *` over
+/// a join are still named `table.column` at sort time, so a bare name matches
+/// the column part.
+fn orderOutCol(cols: []const OutCol, name: []const u8) ?usize {
+    for (cols, 0..) |c, i| if (eqi(c.name, name)) return i;
+    const bare = unqualify(name);
+    for (cols, 0..) |c, i|
+        if (eqi(c.name, bare) or (bare.len == name.len and eqi(unqualify(c.name), name))) return i;
+    return null;
+}
+
 /// `precomp`, when given, is the sort-key vector per row (aligned with res.rows) —
 /// used by the grouped path so a CASE containing an aggregate resolves over its
 /// group (BUG-ordercaseagg), which orderRows can't do from the output row alone.
@@ -7265,9 +7317,7 @@ fn orderRows(arena: std.mem.Allocator, diags: *diag.Diagnostics, res: *Result, o
             }
             continue;
         };
-        for (res.cols) |c| {
-            if (eqi(c.name, unqualify(o.col))) break;
-        } else {
+        if (orderOutCol(res.cols, o.col) == null) {
             if (src) |s| if (resolveCol(s.ds, o.col)) |j| {
                 src_col[oi] = j;
                 if (!noted) {
@@ -7306,7 +7356,7 @@ fn orderRows(arena: std.mem.Allocator, diags: *diag.Diagnostics, res: *Result, o
                     (if (ci < row.len) row[ci] else Value.missing)
                 else nm: {
                     if (src_col[oi]) |j| break :nm src.?.value(ri, j);
-                    for (res.cols, 0..) |c, ci| if (eqi(c.name, unqualify(o.col))) break :nm row[ci];
+                    if (orderOutCol(res.cols, o.col)) |ci| break :nm row[ci];
                     break :nm Value.missing; // unreachable — named keys pre-validated above
                 };
             }
