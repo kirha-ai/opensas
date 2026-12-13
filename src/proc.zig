@@ -451,8 +451,8 @@ pub fn runSort(cx: ProcCtx, toks: []const Token) diag.Error!void {
     // 0-obs input anymore (NOTE-sort0obsvalidation). Exception: a truly SCHEMALESS
     // empty dataset (0 rows AND 0 columns — e.g. a `set` of an absent table
     // produced no rows and no columns) has no columns to check a BY var against,
-    // so it stays tolerant (SORT-emptytol). A 0-obs input WITH a schema falls
-    // through to BY parsing/validation, then returns before the no-op sort.
+    // so it stays tolerant (SORT-emptytol). A 0-obs input WITH a schema goes
+    // through BY parsing/validation like any other.
     if (target.rows.items.len == 0 and target.columns.items.len == 0) return;
 
     // ── the `by` statement:  by [descending] name … ;  — find it past the header,
@@ -548,9 +548,8 @@ pub fn runSort(cx: ProcCtx, toks: []const Token) diag.Error!void {
     }
     target.sortseq_linguistic = linguistic;
 
-    // BY validated. A 0-observation (with-schema) input sorts to itself — nothing
-    // to reorder — so return before the no-op sort/dedup (NOTE-sort0obsvalidation).
-    if (target.rows.items.len == 0) return;
+    // A 0-observation input goes through the rest too: SAS still creates DUPOUT=,
+    // records the sort order and applies the OUT= options.
 
     // every sort key indexes a real column of the target (indexOf guaranteed it);
     // sortRows reads row[key.idx] on each row, so an out-of-range key = wrong sort.
