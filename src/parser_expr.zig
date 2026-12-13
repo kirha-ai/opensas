@@ -871,13 +871,12 @@ pub const Parser = struct {
                 else if (try self.tryInformatSpec()) |spec| {
                     try args.append(self.arena, .{ .str = spec });
                     if (isPut(name_tok.text) and args.items.len == 2) try self.putAlign(&args);
-                } else if (isPut(name_tok.text) and args.items.len == 1 and self.check(.number) and
-                    self.tokAt(1).tag == .minus and alignKey(self.tokAt(2)) != null and self.tokAt(3).tag == .rparen)
-                {
-                    // `put(x, 7.1 -c)`: a bare w.d spec, not the subtraction 7.1 - c
+                } else if (args.items.len == 1 and self.isBareSpec(name_tok.text)) {
+                    // A bare `w.d` in the format/informat slot is a spec, not a
+                    // number: keep its text, so the d of `32.10` stays 10.
                     const num = self.advance();
                     try args.append(self.arena, .{ .str = num.text });
-                    try self.putAlign(&args);
+                    if (isPut(name_tok.text)) try self.putAlign(&args);
                 } else {
                     const arg = try self.parseExpr();
                     try args.append(self.arena, arg.*);
@@ -962,6 +961,20 @@ pub const Parser = struct {
         _ = self.advance();
         _ = self.advance();
         try args.append(self.arena, .{ .str = m });
+    }
+
+    /// Whether the cursor is at a numeric `w.[d]` spec filling the second
+    /// argument of PUT or INPUT: a literal with a decimal point that ends the
+    /// argument, or (PUT only) is followed by the `-L`/`-C`/`-R` modifier, so
+    /// `put(x, 7.1 -c)` is not the subtraction 7.1 - c.
+    fn isBareSpec(self: *Parser, func: []const u8) bool {
+        if (!isPut(func) and !std.ascii.eqlIgnoreCase(func, "input")) return false;
+        if (!self.check(.number) or std.mem.indexOfScalar(u8, self.peek().text, '.') == null) return false;
+        return switch (self.tokAt(1).tag) {
+            .rparen, .comma => true,
+            .minus => isPut(func) and alignKey(self.tokAt(2)) != null and self.tokAt(3).tag == .rparen,
+            else => false,
+        };
     }
 
     /// If the cursor is at an informat spec — `[$] NAME (. | .digits)`, e.g.
