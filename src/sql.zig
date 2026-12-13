@@ -366,7 +366,7 @@ fn sqlOperandLen(cx: *LenCtx, toks_in: []const Token) ?usize {
         .runtime => if (cat_family) return 200,
     };
     if (eqi(fname, "tranwrd")) return 200;
-    if (isOneOf(fname, &.{ "substr", "substrn", "upcase", "lowcase", "strip", "trim", "trimn", "left", "right", "compress", "translate", "propcase", "reverse", "compbl", "scan" }))
+    if (isOneOf(fname, &.{ "substr", "substrn", "upcase", "lowcase", "strip", "trim", "trimn", "left", "right", "compress", "translate", "propcase", "reverse", "compbl", "scan", "scanq" }))
         return sqlExprLen(cx, args[0..first_end]);
     if (eqi(fname, "coalesce")) {
         var best: usize = 0;
@@ -417,7 +417,7 @@ fn sqlOperandLen(cx: *LenCtx, toks_in: []const Token) ?usize {
 }
 
 /// Calls SAS folds on constant arguments, apart from the CAT family.
-const sql_folded = [_][]const u8{ "substr", "strip", "trim", "compress", "scan", "compbl", "repeat", "coalescec", "byte" };
+const sql_folded = [_][]const u8{ "substr", "strip", "trim", "compress", "scan", "scanq", "compbl", "repeat", "coalescec", "byte" };
 
 fn isOneOf(name: []const u8, list: []const []const u8) bool {
     for (list) |x| if (eqi(name, x)) return true;

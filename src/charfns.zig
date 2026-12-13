@@ -827,20 +827,16 @@ pub fn dispatch(ev: *eval.Evaluator, name: []const u8, args: []const Value) eval
     }
     if (eqi(name, "countw")) {
         // COUNTW(string <, chars> <, modifiers>): word count over the shared
-        // default delimiter set (BUG-scandelim). Class adders + k/i/t honored
-        // (BUG-scanmodifiers); `m` counts the empty words too.
+        // default delimiter set; see wordSpec for the modifiers.
         if (args.len < 1 or args.len > 3) return badArity(ev, name, "1 to 3", args.len);
         var s = try toStr(ev, args[0]);
         const list = if (args.len >= 2) try toStr(ev, args[1]) else word_delims;
         const mods = if (args.len >= 3) try toStr(ev, args[2]) else "";
         const spec = (try wordSpec(ev, name, list, mods)) orelse return Value.missing;
-        if (spec.word_number) { // `e` is FINDW-only
-            ev.diags.report(.err, 0, "{s}() modifier 'e' is not supported yet", .{name}) catch {};
-            return Value.missing;
-        }
         if (spec.trim) s = std.mem.trimEnd(u8, s, " ");
-        if (s.len == 0) return numVal(0);
-        const toks = try wordTokens(ev.arena, s, &spec.set, spec.keep_empty);
+        // `m` counts the one empty word of an empty string.
+        if (s.len == 0 and !spec.keep_empty) return numVal(0);
+        const toks = try wordTokens(ev.arena, s, &spec, spec.backward);
         return numVal(@floatFromInt(toks.items.len));
     }
     if (eqi(name, "indexc")) {
@@ -970,10 +966,6 @@ pub fn dispatch(ev: *eval.Evaluator, name: []const u8, args: []const Value) eval
             },
         };
         const spec = (try wordSpec(ev, name, list, mods)) orelse return Value.missing;
-        if (spec.keep_empty) { // `m` is SCAN/COUNTW-only
-            ev.diags.report(.err, 0, "{s}() modifier 'm' is not supported yet", .{name}) catch {};
-            return Value.missing;
-        }
         if (spec.trim) {
             s = std.mem.trimEnd(u8, s, " ");
             w = std.mem.trimEnd(u8, w, " ");
@@ -1179,6 +1171,7 @@ pub fn dispatch(ev: *eval.Evaluator, name: []const u8, args: []const Value) eval
         return numVal(1);
     }
     if (eqi(name, "scan")) return try scan(ev, name, args);
+    if (eqi(name, "scanq")) return try fns.scanq(ev, name, args);
     if (eqi(name, "find")) return try find(ev, name, args);
     if (eqi(name, "tranwrd")) return try tranwrd(ev, name, args);
 

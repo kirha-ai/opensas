@@ -88,7 +88,7 @@ fn isCallRoutine(name: []const u8) bool {
         "prxfree",   "prxnext",      "prxposn",       "prxsubstr",           "ranbin",
         "rancau",    "rancomb",      "ranexp",        "rangam",  "rannor",   "ranperk",
         "ranperm",   "ranpoi",       "rantbl",        "rantri",  "ranuni",   "scan",
-        "set",       "sleep",        "softmax",       "sort",    "sortc",    "sortn",
+        "scanq",     "set",       "sleep",        "softmax",       "sort",    "sortc",    "sortn",
         "stdize",    "stream",       "streaminit",    "streamrewind",        "symput",
         "symputx",   "system",       "tanh",          "tso",     "vname",    "vnext",
         "wto",
@@ -2631,7 +2631,7 @@ pub const Executor = struct {
                 return if (l + r <= pdv_mod.max_char_len) l + r else null;
             },
             .call => |c| {
-                inline for (.{ "substr", "substrn", "ksubstr", "ksubstrb", "upcase", "lowcase", "strip", "trim", "left", "compress", "translate", "propcase", "reverse", "compbl", "scan" }) |f|
+                inline for (.{ "substr", "substrn", "ksubstr", "ksubstrb", "upcase", "lowcase", "strip", "trim", "left", "compress", "translate", "propcase", "reverse", "compbl", "scan", "scanq" }) |f|
                     if (eqi(c.name, f)) return if (c.args.len > 0) self.exprDescLen(&c.args[0]) else null;
                 inline for (.{ "cat", "cats", "catt", "catx", "tranwrd", "repeat", "ifc", "coalescec", "quote", "vvalue", "vvaluex" }) |f|
                     if (eqi(c.name, f)) return 200;
@@ -2909,7 +2909,7 @@ pub const Executor = struct {
     /// args[i] is written, not read). Used only by collectCallOutArgs.
     fn callOutArgMask(name: []const u8, argc: usize) u32 {
         if (eqi(name, "missing")) return 0xffff_ffff; // every variable arg is set to missing
-        if (eqi(name, "scan") or eqi(name, "prxposn") or eqi(name, "prxsubstr")) return 0b1100; // position, length
+        if (eqi(name, "scan") or eqi(name, "scanq") or eqi(name, "prxposn") or eqi(name, "prxsubstr")) return 0b1100; // position, length
         if (eqi(name, "prxnext")) return 0b11_0000; // position, length (start/stop are reads)
         if (eqi(name, "prxchange")) return 0b1_1000; // new-string, result-length
         // BUG-calloutuninit: cats/catt result is arg 0; catx/vname result is arg 1
@@ -6596,7 +6596,7 @@ pub const Executor = struct {
         }
         // ── SCL / utility CALL routines that update their argument variables ──
         if (eqi(c.name, "sortn") or eqi(c.name, "sortc")) return self.callSort(c, eqi(c.name, "sortc"));
-        if (eqi(c.name, "scan")) return self.callScan(c);
+        if (eqi(c.name, "scan") or eqi(c.name, "scanq")) return self.callScan(c, eqi(c.name, "scanq"));
         if (eqi(c.name, "cats") or eqi(c.name, "catt")) return self.callCats(c, eqi(c.name, "cats"));
         if (eqi(c.name, "catx")) return self.callCatx(c);
         if (eqi(c.name, "label")) { // CALL LABEL(dsid, var-num, out) → out = the variable's label
@@ -7112,37 +7112,39 @@ pub const Executor = struct {
         }
     }
 
-    /// CALL SCAN(string, n, position, length [, delims [, modifiers]]): set
-    /// `position` (1-based) and `length` of the n-th word (0/0 if none).
-    /// Routes through the SAME word machinery as the SCAN function (BUG-callscanstale)
-    /// so CALL SCAN and SCAN() agree on the default delimiter set and honor the
-    /// m/k/i/t modifiers; unsupported modifiers (q/r/…) fail loud via wordSpec.
-    fn callScan(self: *Executor, c: ast.Call) Error!void {
+    /// CALL SCAN(string, n, position, length [, delims [, modifiers]]) and CALL
+    /// SCANQ(string, n, position, length [, delims]): set `position` (1-based)
+    /// and `length` of the n-th word (0/0 if none). Same word machinery as the
+    /// SCAN function; `r` moves past blanks but keeps quotation marks.
+    fn callScan(self: *Executor, c: ast.Call, scanq: bool) Error!void {
         if (c.args.len < 4) return;
+        if (scanq and c.args.len > 5) {
+            diag.markGap();
+            try self.diags.report(.err, 0, "CALL SCANQ with a sixth argument is not supported yet", .{});
+            return;
+        }
         const s0 = try self.callArgStr(c.args[0]);
         const nf = toF64(try self.ev.eval(&c.args[1]));
         var pos: f64 = 0;
         var len: f64 = 0;
-        if (!std.math.isNan(nf)) {
-            const list = if (c.args.len >= 5) try self.callArgStr(c.args[4]) else fns.word_delims;
-            const mods = if (c.args.len >= 6) try self.callArgStr(c.args[5]) else "";
-            if (try fns.wordSpec(self.ev, "SCAN", list, mods)) |spec| {
+        if (!std.math.isNan(nf) and @abs(nf) < 1e15) {
+            const default: []const u8 = if (scanq) fns.scanq_delims else fns.word_delims;
+            const list = if (c.args.len >= 5) try self.callArgStr(c.args[4]) else default;
+            const mods = if (scanq) "q" else if (c.args.len >= 6) try self.callArgStr(c.args[5]) else "";
+            // null → a gap, already reported; leave 0/0
+            if (try fns.wordSpec(self.ev, if (scanq) "SCANQ" else "SCAN", list, mods)) |spec| {
                 const s = if (spec.trim) std.mem.trimEnd(u8, s0, " ") else s0;
-                const toks = try fns.wordTokens(self.arena, s, &spec.set, spec.keep_empty);
-                const count = toks.items.len;
                 const n: i64 = @intFromFloat(@trunc(nf));
-                if (count > 0 and n != 0) {
-                    const idx: ?usize = if (n > 0) @intCast(n - 1) else blk: {
-                        const fe = @as(i64, @intCast(count)) + n; // n<0 counts from the right
-                        break :blk if (fe < 0) null else @as(usize, @intCast(fe));
-                    };
-                    if (idx) |ix| if (ix < count) {
-                        const w = toks.items[ix];
-                        pos = @floatFromInt(@intFromPtr(w.ptr) - @intFromPtr(s.ptr) + 1);
-                        len = @floatFromInt(w.len);
-                    };
+                if (try fns.nthWord(self.arena, s, &spec, n)) |word| {
+                    var w = word;
+                    if (spec.strip) {
+                        const t2 = std.mem.trim(u8, w, " ");
+                        w = if (t2.len == 0) w[0..0] else t2;
+                    }
+                    pos = @floatFromInt(@intFromPtr(w.ptr) - @intFromPtr(s.ptr) + 1);
+                    len = @floatFromInt(w.len);
                 }
-            } // wordSpec null → unsupported modifier already reported (D-002); leave 0/0
+            }
         }
         if (c.args[2] == .variable) try self.pdv.set(c.args[2].variable, .{ .num = pos });
         if (c.args[3] == .variable) try self.pdv.set(c.args[3].variable, .{ .num = len });
@@ -10419,7 +10421,7 @@ const char_fns = [_][]const u8{
     "ksubstr",   "ksubstrb",
     "right",     "strip",     "upcase",  "lowcase",  "propcase",  "compress",
     "compbl",    "cat",       "cats",    "catt",     "catx",      "catq",
-    "scan",      "translate", "tranwrd", "transtrn", "repeat",    "reverse",
+    "scan",      "scanq",     "translate", "tranwrd", "transtrn", "repeat",    "reverse",
     "quote",     "dequote",   "byte",    "char",     "coalescec", "ifc",
     "choosec",   "symget",    "resolve", "vname",    "vtype",     "vformat",
     "vinformat", "vlabel",
@@ -12194,10 +12196,12 @@ test "BUG-callscanstale: CALL SCAN routes through the SCAN machinery — modifie
     try t.expectEqual(@as(f64, 3), f.pdv.get("pos").?.num);
     try t.expectEqual(@as(f64, 1), f.pdv.get("len").?.num);
 
-    // unsupported modifier (q) fails LOUD via wordSpec (D-002), not silent.
-    const qm = [_]ast.Expr{ .{ .str = "a b c" }, .{ .num = 1 }, .{ .variable = "pos" }, .{ .variable = "len" }, .{ .str = " " }, .{ .str = "q" } };
+    // q: the delimiter inside the quotes does not split, and the quotes count.
+    const qm = [_]ast.Expr{ .{ .str = "a,\"b,c\",d" }, .{ .num = 2 }, .{ .variable = "pos" }, .{ .variable = "len" }, .{ .str = "," }, .{ .str = "qr" } };
     _ = try x.runStmt(&.{ .call_ = .{ .name = "scan", .args = &qm } });
-    try t.expect(f.diags.hasErrors());
+    try t.expectEqual(@as(f64, 3), f.pdv.get("pos").?.num);
+    try t.expectEqual(@as(f64, 5), f.pdv.get("len").?.num);
+    try t.expect(!f.diags.hasErrors());
 }
 
 test "BUG-callstdizemethod: CALL STDIZE honors METHOD=RANGE and fails LOUD on any unimplemented method" {

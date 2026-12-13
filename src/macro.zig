@@ -3530,7 +3530,11 @@ fn macroFn(st: *State, src: []const u8, from: usize, out: *std.ArrayList(u8), ki
         if (ni < args.items.len and args.items[ni].len > 0)
             args.items[ni] = std.fmt.allocPrint(st.a, "{d}", .{evalInt(st, args.items[ni]) catch continue}) catch continue;
     }
-    const res = try computeMacroFn(st.a, kind, args.items);
+    // %SCAN with a modifier argument follows the SCAN function's rules.
+    const res = if (kind == .scan and args.items.len >= 4)
+        try sysfuncDispatch(st.a, "scan", args.items, st.diags)
+    else
+        try computeMacroFn(st.a, kind, args.items);
     // The Q-form quotes its RESULT — mask every &/% AND comma, the same rule
     // %QSYSFUNC uses (maskTriggers, not the old maskAmps): now that the args are
     // unmasked above, re-masking only '&' would let a quoted comma escape the Q
@@ -4524,7 +4528,10 @@ fn computeSysfunc(a: std.mem.Allocator, fname: []const u8, args: []const []const
     if (eqi(fname, "lowcase")) return computeMacroFn(a, .lowcase, args);
     if (eqi(fname, "substr")) return computeMacroFn(a, .substr, args);
     if (eqi(fname, "index")) return computeMacroFn(a, .index, args);
-    if (eqi(fname, "scan")) return computeMacroFn(a, .scan, args);
+    if (eqi(fname, "scan")) return if (args.len >= 4)
+        sysfuncDispatch(a, fname, args, diags)
+    else
+        computeMacroFn(a, .scan, args);
     // The argument arrives without its unquoted blanks; a %str-quoted blank
     // counts (SAS: length(%str( ab )) is 4, length(%str( )) of a blank is 1).
     if (eqi(fname, "length")) return std.fmt.allocPrint(a, "{d}", .{@max(s.len, 1)});

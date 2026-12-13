@@ -1,0 +1,25 @@
+q      ["b,c"]
+single ['b,c']
+qr     [b,c]
+r      ["b]
+double [a"b]
+part   ["a"b]
+left   [b",c,d]
+right  [c]
+b+     [c]
+b-     [c]
+mq     ["b,c"]
+h      [b c]
+bad    [a]
+scanq  ["c d",e]
+scanq- [d]
+n1=3 n2=2 n3=3 n4=5 n5=1
+call n=1 p=1 l=1
+call n=2 p=3 l=5
+call n=3 p=9 l=1
+call n=-2 p=3 l=5
+call r p=6 l=3
+call scanq p=3 l=5
+i=1 word=id
+i=2 word=Doe, Jane
+i=3 word=42
