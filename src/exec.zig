@@ -2860,10 +2860,16 @@ pub const Executor = struct {
             // BUG-putpagenote: skip the PUT directive/list pseudo-names
             // (_page_/_all_/_numeric_/_character_) — not PDV reads, no NOTE.
             .put => |items| for (items) |it| switch (it) {
-                .variable => |v| if (specialPutList(v.name) == null and !eqi(v.name, "_page_"))
-                    try self.maybeNoteUninit(v.name, noted),
-                .named => |n| if (specialPutList(n.name) == null and !eqi(n.name, "_page_") and !(n.name.len > 0 and n.name[0] == 3))
-                    try self.maybeNoteUninit(n.name, noted),
+                .variable => |v| {
+                    if (specialPutList(v.name) == null and !eqi(v.name, "_page_"))
+                        try self.maybeNoteUninit(v.name, noted);
+                    if (v.len_var) |len| try self.maybeNoteUninit(len, noted);
+                },
+                .named => |n| {
+                    if (specialPutList(n.name) == null and !eqi(n.name, "_page_") and !(n.name.len > 0 and n.name[0] == 3))
+                        try self.maybeNoteUninit(n.name, noted);
+                    if (n.len_var) |len| try self.maybeNoteUninit(len, noted);
+                },
                 .array_elem => |ae| if (ae.index) |ix| try self.uninitScanExpr(ix, noted),
                 else => {},
             },
@@ -8703,7 +8709,13 @@ pub const Executor = struct {
                         // rendered a fabricated `.` at exit 0.
                         try self.ev.rejectObjectName(v.name);
                         const val = self.pdv.get(v.name) orelse Value.missing;
-                        if (ml.colon) {
+                        if (v.len_var != null and val == .str) {
+                            const text = try self.varyingText(v.name, val.str, ml.fmt.?, v.len_var.?);
+                            if (ml.colon) {
+                                const txt = std.mem.trim(u8, text, " ");
+                                try self.emitPutValue(.{ .str = if (txt.len == 0) " " else txt }, null, .none);
+                            } else if (text.len > 0) try self.emitPutValue(.{ .str = text }, null, .none);
+                        } else if (ml.colon) {
                             // Apply the format, then "All leading and trailing
                             // blanks are deleted" (printed p.298). Emitted as the
                             // resulting TEXT with no further format, so DSD
@@ -8752,6 +8764,7 @@ pub const Executor = struct {
                             // explicit `put x= fmt.` wins; else the variable's attached
                             // FORMAT/ATTRIB format; else default (BUG-putnamedfmt).
                             const pa = peelAlign(n.fmt);
+                            const cut = if (n.len_var != null and val == .str) try self.varyingText(n.name, val.str, pa.fmt.?, n.len_var.?) else null;
                             // BUG-leadingblanks: named output writes the formatted
                             // value with leading and trailing blanks removed. SAS
                             // 9.4, y='   2' in $10: `put y= $char10.;`
@@ -8761,7 +8774,10 @@ pub const Executor = struct {
                             // `-L`/`-R`/`-C` change nothing (`put x= 8. -r '|';`
                             // is `x=5 |`), and a blank value is one blank
                             // (`put e= '|';` is `e=  |`).
-                            try self.emitNamedValue(val, n.name, pa.fmt);
+                            if (cut) |text| {
+                                const txt = std.mem.trim(u8, text, " ");
+                                try self.emitPutValue(.{ .str = if (txt.len == 0) " " else txt }, null, .none);
+                            } else try self.emitNamedValue(val, n.name, pa.fmt);
                         }
                         try self.putWriteSlice(unit.items);
                         need_space = true;
@@ -8771,6 +8787,25 @@ pub const Executor = struct {
             }
         }
         try self.putNewline();
+    }
+
+    /// What `$VARYINGw.` writes for `name`: as many characters as the length
+    /// variable says (truncated to an integer; none when missing or negative),
+    /// blank-padded past the end of the value, and never more than w, which
+    /// defaults to the variable's length.
+    fn varyingText(self: *Executor, name: []const u8, value: []const u8, spec: []const u8, len_var: []const u8) Error![]const u8 {
+        var w = format.parseSpec(spec).w;
+        if (w == 0) {
+            if (self.pdv.indexOf(name)) |vi| w = self.pdv.vars.items[vi].len;
+            if (w == 0) w = value.len;
+        }
+        const n = toF64(self.pdv.get(len_var) orelse Value.missing);
+        const take: usize = if (!(n >= 1)) 0 else if (n >= @as(f64, @floatFromInt(w))) w else @intFromFloat(n);
+        const out = try self.arena.alloc(u8, take);
+        @memset(out, ' ');
+        const copy = @min(take, value.len);
+        @memcpy(out[0..copy], value[0..copy]);
+        return out;
     }
 
     const PutAllKind = enum { all, numeric, character };

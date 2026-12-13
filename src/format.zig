@@ -2183,8 +2183,10 @@ fn applyNest(arena: std.mem.Allocator, v: Value, spec_text: []const u8, depth: u
         // `$UPCASE`/`$LOWCASE`/`$QUOTE`/`$HEX`, and not a defined user format)
         // used to fall through to a plain pad — a silent sink. Fail loud like
         // the numeric tail, then still render the raw pad so output survives.
+        // `$VARYINGw.` with no length variable (PUT(), PUTC, FORMAT) writes
+        // like `$w.`; the PUT statement applies the length itself.
         const known = spec.name.len == 0 or eqi(spec.name, "char") or
-            eqi(spec.name, "upcase") or eqi(spec.name, "lowcase");
+            eqi(spec.name, "upcase") or eqi(spec.name, "lowcase") or eqi(spec.name, "varying");
         if (!known and !isUserFmtName(v, spec)) reportUnknownFormat(spec.name, true);
         // Unmatched user CHAR format with no explicit width → truncate to the
         // format's default width (longest label, GH#63). Built-in `$.`/`$w.`

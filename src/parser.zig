@@ -2206,9 +2206,12 @@ pub const Parser = struct {
                         try elems.append(self.p.arena, .{ .col = n });
                     } else if (g.tag == .eq) {
                         _ = self.p.advance(); // '=' → named output, optional following format
-                        try elems.append(self.p.arena, .{ .fmt = .{ .named = true, .spec = try self.putItemFormat(g, true) } });
+                        const spec = try self.putItemFormat(g, true);
+                        try self.refuseVarying(g, spec);
+                        try elems.append(self.p.arena, .{ .fmt = .{ .named = true, .spec = spec } });
                         has_fmt = true;
                     } else if (try self.putItemFormat(g, false)) |spec| {
+                        try self.refuseVarying(g, spec);
                         try elems.append(self.p.arena, .{ .fmt = .{ .named = false, .spec = spec } });
                         has_fmt = true;
                     } else return self.p.diags.fail(error.ParseError, g.line, "put: unexpected item in group format-list", .{});
@@ -2295,6 +2298,7 @@ pub const Parser = struct {
                                 _ = try self.p.expect(.rbrace, "']' / '}}' after array subscript");
                             const named = self.p.eat(.eq);
                             const fmt = try self.putItemFormat(t, named);
+                            try self.refuseVarying(t, fmt);
                             break :blk .{ .array_elem = .{ .name = t.text, .elements = def.elements, .index = null, .special = def.special, .named = named, .fmt = fmt } };
                         }
                         // Fold an element's (possibly multidimensional) subscript.
@@ -2306,6 +2310,7 @@ pub const Parser = struct {
                         // used to be read as a separate numeric item, so
                         // `put r[i] 8.;` printed `2 8` (SAS: `       2`).
                         const efmt = try self.putItemFormat(t, named);
+                        try self.refuseVarying(t, efmt);
                         break :blk .{ .array_elem = .{ .name = t.text, .elements = r.def.elements, .index = r.index, .special = r.def.special, .named = named, .fmt = efmt } };
                     };
                     // Named output, `put x= fmt.` or `put x= :fmt.`.
@@ -2322,7 +2327,7 @@ pub const Parser = struct {
                             after_column = true;
                             break :blk .{ .named = .{ .name = t.text, .fmt = col.fmt } };
                         }
-                        break :blk .{ .named = .{ .name = t.text, .fmt = try self.putItemFormat(t, true) } };
+                        break :blk .{ .named = try self.putVarying(t, try self.putItemFormat(t, true)) };
                     }
                     // Column output `var <$> start-end <.decimals>` (Statements
                     // ref, PUT Statement: Column): the value fills columns
@@ -2336,7 +2341,8 @@ pub const Parser = struct {
                         after_column = true;
                         break :blk .{ .variable = .{ .name = t.text, .fmt = col.fmt } };
                     }
-                    break :blk .{ .variable = .{ .name = t.text, .fmt = try self.tryModifiedList(t) } };
+                    const v = try self.putVarying(t, try self.tryModifiedList(t));
+                    break :blk .{ .variable = .{ .name = v.name, .fmt = v.fmt, .len_var = v.len_var } };
                 },
                 // A bare NUMERIC literal is a value operand — SAS formats/writes it
                 // (`put 42 best8.;` → "      42", `put 3.14 5.2;` → " 3.14"). The value
@@ -2504,6 +2510,23 @@ pub const Parser = struct {
         else
             try std.fmt.allocPrint(self.p.arena, "{d}.{s}", .{ w, dec orelse "" });
         return .{ .start = start, .fmt = fmt };
+    }
+
+    /// A PUT variable item: `$VARYINGw.` takes the name of the variable that
+    /// holds the length to write (`put s $varying8. n`).
+    fn putVarying(self: *Parser, t: Token, fmt: ?[]const u8) Error!@FieldType(ast.PutItem, "named") {
+        if (!isVaryingSpec(fmt)) return .{ .name = t.text, .fmt = fmt };
+        const tag = self.tokAt(1).tag;
+        if (!self.p.check(.name) or tag == .lparen or tag == .lbrace)
+            return self.p.diags.fail(error.ParseError, t.line, "Variable name containing length expected after $VARYING.", .{});
+        return .{ .name = t.text, .fmt = fmt, .len_var = self.p.advance().text };
+    }
+
+    /// `$VARYINGw.` on an array reference or in a group format list is not
+    /// implemented.
+    fn refuseVarying(self: *Parser, t: Token, fmt: ?[]const u8) Error!void {
+        if (isVaryingSpec(fmt))
+            return failGap(self.p.diags, t.line, "put: $VARYINGw. is supported only after a variable name", .{});
     }
 
     /// The optional `<:> format.` after a PUT variable. Named output (`x=`)
@@ -2980,14 +3003,23 @@ fn eqi(a: []const u8, b: []const u8) bool {
     return std.ascii.eqlIgnoreCase(a, b);
 }
 
+/// Is `fmt` (with its optional `:` marker) `$VARYINGw.`?
+fn isVaryingSpec(fmt: ?[]const u8) bool {
+    var f = fmt orelse return false;
+    if (f.len > 0 and f[0] == ':') f = f[1..];
+    if (!std.ascii.startsWithIgnoreCase(f, "$varying")) return false;
+    for (f["$varying".len..]) |c| if (!std.ascii.isDigit(c) and c != '.') return false;
+    return true;
+}
+
 /// Prepend a PUT alignment marker byte ('>' right / '<' left) onto a put item's
 /// format so exec can justify the field within its width (GAP-putalign). Only
 /// value-bearing items (`variable`/`named`) carry a format; alignment on anything
 /// else (a literal, `/`, `@n`) has no field to justify → false (caller fails loud).
 fn attachAlign(arena: std.mem.Allocator, item: *ast.PutItem, marker: u8) Error!bool {
     const slot: *?[]const u8 = switch (item.*) {
-        .variable => |*v| &v.fmt,
-        .named => |*n| &n.fmt,
+        .variable => |*v| if (v.len_var == null) &v.fmt else return false,
+        .named => |*n| if (n.len_var == null) &n.fmt else return false,
         .array_elem => |*e| &e.fmt,
         else => return false,
     };
