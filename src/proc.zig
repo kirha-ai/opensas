@@ -7873,7 +7873,7 @@ pub fn runStandard(cx: ProcCtx, toks: []const Token) diag.Error!void {
 /// A numeric is stored in 8 bytes. A character's length is its declared length
 /// when a `$w.` character format pins it (the only place the declared length
 /// survives on the dataset — BUG-contentsmeta); otherwise the widest value seen.
-fn contentsLen(ds: *Dataset, ci: usize, is_num: bool) usize {
+pub fn contentsLen(ds: *Dataset, ci: usize, is_num: bool) usize {
     // a declared numeric LENGTH<8 (3..7) reaches the descriptor as col.len (GH#59
     // NUMLEN-meta); no declared len → the full 8-byte double.
     if (is_num) {

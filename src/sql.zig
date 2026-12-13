@@ -1267,8 +1267,80 @@ fn runStmt(arena: std.mem.Allocator, out: *std.ArrayList(u8), lib: *Library, dia
         touchTarget(lib, stmt);
         return sqlTargetRows(lib, stmt);
     }
+    if (tkKw(stmt[0], "describe")) {
+        try runDescribe(arena, lib, diags, stmt);
+        return 0;
+    }
     unsupported("PROC SQL: unsupported statement");
     return 0;
+}
+
+/// `DESCRIBE TABLE t [, …]` writes to the log the CREATE TABLE statement that
+/// would make each table (SQL Procedure User's Guide, DESCRIBE Statement).
+/// Views, dictionary tables and tables with integrity constraints fail loud: the
+/// text would be incomplete.
+fn runDescribe(arena: std.mem.Allocator, lib: *Library, diags: *diag.Diagnostics, stmt: []const Token) !void {
+    if (!atKw(stmt, 1, "table") or atKw(stmt, 2, "constraints")) {
+        unsupported("PROC SQL: DESCRIBE is supported for DESCRIBE TABLE only");
+        return;
+    }
+    var i: usize = 2;
+    while (true) : (i += 1) {
+        if (!atTag(stmt, i, .name)) return diags.fail(error.ParseError, stmt[0].line, "PROC SQL: DESCRIBE TABLE expects a table name", .{});
+        try describeTable(arena, lib, diags, stmt[i]);
+        i += 1;
+        if (i >= stmt.len or stmt[i].tag == .eof) return;
+        if (stmt[i].tag != .comma) return diags.fail(error.ParseError, stmt[i].line, "PROC SQL: DESCRIBE TABLE takes table names separated by commas", .{});
+    }
+}
+
+fn describeTable(arena: std.mem.Allocator, lib: *Library, diags: *diag.Diagnostics, tok: Token) !void {
+    const upper = try std.ascii.allocUpperString(arena, tok.text);
+    const shown = if (std.mem.indexOfScalar(u8, upper, '.') == null) try std.fmt.allocPrint(arena, "WORK.{s}", .{upper}) else upper;
+    const ds = lib.find(tok.text) orelse {
+        if (dictKind(tok.text) != null or isUnsupportedDict(tok.text)) {
+            unsupported("PROC SQL: DESCRIBE TABLE of a dictionary table is not supported");
+            return;
+        }
+        return diags.report(.err, tok.line, "File {s}.DATA does not exist.", .{shown});
+    };
+    if (constraintsOf(ds)) |cons| if (cons.len > 0) {
+        unsupported("PROC SQL: DESCRIBE TABLE of a table with integrity constraints is not supported");
+        return;
+    };
+    try diags.note(0, "SQL table {s} was created like:", .{shown});
+    try diags.plainLine("");
+    // bufsize= is a property of SAS's file, not of the table; 131072 is the
+    // usual default.
+    const label = if (ds.label) |l| try std.fmt.allocPrint(arena, "label={s} ", .{try sasQuoted(arena, l)}) else "";
+    try diags.plainLine(try std.fmt.allocPrint(arena, "create table {s}( {s}bufsize=131072 )", .{ shown, label }));
+    try diags.plainLine("  (");
+    for (ds.columns.items, 0..) |c, ci| {
+        var line: std.ArrayList(u8) = .empty;
+        try line.appendSlice(arena, "   ");
+        if (isPlainName(c.name)) try line.appendSlice(arena, c.name) else try line.print(arena, "{s}n", .{try sasQuoted(arena, c.name)});
+        if (c.type == .char) try line.print(arena, " char({d})", .{proc.contentsLen(ds, ci, false)}) else try line.appendSlice(arena, " num");
+        if (c.format) |f| try line.print(arena, " format={s}", .{try std.ascii.allocUpperString(arena, f)});
+        if (c.informat) |f| try line.print(arena, " informat={s}", .{try std.ascii.allocUpperString(arena, f)});
+        if (c.label) |l| try line.print(arena, " label={s}", .{try sasQuoted(arena, l)});
+        if (ci + 1 < ds.columns.items.len) try line.append(arena, ',');
+        try diags.plainLine(line.items);
+    }
+    if (ds.columns.items.len == 0) try diags.plainLine("");
+    try diags.plainLine("  );");
+    try diags.plainLine("");
+}
+
+/// A single-quoted SAS literal, inner quotes doubled.
+fn sasQuoted(arena: std.mem.Allocator, s: []const u8) ![]const u8 {
+    return std.fmt.allocPrint(arena, "'{s}'", .{try std.mem.replaceOwned(u8, arena, s, "'", "''")});
+}
+
+/// A name that needs no `'…'n` literal (VALIDVARNAME=V7).
+fn isPlainName(name: []const u8) bool {
+    if (name.len == 0 or std.ascii.isDigit(name[0])) return false;
+    for (name) |ch| if (!std.ascii.isAlphanumeric(ch) and ch != '_' and ch < 0x80) return false;
+    return true;
 }
 
 /// `ALTER TABLE t ADD col type [, …] | ADD <constraint clause> [, …] | DROP col
@@ -12075,4 +12147,39 @@ test "BUG-orderbyagg: a summary function in ORDER BY is rejected like SAS 9.4; a
         try t.expect(!dg.hasErrors());
         try t.expect(lib.find(try std.fmt.allocPrint(a, "ok{d}", .{gi})) != null);
     }
+}
+
+test "DESCRIBE TABLE writes the CREATE TABLE text to the log (GH#95)" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var lib = Library.init(a);
+    const d = try a.create(Dataset);
+    d.* = Dataset.init(a, "a");
+    d.label = "It's a table";
+    const c = try d.addColumn("c", .char);
+    d.columns.items[c].len = 4;
+    d.columns.items[c].format = "$char4.";
+    d.columns.items[c].label = "Char's label";
+    const x = try d.addColumn("x y", .num);
+    d.columns.items[x].informat = "comma12.";
+    try lib.put("a", d);
+
+    var dg = diag.Diagnostics.init(a);
+    try runSql(a, &lib, &dg, "proc sql; describe table a; quit;");
+    try t.expect(!dg.hasErrors());
+    const log = try dg.render();
+    try t.expect(std.mem.indexOf(u8, log,
+        \\NOTE: SQL table WORK.A was created like:
+        \\
+        \\create table WORK.A( label='It''s a table' bufsize=131072 )
+        \\  (
+        \\   c char(4) format=$CHAR4. label='Char''s label',
+        \\   'x y'n num informat=COMMA12.
+        \\  );
+    ) != null);
+
+    var missing = diag.Diagnostics.init(a);
+    try runSql(a, &lib, &missing, "proc sql; describe table nothere; quit;");
+    try t.expect(std.mem.indexOf(u8, try missing.render(), "File WORK.NOTHERE.DATA does not exist.") != null);
 }

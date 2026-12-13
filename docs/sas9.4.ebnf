@@ -1188,6 +1188,7 @@ sql_statement  = select_query ";"                                (* opensas *)
                | "DELETE" "FROM" dataset [ "WHERE" sql_expr ] ";" (* opensas *)
                | "UPDATE" dataset "SET" { assign } [ "WHERE" sql_expr ] ";" (* opensas *)
                | "DROP" "TABLE" dataset ";"                      (* opensas: accepted, no-op *)
+               | "DESCRIBE" "TABLE" dataset { "," dataset } ";"  (* opensas: the CREATE TABLE text on the log; not views, dictionary tables or constrained tables *)
                | title_stmt | footnote_stmt ;                    (* opensas: GAP-titleinsql — TITLE/FOOTNOTE inside PROC SQL update the shared state, stamped atop/below each SELECT listing *)
 
 select_query   = select_core { set_op select_core } [ order_by_clause ] ; (* opensas *)
