@@ -45,8 +45,6 @@ what it changes.
 
 ## General backlog
 
-Findings from fixing tickets that do not give a silently different result go here, so that a run limited to another section can finish. A manager run with no section limit works these like any other ticket.
-
 - [TODO] GAP-fmtleft (oracle, LOW fail-loud) — left from GAP-meansleft/GAP-fmtwidthmisc: MLF; GROUPINTERNAL with a format merging values; PRELOADFMT with ORDER=DATA; per-format width ranges (e.g. E8601DT) still checked at run time; PUTN with an invalid width prints `***` (SAS NOTE + blank + _ERROR_=1); PROC PRINT with an invalid FORMAT width still runs (SAS stops); nested `[best5.]` length 5 vs SAS 6; nested `[5.2]` spec refused; `-C` in the PUT statement. (likely: src/format.zig, src/proc.zig)
 - [TODO] GAP-setloopmore (oracle, LOW fail-loud) — left from BUG-conditionalset: a loop SET beside another SET (`set a; do until(e); set b end=e; end;`) and a MERGE/UPDATE under IF still fail loud; a name range starting at an IN= variable (`put (a--w)(=)`) errors where SAS prints `v w`; division by zero: SAS reports it at compile time without an observation dump, opensas at run time with a dump. (likely: src/exec.zig)
 - [TODO] GAP-syserrmisc (oracle, LOW) — left from BUG-sysccsteperr: `x=%unquote(&q)mno';` errors (unbalanced-quote check) where SAS gives v=mno; a %LET right after an invalid open-code statement or bad OPTIONS line (no step boundary between) still sees the old &SYSCC; PROC SORT with a missing BY variable exits rc 2 instead of 1; &SYSERRORTEXT/&SYSWARNINGTEXT carry opensas's own message wording (e.g. "File nosuch does not exist" vs SAS "File WORK.NOSUCH.DATA does not exist."). (likely: src/macro.zig, src/main.zig, src/proc.zig)
