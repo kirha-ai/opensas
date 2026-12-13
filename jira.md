@@ -20,7 +20,6 @@ what it changes.
 
 ## GitHub issues
 
-- [DOING @dev1] BUG-invarlist (GH#98, oracle, P2 silent-different) — DATA step `flag="Y" in (a,b);` with variables is accepted; SAS: syntax error (constants or an array name only; PROC SQL differs). (likely: src/parser_expr.zig)  (queue dev4)
 - [DOING @dev3] GAP-scanq (GH#93, oracle, P2 fail-loud) — SCAN modifier `q` unsupported and exits 1; SAS returns `"b,c"` for word 2 of `a,"b,c",d`; other unsupported modifiers must exit 2. (likely: src/functions.zig)  (queue dev4)
 - [DOING @dev5] BUG-likepercentname (GH#86, oracle, P1 silent-wrong) — an unresolved `%name` in a double-quoted string is dropped (`like "IG.TR%TARGET%"` also matches IG.TRNT); SAS keeps the text and warns. (likely: src/macro.zig)  (queue dev5)
 
@@ -62,6 +61,7 @@ what it changes.
 
 ## General backlog
 
+- [TODO] GAP-inlistforms (oracle, LOW) — left from GH#98: a `+` value with no comma in an IN list (`1+1`) and a repetition factor (`3*5`) are refused though SAS accepts them (loud); `((2))` and `+2` after a comma are accepted in WHERE/SQL where SAS rejects; `options minoperator` `%eval(&a in (&b))` with a parenthesized list errors where SAS returns true. (likely: src/parser_expr.zig, src/macro.zig)
 - [TODO] GAP-varyingrest (oracle, LOW fail-loud) — left from GH#96: $VARYING on an array reference or in a group format list is a gap; SAS rejects an unknown format (or a $ format on a numeric) at compile time and writes nothing, opensas writes the raw value at run time (pinned by rc_fmt_bogus_typo). (likely: src/exec.zig, src/parser.zig)
 - [TODO] GAP-fmtleft (oracle, LOW fail-loud) — left from GAP-meansleft/GAP-fmtwidthmisc: MLF; GROUPINTERNAL with a format merging values; PRELOADFMT with ORDER=DATA; per-format width ranges (e.g. E8601DT) still checked at run time; PUTN with an invalid width prints `***` (SAS NOTE + blank + _ERROR_=1); PROC PRINT with an invalid FORMAT width still runs (SAS stops); nested `[best5.]` length 5 vs SAS 6; nested `[5.2]` spec refused; `-C` in the PUT statement. (likely: src/format.zig, src/proc.zig)
 - [TODO] GAP-setloopmore (oracle, LOW fail-loud) — left from BUG-conditionalset: a loop SET beside another SET (`set a; do until(e); set b end=e; end;`) and a MERGE/UPDATE under IF still fail loud; a name range starting at an IN= variable (`put (a--w)(=)`) errors where SAS prints `v w`; division by zero: SAS reports it at compile time without an observation dump, opensas at run time with a dump. (likely: src/exec.zig)
