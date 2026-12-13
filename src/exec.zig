@@ -8608,48 +8608,56 @@ pub const Executor = struct {
                 .array_elem => |ae| {
                     // special-list array members come from the live PDV (GH#48)
                     const elements = if (ae.special) |k| try eval.specialArrayMembers(self.arena, self.pdv, ae.name, k) else ae.elements;
+                    // one element for `a[i]`, every element for `a[*]`
+                    var first: usize = 0;
+                    var end: usize = elements.len;
                     if (ae.index) |ix| {
                         const xf = @floor(toF64(try self.ev.eval(ix)));
-                        if (xf >= 1 and xf <= @as(f64, @floatFromInt(elements.len))) {
-                            const nm = elements[@as(usize, @intFromFloat(xf)) - 1];
-                            if (if (dlm_on) need_space else owe_blank) self.put_sep = sep;
-                            // `put a[i]=;` — named output: the label is the RESOLVED
-                            // element's own name (a[2] → a2=; array a[3] x y z → y=).
-                            const ev_ = self.pdv.get(nm) orelse Value.missing;
-                            if (ae.named) {
-                                var unit: std.ArrayList(u8) = .empty;
-                                {
-                                    self.put_unit = &unit;
-                                    defer self.put_unit = null;
-                                    // NOTE-temparraylabel: a _TEMPORARY_ element's PDV name
-                                    // is synthesized (`_temp_x_6`) — echoing it leaks an
-                                    // internal name. Label with the array-ref form instead
-                                    // (x[6]=). ponytail: flat subscript even for multidim
-                                    // (x[2,3] → x[6]=); the folded bounds aren't on the item.
-                                    if (std.ascii.startsWithIgnoreCase(nm, "_temp_")) {
-                                        try self.putWriteSlice(ae.name);
-                                        try self.putWriteByte('[');
-                                        try self.putWriteSlice(try std.fmt.allocPrint(self.arena, "{d}", .{@as(u64, @intFromFloat(xf))}));
-                                        try self.putWriteByte(']');
-                                    } else {
-                                        try self.putWriteSlice(nm);
-                                    }
-                                    try self.putWriteByte('=');
-                                    try self.emitNamedValue(ev_, nm, ae.fmt);
-                                }
-                                try self.putWriteSlice(unit.items);
-                            } else if (ae.fmt) |f| {
-                                const pa = peelAlign(f);
-                                try self.emitPutValue(ev_, pa.fmt, pa.al);
-                            } else try self.emitListVariable(ev_, nm, null, .none);
-                            need_space = true;
-                            owe_blank = ae.named or ae.fmt == null;
-                        } // out of range → SAS notes + missing; emit nothing
-                    } else for (elements) |nm| {
+                        // out of range → SAS notes + missing; emit nothing
+                        if (!(xf >= 1 and xf <= @as(f64, @floatFromInt(elements.len)))) continue;
+                        first = @as(usize, @intFromFloat(xf)) - 1;
+                        end = first + 1;
+                    }
+                    for (elements[first..end], first + 1..) |nm, pos| {
                         if (if (dlm_on) need_space else owe_blank) self.put_sep = sep;
-                        try self.emitListVariable(self.pdv.get(nm) orelse Value.missing, nm, null, .none);
+                        const ev_ = self.pdv.get(nm) orelse Value.missing;
                         need_space = true;
                         owe_blank = true;
+                        if (ae.named) {
+                            // `put a[i]=;` — named output: the label is the RESOLVED
+                            // element's own name (a[2] → a2=; array a[3] x y z → y=).
+                            var unit: std.ArrayList(u8) = .empty;
+                            {
+                                self.put_unit = &unit;
+                                defer self.put_unit = null;
+                                // NOTE-temparraylabel: a _TEMPORARY_ element's PDV name
+                                // is synthesized (`_temp_x_6`) — echoing it leaks an
+                                // internal name. Label with the array-ref form instead
+                                // (x[6]=). ponytail: flat subscript even for multidim
+                                // (x[2,3] → x[6]=); the folded bounds aren't on the item.
+                                if (std.ascii.startsWithIgnoreCase(nm, "_temp_")) {
+                                    try self.putWriteSlice(ae.name);
+                                    try self.putWriteByte('[');
+                                    try self.putWriteSlice(try std.fmt.allocPrint(self.arena, "{d}", .{pos}));
+                                    try self.putWriteByte(']');
+                                } else {
+                                    try self.putWriteSlice(nm);
+                                }
+                                try self.putWriteByte('=');
+                                try self.emitNamedValue(ev_, nm, peelAlign(ae.fmt).fmt);
+                            }
+                            try self.putWriteSlice(unit.items);
+                        } else if (ae.fmt) |f| {
+                            const pa = peelAlign(f);
+                            const ml = peelColon(pa.fmt);
+                            if (ml.colon) {
+                                const txt = try format.apply(self.arena, ev_, ml.fmt.?);
+                                try self.emitPutValue(.{ .str = std.mem.trim(u8, txt, " ") }, null, .none);
+                            } else {
+                                try self.emitPutValue(ev_, ml.fmt, pa.al);
+                                owe_blank = false;
+                            }
+                        } else try self.emitListVariable(ev_, nm, null, .none);
                     }
                 },
                 .variable => |v| {
@@ -8868,7 +8876,11 @@ pub const Executor = struct {
             if (self.resolveFormat(v.name)) |f| {
                 const text = std.mem.trim(u8, try format.apply(self.arena, v.value, peelAlign(f).fmt orelse f), " ");
                 try self.putWriteSlice(if (text.len == 0) " " else text);
-            } else if (v.value == .str and v.value.str.len == 0) try self.putWriteByte(' ') else try self.appendValue(v.value);
+            } else if (v.value == .str) {
+                // a character value too, as `put s=;` writes it (SAS 9.4: `s=pad`)
+                const text = std.mem.trim(u8, v.value.str, " ");
+                try self.putWriteSlice(if (text.len == 0) " " else text);
+            } else try self.appendValue(v.value);
         }
         try self.putWriteSlice(unit.items);
         need_space.* = true;
