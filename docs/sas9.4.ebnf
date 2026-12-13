@@ -1214,7 +1214,11 @@ sql_expr       = sql_or ;                                          (* opensas *)
 sql_or         = sql_and { "OR"  sql_and } ;                       (* opensas *)
 sql_and        = sql_not { "AND" sql_not } ;                       (* opensas *)
 sql_not        = [ "NOT" ] sql_pred ;                             (* opensas *)
-sql_pred       = sql_val [ ( compare_op ) sql_val                 (* opensas — and
+sql_pred       = sql_val [ ( compare_op ) sql_val                 (* opensas — a
+                          predicate is also a value (1 or 0) wherever an
+                          expression stands: SELECT item, aggregate argument,
+                          CASE result, GROUP BY, ORDER BY, SET; its left
+                          operand is the whole sql_val — and
                           in PROC SQL "<>" is NE, never the DATA-step MAX
                           operator: SQL Procedure ref Table 8.2 (printed
                           p.403-404) Group 7 "¬=, ^=, <>, ne — does not equal".

@@ -1,0 +1,77 @@
+between and like
+x  inr  inr2  lk  nb  nl
+------------------------
+3    1     1   1   0   0
+9    0     0   0   1   1
+.    0     0   0   1   1
+0    0     0   0   1   1
+in, is null, contains
+x  i  ni  n1  n2  n3  c1  c2  c3
+--------------------------------
+3  1   0   0   1   0   1   0   0
+9  1   0   0   1   0   0   1   1
+.  0   1   1   0   1   0   1   0
+0  0   1   0   1   0   1   0   1
+operands
+x  b1  b2  b3  b4  b5
+---------------------
+3   1   0   1   7   1
+9   1   0   0   0   0
+.   0   1   1   0   0
+0   0   0   1   0   0
+aggregate arguments
+s  n  s2  m
+-----------
+1  4   2  1
+where on an expression
+x
+-
+3
+case arms
+x  z    w
+---------
+3  in   1
+9  out  0
+.  out  0
+0  out  0
+order by
+x
+-
+.
+0
+9
+3
+group by
+k  n
+----
+0  3
+1  1
+created table and update
+x  inr  lk  isn
+---------------
+3    0   0    0
+9    1   0    0
+.    0   1    1
+0    0   0    0
+subquery and combined
+x  s1  s2  d1  d2  d3
+---------------------
+3   1   0   1   0   1
+9   0   1   0   1   1
+.   0   1   0   1   0
+0   0   1   0   1   1
+inside functions
+x  s  c  f
+----------
+3  2  1  Y
+9  0  0  N
+.  0  0  N
+0  0  0  N
+inside functions
+g    h   x   y
+
+xa   a   3   1
+a column named end
+a  b  c
+-------
+1  1  1

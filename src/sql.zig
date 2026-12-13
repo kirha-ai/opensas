@@ -2308,7 +2308,10 @@ fn runUpdate(arena: std.mem.Allocator, lib: *Library, diags: *diag.Diagnostics, 
     while (i < stmt.len and !(sdepth == 0 and tkKw(stmt[i], "where"))) : (i += 1) {
         if (stmt[i].tag == .lparen) sdepth += 1 else if (stmt[i].tag == .rparen and sdepth > 0) sdepth -= 1;
     }
-    const asgs = try splitTopComma(arena, stmt[setStart..i]);
+    const asgs = try arena.dupe([]const Token, try splitTopComma(arena, stmt[setStart..i]));
+    for (asgs) |*asg| if (asg.len >= 3 and hasInfixPredicate(asg.*[2..])) {
+        asg.* = try std.mem.concat(arena, Token, &.{ asg.*[0..2], try desugarPredicates(arena, diags, asg.*[2..]) });
+    };
     // A SET target naming no column of the table is the SAS "columns were not
     // found" ERROR — the per-row write lookup below (ds.indexOf) skips an
     // unknown name, so without this check a typo'd SET silently no-ops
@@ -3564,45 +3567,119 @@ fn appendAll(arena: std.mem.Allocator, out: *std.ArrayList(Token), items: []cons
 ///   L IS [NOT] NULL|MISSING    → [not] missing(L)
 ///   L [NOT] LIKE pat           → [not] like(L, pat)
 ///   L [NOT] CONTAINS|? sub     → ( index(L, sub) gt|eq 0 )
-/// ponytail: the left operand is captured as a FULL term by `popLeftOperand` —
-/// a balanced function-call/parenthesized group (`lowcase(c)`, `substr(c,1,7)`)
-/// or a single column/literal/coalesced `t.c`. Right operands: LIKE pat and
-/// CONTAINS sub are FULL expressions via `scanOperand` (BUG-wherecontainslikeexpr
+/// The left operand is the whole run leftOperandStart finds. Right operands:
+/// LIKE pat and CONTAINS sub are FULL expressions via `scanOperand`
+/// (BUG-wherecontainslikeexpr
 /// — `like "&p"||'%'` used to drop everything past the first token, silently
 /// matching ZERO rows); BETWEEN lo/hi are full expressions too, stopping at
 /// the top-level AND (BUG-wherebetweenexpr — Language Reference: Concepts p.221 "constants or
 /// expressions": `between salary*0.30 and salary*0.50`).
 ///
-/// Pop one full left operand off the tail of `out` (in source order). A
-/// trailing `)` back-scans to its matching `(`, then swallows a preceding
-/// function-name identifier — so `lowcase ( c )` comes off whole, not just the
-/// `)`. Otherwise the single tail token (column/literal/coalesced `t.c`).
-fn popLeftOperand(arena: std.mem.Allocator, diags: *diag.Diagnostics, out: *std.ArrayList(Token)) diag.Error![]const Token {
-    if (out.items.len == 0)
-        return diags.fail(error.ParseError, 0, "WHERE predicate: missing left operand", .{});
-    if (out.items[out.items.len - 1].tag != .rparen) {
-        const tail = out.pop().?;
-        return try arena.dupe(Token, &.{tail});
-    }
-    var depth: usize = 0;
-    var start = out.items.len;
+/// Where the left operand of an infix predicate starts, scanning back from
+/// `toks[end]`. BETWEEN, LIKE, CONTAINS and IS bind looser than arithmetic and
+/// concatenation and tighter than comparisons and the logical operators (SQL
+/// Procedure User's Guide, "Operators and Order of Evaluation"), so the operand
+/// is the whole `a*b + f(c)` run; a CASE … END and a parenthesized group count
+/// as one term. Returns `end` when no operand precedes the keyword.
+fn leftOperandStart(toks: []const Token, end: usize) usize {
+    var start = end;
     while (start > 0) {
-        start -= 1;
-        switch (out.items[start].tag) {
-            .rparen => depth += 1,
-            .lparen => {
-                depth -= 1;
-                if (depth == 0) break;
+        const tk = toks[start - 1];
+        switch (tk.tag) {
+            .rparen => {
+                var depth: usize = 0;
+                while (start > 0) {
+                    start -= 1;
+                    if (toks[start].tag == .rparen) depth += 1 else if (toks[start].tag == .lparen) {
+                        depth -= 1;
+                        if (depth == 0) break;
+                    }
+                }
+                // the function name of a call
+                if (start > 0 and toks[start - 1].tag == .name and !isLeftStop(toks[start - 1].text)) start -= 1;
             },
-            else => {},
+            .number, .string, .dot, .plus, .minus, .star, .slash, .star2, .concat => start -= 1,
+            .name => {
+                if (tkKw(tk, "end")) {
+                    if (caseStart(toks, start - 1)) |c| {
+                        start = c;
+                        continue;
+                    }
+                } else if (isLeftStop(tk.text)) break;
+                start -= 1;
+            },
+            else => break,
         }
     }
-    if (depth != 0)
-        return diags.fail(error.ParseError, 0, "WHERE predicate: unbalanced '(' in the left operand", .{});
-    if (start > 0 and out.items[start - 1].tag == .name) start -= 1; // function name
-    const operand = try arena.dupe(Token, out.items[start..]);
-    out.shrinkRetainingCapacity(start);
-    return operand;
+    return start;
+}
+
+/// Words that cannot be part of the operand to their right.
+fn isLeftStop(text: []const u8) bool {
+    if (isOperandBoundary(text)) return true;
+    inline for (.{ "where", "on", "having", "when", "then", "else", "case", "select", "distinct", "by", "set" }) |kw|
+        if (eqi(text, kw)) return true;
+    return false;
+}
+
+/// True when the token can be the last one of an operand, so a following
+/// CASE keyword (`when`/`then`/`else`/`end`) is a keyword rather than a column
+/// that happens to have that name.
+fn endsOperand(tk: Token) bool {
+    return switch (tk.tag) {
+        .number, .string, .dot, .rparen => true,
+        .name => !isLeftStop(tk.text),
+        else => false,
+    };
+}
+
+/// The `case` that the `end` at `toks[at]` closes, or null when `end` is a
+/// column name.
+fn caseStart(toks: []const Token, at: usize) ?usize {
+    if (at == 0 or !endsOperand(toks[at - 1])) return null;
+    var depth: usize = 1;
+    var i = at;
+    while (i > 0) {
+        i -= 1;
+        if (tkKw(toks[i], "case")) {
+            depth -= 1;
+            if (depth == 0) return i;
+        } else if (tkKw(toks[i], "end") and i > 0 and endsOperand(toks[i - 1])) depth += 1;
+    }
+    return null;
+}
+
+/// True when `toks` holds one of the infix predicates desugarPredicates rewrites.
+fn hasInfixPredicate(toks: []const Token) bool {
+    for (toks) |tk|
+        if (tkKw(tk, "between") or tkKw(tk, "like") or tkKw(tk, "is") or isContainsOp(tk)) return true;
+    return false;
+}
+
+/// A predicate used as a value (a SELECT item, an aggregate argument, a CASE
+/// result, a GROUP BY or ORDER BY term, a SET value) is 1 or 0: rewrite it as
+/// the WHERE path does.
+fn desugarValue(arena: std.mem.Allocator, diags: *diag.Diagnostics, toks: []const Token) diag.Error![]const Token {
+    return if (hasInfixPredicate(toks)) try desugarPredicates(arena, diags, toks) else toks;
+}
+
+/// desugarValue over every value position of a query. WHERE, ON and HAVING
+/// desugar where they are evaluated.
+fn desugarQueryValues(arena: std.mem.Allocator, diags: *diag.Diagnostics, q: *Query) diag.Error!void {
+    for (q.items) |*it| {
+        if (it.expr_toks) |v| it.expr_toks = try desugarValue(arena, diags, v);
+        if (it.case_toks) |v| it.case_toks = try desugarValue(arena, diags, v);
+        if (it.agg_arg) |v| it.agg_arg = try desugarValue(arena, diags, v);
+    }
+    const groups = try arena.dupe([]const Token, q.group_exprs);
+    for (groups) |*g| g.* = try desugarValue(arena, diags, g.*);
+    q.group_exprs = groups;
+    const order = try arena.dupe(Order, q.order);
+    for (order) |*o| {
+        if (o.expr_toks) |v| o.expr_toks = try desugarValue(arena, diags, v);
+        if (o.case_toks) |v| o.case_toks = try desugarValue(arena, diags, v);
+    }
+    q.order = order;
 }
 
 /// Scan one full operand expression starting at `toks[j.*]` (LIKE pattern /
@@ -3617,6 +3694,7 @@ fn scanOperand(arena: std.mem.Allocator, diags: *diag.Diagnostics, toks: []const
     const start = j.*;
     var k = start;
     var depth: usize = 0;
+    var cases: usize = 0; // open CASE … END inside the operand
     var prev_name = false; // a `(` straight after a name is a function CALL
     scan: while (k < toks.len) : (k += 1) {
         const tk = toks[k];
@@ -3635,10 +3713,14 @@ fn scanOperand(arena: std.mem.Allocator, diags: *diag.Diagnostics, toks: []const
             .comma, .semicolon, .eof => if (depth == 0) break :scan,
             .number, .string, .dot, .plus, .minus, .star, .slash, .star2, .concat => prev_name = false,
             .name => {
-                if (depth == 0 and isOperandBoundary(tk.text)) break :scan;
+                if (tkKw(tk, "case")) {
+                    cases += 1;
+                } else if (cases > 0 and tkKw(tk, "end")) {
+                    cases -= 1;
+                } else if (depth == 0 and cases == 0 and (isOperandBoundary(tk.text) or closesCaseArm(toks, start, k))) break :scan;
                 prev_name = true;
             },
-            else => if (depth == 0) break :scan, // comparison symbols, &, |, ^, …
+            else => if (depth == 0 and cases == 0) break :scan, // comparison symbols, &, |, ^, …
         }
     }
     if (depth != 0)
@@ -3665,11 +3747,18 @@ fn operandEnd(toks: []const Token, start: usize) usize {
             },
             .comma, .semicolon, .eof => if (depth == 0) break,
             .number, .string, .dot, .plus, .minus, .star, .slash, .star2, .concat => {},
-            .name => if (depth == 0 and isOperandBoundary(toks[k].text)) break,
+            .name => if (depth == 0 and (isOperandBoundary(toks[k].text) or closesCaseArm(toks, start, k))) break,
             else => if (depth == 0) break,
         }
     }
     return k;
+}
+
+/// True when toks[k] is the `when`/`then`/`else`/`end` that follows an operand
+/// begun at `start` — the predicate was inside a CASE and the operand is over.
+fn closesCaseArm(toks: []const Token, start: usize, k: usize) bool {
+    if (k == start or !endsOperand(toks[k - 1])) return false;
+    return tkKw(toks[k], "when") or tkKw(toks[k], "then") or tkKw(toks[k], "else") or tkKw(toks[k], "end");
 }
 
 /// True when toks[i] is `min`/`max` sitting BETWEEN two operands — the infix
@@ -3709,8 +3798,15 @@ pub fn desugarPredicates(arena: std.mem.Allocator, diags: *diag.Diagnostics, tok
     var i: usize = 0;
     while (i < toks.len) : (i += 1) {
         const tok = toks[i];
-        if (tkKw(tok, "is") and out.items.len > 0) {
-            const L = try popLeftOperand(arena, diags, &out);
+        // A trailing NOT negates the predicate; the left operand ends before it.
+        const not_before = out.items.len > 0 and tkKw(out.items[out.items.len - 1], "not") and
+            (tkKw(tok, "between") or tkKw(tok, "like") or isContainsOp(tok));
+        const end = out.items.len - @intFromBool(not_before);
+        const infix = tkKw(tok, "is") or tkKw(tok, "between") or tkKw(tok, "like") or isContainsOp(tok);
+        const start = if (infix) leftOperandStart(out.items, end) else end;
+        if (tkKw(tok, "is") and start < end) {
+            const L = try arena.dupe(Token, out.items[start..end]);
+            out.shrinkRetainingCapacity(start);
             var neg = false;
             var j = i + 1;
             if (atKw(toks, j, "not")) {
@@ -3729,17 +3825,10 @@ pub fn desugarPredicates(arena: std.mem.Allocator, diags: *diag.Diagnostics, tok
             try appendAll(arena, &out, &.{ synName("missing"), synTok(.lparen, "(") });
             try appendAll(arena, &out, L);
             try out.append(arena, synTok(.rparen, ")"));
-        } else if ((tkKw(tok, "between") or tkKw(tok, "like") or isContainsOp(tok)) and out.items.len > 0) {
-            var neg = false;
-            if (tkKw(out.items[out.items.len - 1], "not")) {
-                neg = true;
-                _ = out.pop();
-            }
-            if (out.items.len == 0) {
-                try out.append(arena, tok);
-                continue;
-            }
-            const L = try popLeftOperand(arena, diags, &out);
+        } else if (infix and !tkKw(tok, "is") and start < end) {
+            const neg = not_before;
+            const L = try arena.dupe(Token, out.items[start..end]);
+            out.shrinkRetainingCapacity(start);
             if (tkKw(tok, "between")) {
                 var j = i + 1;
                 const lo = try scanOperand(arena, diags, toks, &j, tok.line, "BETWEEN", true);
@@ -3889,6 +3978,8 @@ fn execQuery(arena: std.mem.Allocator, lib: *Library, diags: *diag.Diagnostics, 
     q.items = try expandStars(arena, ds, q);
     // F7 FEEDBACK: capture the star-expanded statement for runStmt to echo.
     if (g_opts.feedback) g_feedback = try feedbackEcho(arena, ds, q);
+
+    try desugarQueryValues(arena, diags, &q);
 
     // SAS rejects a summary function in ORDER BY (BUG-orderbyagg).
     if (q.order_agg) |tk| {
@@ -5142,9 +5233,11 @@ fn collapseQuantified(arena: std.mem.Allocator, out: *std.ArrayList(Token), qp: 
 /// type-agnostic (even missing equals itself in SAS).
 fn rewriteQuantEmpty(arena: std.mem.Allocator, diags: *diag.Diagnostics, out: *std.ArrayList(Token), all: bool) diag.Error!void {
     out.shrinkRetainingCapacity(out.items.len - 2); // drop the cmp op + ANY/ALL keyword
-    // ponytail: popLeftOperand takes a SINGLE operand (a compound `a+b` LHS keeps
-    // `a+`) — same accepted ceiling as the BETWEEN desugar above.
-    const L = try popLeftOperand(arena, diags, out);
+    const start = leftOperandStart(out.items, out.items.len);
+    if (start == out.items.len)
+        return diags.fail(error.ParseError, 0, "WHERE predicate: missing left operand", .{});
+    const L = try arena.dupe(Token, out.items[start..]);
+    out.shrinkRetainingCapacity(start);
     try appendAll(arena, out, L);
     try out.append(arena, synName(if (all) "eq" else "ne"));
     try appendAll(arena, out, L);
