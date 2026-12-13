@@ -4467,7 +4467,9 @@ fn computeAggExpr(arena: std.mem.Allocator, diags: *diag.Diagnostics, ds: *Datas
     if (f == .min or f == .max) {
         var best: ?Value = null;
         for (vals) |v| {
-            if (v.isMissing()) continue;
+            // a blank character value is missing too; the result stays character
+            if (v == .str) missing = .{ .str = "" };
+            if (aggMissing(v)) continue;
             if (best) |b| {
                 const ord = cmpVal(v, b);
                 if ((f == .min and ord == .lt) or (f == .max and ord == .gt)) best = v;
@@ -7178,16 +7180,18 @@ fn computeAgg(arena: std.mem.Allocator, diags: *diag.Diagnostics, ds: *Dataset, 
     }
     // MIN/MAX over a character column: lexical (blank-padded) comparison, not
     // numeric — toNum would coerce every char to NaN and drop the whole column.
+    // A blank value is missing and is skipped; a group of blanks gives a blank.
     if ((f == .min or f == .max) and ds.columns.items[ci].type == .char) {
         var best: ?Value = null;
         for (grp) |ri| {
             const v = ds.row(ri)[ci];
+            if (aggMissing(v)) continue;
             if (best) |b| {
                 const ord = cmpVal(v, b);
                 if ((f == .min and ord == .lt) or (f == .max and ord == .gt)) best = v;
             } else best = v;
         }
-        return best orelse Value.missing;
+        return best orelse .{ .str = "" };
     }
 
     var cnt: usize = 0;
