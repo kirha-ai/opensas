@@ -20,7 +20,6 @@ what it changes.
 
 ## GitHub issues
 
-- [DOING @dev3] GAP-varyingfmt (GH#96, oracle, P2 fail-loud) — `put s $varying8. n;` writes the whole value and length, then `format varying was not found` (rc 2); SAS writes `abc` for n=3. (likely: src/parser.zig, src/exec.zig)  (queue dev3)
 - [DOING @dev1] BUG-invarlist (GH#98, oracle, P2 silent-different) — DATA step `flag="Y" in (a,b);` with variables is accepted; SAS: syntax error (constants or an array name only; PROC SQL differs). (likely: src/parser_expr.zig)  (queue dev4)
 - [TODO] GAP-scanq (GH#93, oracle, P2 fail-loud) — SCAN modifier `q` unsupported and exits 1; SAS returns `"b,c"` for word 2 of `a,"b,c",d`; other unsupported modifiers must exit 2. (likely: src/functions.zig)  (queue dev4)
 - [DOING @dev5] BUG-sortkeepempty (GH#88, oracle, P1 silent-wrong) — `proc sort data=e out=b(keep=x)` keeps every variable when the input has 0 observations; SAS keeps x only. (likely: src/proc.zig)  (queue dev5)
@@ -64,6 +63,7 @@ what it changes.
 
 ## General backlog
 
+- [TODO] GAP-varyingrest (oracle, LOW fail-loud) — left from GH#96: $VARYING on an array reference or in a group format list is a gap; SAS rejects an unknown format (or a $ format on a numeric) at compile time and writes nothing, opensas writes the raw value at run time (pinned by rc_fmt_bogus_typo). (likely: src/exec.zig, src/parser.zig)
 - [TODO] GAP-fmtleft (oracle, LOW fail-loud) — left from GAP-meansleft/GAP-fmtwidthmisc: MLF; GROUPINTERNAL with a format merging values; PRELOADFMT with ORDER=DATA; per-format width ranges (e.g. E8601DT) still checked at run time; PUTN with an invalid width prints `***` (SAS NOTE + blank + _ERROR_=1); PROC PRINT with an invalid FORMAT width still runs (SAS stops); nested `[best5.]` length 5 vs SAS 6; nested `[5.2]` spec refused; `-C` in the PUT statement. (likely: src/format.zig, src/proc.zig)
 - [TODO] GAP-setloopmore (oracle, LOW fail-loud) — left from BUG-conditionalset: a loop SET beside another SET (`set a; do until(e); set b end=e; end;`) and a MERGE/UPDATE under IF still fail loud; a name range starting at an IN= variable (`put (a--w)(=)`) errors where SAS prints `v w`; division by zero: SAS reports it at compile time without an observation dump, opensas at run time with a dump. (likely: src/exec.zig)
 - [TODO] GAP-syserrmisc (oracle, LOW) — left from BUG-sysccsteperr: `x=%unquote(&q)mno';` errors (unbalanced-quote check) where SAS gives v=mno; a %LET right after an invalid open-code statement or bad OPTIONS line (no step boundary between) still sees the old &SYSCC; PROC SORT with a missing BY variable exits rc 2 instead of 1; &SYSERRORTEXT/&SYSWARNINGTEXT carry opensas's own message wording (e.g. "File nosuch does not exist" vs SAS "File WORK.NOSUCH.DATA does not exist."). (likely: src/macro.zig, src/main.zig, src/proc.zig)
