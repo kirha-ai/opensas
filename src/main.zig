@@ -6232,12 +6232,8 @@ fn fmtCell(a: std.mem.Allocator, v: sas.Value, fmt: ?[]const u8) ![]const u8 {
 fn fmtValue(a: std.mem.Allocator, v: sas.Value) ![]const u8 {
     return switch (v) {
         .str => |s| s,
-        // A PLAIN missing prints the OPTIONS MISSING= char (BUG-optmissing);
-        // special missings (.A–.Z/._) keep their letter via bestNum.
-        .num => |x| if (std.math.isNan(x) and sas.Value.missingChar(x) == '.')
-            try std.fmt.allocPrint(a, "{c}", .{sas.io.global_missing})
-        else
-            try sas.format.bestNum(a, x),
+        // bestNum writes a missing as the MISSING= char or its special letter.
+        .num => |x| try sas.format.bestNum(a, x),
     };
 }
 

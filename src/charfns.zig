@@ -528,11 +528,12 @@ pub fn dispatch(ev: *eval.Evaluator, name: []const u8, args: []const Value) eval
     }
     if (eqi(name, "catx")) {
         // catx(sep, a, b, …): strip each value, join the non-blank ones with sep.
+        // A missing number is its MISSING= character (or special letter), so it
+        // is skipped only when that is blank.
         if (args.len < 1) return badArity(ev, name, "1 or more", args.len);
         const sep = try toStr(ev, args[0]); // separator used verbatim
         var parts: std.ArrayList([]const u8) = .empty;
         for (args[1..]) |arg| {
-            if (arg == .num and isMiss(arg.num)) continue; // missing numeric → skip
             const stripped = std.mem.trim(u8, try catStr(ev, arg), " ");
             if (stripped.len > 0) try parts.append(ev.arena, stripped);
         }

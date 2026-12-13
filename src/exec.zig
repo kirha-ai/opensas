@@ -9041,13 +9041,9 @@ pub const Executor = struct {
             // blanks here (e.g. `put x $char5.` → "ABC  "). So a GH#60 `''` blank
             // prints as a space; only CSV export drops an all-blank value (io.zig).
             .str => |s| s,
-            // SAS default numeric format (BEST12.) — trims f64 noise. A PLAIN
-            // missing prints the OPTIONS MISSING= char (BUG-optmissing); special
-            // missings (.A–.Z/._) keep their letter via bestNum.
-            .num => |x| if (std.math.isNan(x) and Value.missingChar(x) == '.')
-                try std.fmt.allocPrint(self.arena, "{c}", .{io.global_missing})
-            else
-                try format.bestNum(self.arena, x),
+            // SAS default numeric format (BEST12.) — trims f64 noise; a
+            // missing writes the MISSING= char or its special letter.
+            .num => |x| try format.bestNum(self.arena, x),
         };
     }
 

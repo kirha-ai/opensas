@@ -7655,13 +7655,11 @@ fn cellText(arena: std.mem.Allocator, v: Value) ![]const u8 {
         .str => |s| std.mem.trimEnd(u8, s, " "),
         .num => |x| if (!std.math.isNan(x) and x == @trunc(x) and @abs(x) < 1e15)
             try std.fmt.allocPrint(arena, "{d}", .{@as(i64, @intFromFloat(x))})
-        // A special missing (.A–.Z, ._) renders as its letter, matching PROC
-        // PRINT/PUT (BUG-sqlmissdisplay); overflow ±inf and plain NaN render `.`.
-        else if (std.math.isNan(x) and Value.missingChar(x) != '.')
-            try std.fmt.allocPrint(arena, "{c}", .{Value.missingChar(x)})
-        else if (!std.math.isFinite(x)) "."
+        else if (std.math.isInf(x)) "."
         // A fractional value renders with the BEST12. format, so a SQL result
-        // column matches what the DATA step would print (BUG-sqlbestfmt).
+        // column matches what the DATA step would print (BUG-sqlbestfmt), and
+        // a missing renders as the MISSING= char or its special letter,
+        // matching PROC PRINT/PUT (BUG-sqlmissdisplay).
         else try format.bestNum(arena, x),
     };
 }

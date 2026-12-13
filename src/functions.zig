@@ -4003,7 +4003,8 @@ fn specText(ev: *eval.Evaluator, v: Value) eval.Error![]const u8 {
 pub fn catStr(ev: *eval.Evaluator, v: Value) eval.Error![]const u8 {
     return switch (v) {
         .str => |s| s,
-        .num => |x| try format.bestNum(ev.arena, x),
+        // a missing under MISSING=' ' contributes nothing, like any blank
+        .num => |x| std.mem.trim(u8, try format.bestNum(ev.arena, x), " "),
     };
 }
 

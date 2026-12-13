@@ -2425,7 +2425,7 @@ fn applyNest(arena: std.mem.Allocator, v: Value, spec_text: []const u8, depth: u
         // (.A-.Z, ._) keeps its own character. PROC CORR's ODS tables store ._
         // in the diagonal p-values and SAS 9.4 M9 prints them as `_`.
         if (std.math.isNan(x)) {
-            const c = Value.missingChar(x);
+            const c = missChar(x);
             return missingAtPoint(arena, c, w, d, 0);
         }
         if (x >= 0 and x < pow10f(-@as(i32, @intCast(d)))) {
@@ -2458,8 +2458,6 @@ fn applyNest(arena: std.mem.Allocator, v: Value, spec_text: []const u8, depth: u
         const bx = valToNum(v);
         // OPTIONS MISSING= applies under BESTw. too (SAS: missing='*' gives
         // `       *` for `put m best8.`).
-        if (std.math.isNan(bx) and Value.missingChar(bx) == '.')
-            return justRight(arena, try arena.dupe(u8, &[_]u8{@import("io.zig").global_missing}), w);
         return justRight(arena, try bestNumW(arena, bx, w), w);
     }
     // NLNUM (en_US locale numeric) groups like COMMA (BUG-fmtxnlneg).
@@ -2471,7 +2469,7 @@ fn applyNest(arena: std.mem.Allocator, v: Value, spec_text: []const u8, depth: u
         const dx = eqi(spec.name, "dollarx");
         const xv = valToNum(v);
         // a missing value is not a number to re-punctuate (GAP-missingalign)
-        if (std.math.isNan(xv)) return missingAtPoint(arena, Value.missingChar(xv), spec.w, spec.d, 0);
+        if (std.math.isNan(xv)) return missingAtPoint(arena, missChar(xv), spec.w, spec.d, 0);
         const s = try renderNum(arena, xv, spec.w, spec.d, true, dx, false);
         const m = try arena.dupe(u8, s); // dupe → mutable; each apply call is a fresh arena
         for (m) |*c| c.* = switch (c.*) {
@@ -2579,7 +2577,9 @@ fn renderOctal(arena: std.mem.Allocator, x: f64, w: usize) Error![]const u8 {
 }
 
 fn renderHexNum(arena: std.mem.Allocator, x: f64, w: usize) Error![]const u8 {
-    if (!std.math.isFinite(x)) return renderChar(arena, "", w); // missing → blanks
+    // ponytail: HEX16. of a missing value writes blanks; SAS writes its bits.
+    if (std.math.isNan(x) and w < 16) return justRight(arena, missStr(x), w);
+    if (!std.math.isFinite(x)) return renderChar(arena, "", w);
     // HEXw. with w>=16 shows the raw 8-byte IEEE double, big-endian, as 16 hex
     // digits (36.6 → 40424CCCCCCCCCCD) — not the integer magnitude (GH#46).
     if (w >= 16) {
@@ -2638,10 +2638,7 @@ fn stars(arena: std.mem.Allocator, w: usize) Error![]const u8 {
 /// PERCENT8.2 is `   .    ` and even PERCENT8. is `     .  `; NEGPAREN keeps
 /// one. Without decimals (and tail 0) the value is right-justified, as are
 /// BEST, E, date and time formats.
-fn missingAtPoint(arena: std.mem.Allocator, c_in: u8, w: usize, d: usize, tail: usize) Error![]const u8 {
-    // OPTIONS MISSING= replaces the ordinary missing value only (SAS:
-    // missing='*' gives `     *  ` under 8.2 and `       *` under 8.).
-    const c = if (c_in == '.') @import("io.zig").global_missing else c_in;
+fn missingAtPoint(arena: std.mem.Allocator, c: u8, w: usize, d: usize, tail: usize) Error![]const u8 {
     if ((d == 0 and tail == 0) or d + tail + 1 > w) return justRight(arena, try arena.dupe(u8, &[_]u8{c}), w);
     const field = try arena.alloc(u8, w);
     @memset(field, ' ');
@@ -2650,7 +2647,7 @@ fn missingAtPoint(arena: std.mem.Allocator, c_in: u8, w: usize, d: usize, tail: 
 }
 
 fn renderNum(arena: std.mem.Allocator, x: f64, w: usize, d_in: usize, commas: bool, dollar: bool, zero: bool) Error![]const u8 {
-    if (std.math.isNan(x)) return missingAtPoint(arena, Value.missingChar(x), w, d_in, 0);
+    if (std.math.isNan(x)) return missingAtPoint(arena, missChar(x), w, d_in, 0);
 
     const finish = struct {
         fn f(ar: std.mem.Allocator, body: []const u8, width: usize, z: bool) Error![]const u8 {
@@ -2812,7 +2809,7 @@ fn eMantissa(ax: f64, exp: i32) f64 {
 
 fn renderE(arena: std.mem.Allocator, x: f64, w: usize, d_in: usize) Error![]const u8 {
     // A special missing writes its letter (SAS 9.4: `.B` under E10. is `         B`).
-    if (std.math.isNan(x)) return justRight(arena, try arena.dupe(u8, &[_]u8{Value.missingChar(x)}), w);
+    if (std.math.isNan(x)) return justRight(arena, try arena.dupe(u8, &[_]u8{missChar(x)}), w);
     if (!std.math.isFinite(x)) return justRight(arena, ".", w);
     const neg = x < 0;
     const ax = @abs(x);
@@ -2908,7 +2905,7 @@ fn buildEBody(arena: std.mem.Allocator, ax: f64, exp_in: i32, exp_digits: usize,
 /// right before the number and blanks both paren slots (SAS 9.4:
 /// `percentn.` of -0.25 is ` -25% `, `percentn5.` `-25% `).
 fn renderPercentN(arena: std.mem.Allocator, x: f64, w: usize, d_in: usize, minus: bool) Error![]const u8 {
-    if (std.math.isNan(x)) return missingAtPoint(arena, Value.missingChar(x), w, d_in, 2);
+    if (std.math.isNan(x)) return missingAtPoint(arena, missChar(x), w, d_in, 2);
     const scaled = x * 100.0;
     const neg = scaled < 0;
     if (w == 0) {
@@ -3024,7 +3021,7 @@ fn renderNlpctn(arena: std.mem.Allocator, x: f64, w: usize, d_in: usize) Error![
 /// ladder) → drop grouping → BESTw (`7.78E6`, separators NOT swapped under
 /// EUROX) → asterisks (GAP-fmtwrite-unimpl).
 fn renderEuro(arena: std.mem.Allocator, x: f64, w: usize, d_in: usize, swap: bool) Error![]const u8 {
-    if (std.math.isNan(x)) return missingAtPoint(arena, Value.missingChar(x), w, d_in, 0);
+    if (std.math.isNan(x)) return missingAtPoint(arena, missChar(x), w, d_in, 0);
     var d: usize = @min(d_in, 15);
     while (true) : (d -= 1) {
         if (try euroBody(arena, x, d, true, true, swap)) |body|
@@ -3073,7 +3070,7 @@ fn euroBody(arena: std.mem.Allocator, x: f64, d: usize, commas: bool, symbol: bo
 /// any display-fitting answer is unverifiable anyway.
 fn renderFract(arena: std.mem.Allocator, x: f64, w_in: usize) Error![]const u8 {
     const w = if (w_in == 0) 10 else w_in; // doc default 10
-    if (std.math.isNan(x)) return justRight(arena, try arena.dupe(u8, &[_]u8{Value.missingChar(x)}), w);
+    if (std.math.isNan(x)) return justRight(arena, try arena.dupe(u8, &[_]u8{missChar(x)}), w);
     const ax = @abs(x);
     const neg = x < 0;
     // Display budget: [-]p/q must fit w. Beyond 1e30 even `n/1` overflows w ≤ 32.
@@ -3262,8 +3259,8 @@ fn dBody(arena: std.mem.Allocator, x: f64, w: usize, p: usize, u: usize, neg: us
 /// lines up on the paren. Right-justified in `w` (BUG-fmtxnlneg).
 fn renderNegParen(arena: std.mem.Allocator, x: f64, w: usize, d_in: usize) Error![]const u8 {
     // GAP-missingalign: NEGPAREN10.2 is `      .   ` in SAS (one column kept
-    // for the parenthesis). ponytail: NEGPARENw. without decimals was not run.
-    if (std.math.isNan(x)) return if (d_in > 0) missingAtPoint(arena, Value.missingChar(x), w, d_in, 1) else justRight(arena, missStr(x), w);
+    // for the parenthesis), and NEGPAREN8. `      . `.
+    if (std.math.isNan(x)) return missingAtPoint(arena, missChar(x), w, d_in, 1);
     // When the parenthesized form of the magnitude does not fit `w`, SAS 9.4
     // writes COMMAw.d instead, for either sign (`negparen6.` of -1234.5 is
     // `-1,235` and of 1234.5678 ` 1,235`; `negparen9.2` of -1234.5 is
@@ -4297,7 +4294,7 @@ const roman_numerals = [_]RomanNumeral{
 /// `******`, `-3.9` under ROMAN3. `***`).
 fn renderRoman(arena: std.mem.Allocator, x: f64, w: usize) Error![]const u8 {
     const width = if (w == 0) 6 else w;
-    if (std.math.isNan(x)) return justRight(arena, missStr(x), width);
+    if (std.math.isNan(x)) return renderChar(arena, missStr(x), width); // left, like the numerals
     if (!(x > -1.0e15 and x < 1.0e15))
         return justRight(arena, try std.fmt.allocPrint(arena, "{d}", .{x}), width);
     const n: i64 = @intFromFloat(@trunc(x));
@@ -4585,10 +4582,21 @@ fn appendPadded(arena: std.mem.Allocator, body: *std.ArrayList(u8), n: u32, widt
 /// a special missing. Every numeric format writes it (SAS 9.4 run: `.E` under
 /// DATE9. prints E), not a plain period.
 fn missStr(x: f64) []const u8 {
-    const table = "._ABCDEFGHIJKLMNOPQRSTUVWXYZ";
-    const ch = Value.missingChar(x);
-    const k = std.mem.indexOfScalar(u8, table, ch) orelse 0;
-    return table[k .. k + 1];
+    return all_bytes[missChar(x)..][0..1];
+}
+
+const all_bytes: [256]u8 = blk: {
+    var tab: [256]u8 = undefined;
+    for (&tab, 0..) |*b, i| b.* = i;
+    break :blk tab;
+};
+
+/// The character a missing numeric is written as: OPTIONS MISSING= for the
+/// ordinary missing value (blank included), the letter or `_` for a special one
+/// (SAS 9.4: `missing=' '` blanks `put(., date9.)`; `.A` still writes A).
+fn missChar(x: f64) u8 {
+    const c = Value.missingChar(x);
+    return if (c == '.') @import("io.zig").global_missing else c;
 }
 
 /// Right-justify `s` in width `w`, blank-padded on the left. Overflow (`s`
@@ -4679,7 +4687,7 @@ pub fn bestNumW(arena: std.mem.Allocator, x: f64, w_in: usize) Error![]const u8 
     // BEFORE any width arithmetic, or `w - sign` underflows usize on a negative
     // value and aborts (BUG-bestnumwidth0). w ≥ 1 below, so `w - sign` ≥ 0.
     const w = if (w_in == 0) 12 else w_in;
-    if (std.math.isNan(x)) return arena.dupe(u8, &[_]u8{Value.missingChar(x)}); // `.`/`A`-`Z`/`_`
+    if (std.math.isNan(x)) return arena.dupe(u8, &[_]u8{missChar(x)}); // `.`/`A`-`Z`/`_`
     if (!std.math.isFinite(x)) return "."; // overflow ±inf
     if (x == 0) return "0";
     const sign: usize = if (x < 0) 1 else 0;
