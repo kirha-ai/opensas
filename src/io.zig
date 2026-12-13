@@ -321,12 +321,17 @@ fn listCharValue(pdv: *Pdv, slot: usize, informat: ?[]const u8, tok: []const u8)
     format.checkCharInformat(informatName(informat orelse ""));
     const w = format.parseSpec(informat orelse "").w;
     if (vr.len == 0) vr.len = if (w > 0) w else 8; // BUG-inputlistlen default
+    // $w. (and a bare `$`) drops the leading blanks, which a delimited field
+    // has when quoted or when the delimiter is not a blank; the named
+    // informats ($CHARw. among them) keep them.
+    const name = informatName(informat orelse "");
+    const field = if (name.len == 0) std.mem.trimStart(u8, tok, " ") else tok;
     // BUG-inputcharperiod: the $w. informat (and bare `$` list input) reads a
     // field that is a single period as a blank (missing) value; only
     // $CHARw. keeps the period verbatim.
-    if (std.mem.eql(u8, tok, ".") and !eqi(informatName(informat orelse ""), "char")) return "";
-    if (w > 0) return if (tok.len > w) tok[0..w] else tok;
-    return tok;
+    if (std.mem.eql(u8, field, ".") and !eqi(name, "char")) return "";
+    if (w > 0) return if (field.len > w) field[0..w] else field;
+    return field;
 }
 
 /// Language Reference: Concepts p.171: "NOTE: SAS went to a new line when INPUT statement reached past
@@ -1113,7 +1118,12 @@ fn readDelim(pdv: *Pdv, items: []const ast.InputItem, lines: []const []const u8,
 fn nextDelimField(a: std.mem.Allocator, line: []const u8, pos: *usize, d: []const u8, dsd: bool) ![]const u8 {
     if (pos.* > line.len) return ""; // no fields left
     var start = pos.*;
-    if (dsd and start < line.len and line[start] == '"') {
+    // Under DSD the blanks around a quoted value are not part of it (unless a
+    // blank is itself a delimiter).
+    const blanks = if (std.mem.indexOfScalar(u8, d, ' ') == null) " " else "";
+    const open = if (std.mem.indexOfNonePos(u8, line, start, blanks)) |q| q else line.len;
+    if (dsd and open < line.len and line[open] == '"') {
+        start = open;
         var i = start + 1;
         var esc = false; // saw a "" escape — the value needs unescaping below
         while (i < line.len) {
@@ -1141,8 +1151,12 @@ fn nextDelimField(a: std.mem.Allocator, line: []const u8, pos: *usize, d: []cons
             field = buf[0..n];
         }
         i += 1; // past the closing quote
-        if (i < line.len and std.mem.indexOfScalar(u8, d, line[i]) != null) i += 1; // past the delimiter
-        pos.* = if (i <= line.len) i else line.len + 1;
+        const after = std.mem.indexOfNonePos(u8, line, @min(i, line.len), blanks) orelse line.len;
+        if (after < line.len and std.mem.indexOfScalar(u8, d, line[after]) != null) {
+            pos.* = after + 1; // past the delimiter
+        } else if (after >= line.len) {
+            pos.* = line.len + 1; // the record is spent, as after an unquoted last field
+        } else pos.* = i;
         return field;
     }
     // Non-DSD list input (BUG-dlmcollapse): a RUN of consecutive delimiters counts
