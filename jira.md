@@ -25,8 +25,7 @@ what it changes.
 - [TODO] BUG-dsdleadblank (GH#99, oracle, P1 silent-wrong) — DSD list input keeps the leading blanks of a quoted value read with `$` (`a,"       7"` gives length 8; SAS 1). (likely: src/io.zig, src/exec.zig)  (queue dev4)
 - [TODO] BUG-invarlist (GH#98, oracle, P2 silent-different) — DATA step `flag="Y" in (a,b);` with variables is accepted; SAS: syntax error (constants or an array name only; PROC SQL differs). (likely: src/parser_expr.zig)  (queue dev4)
 - [TODO] GAP-scanq (GH#93, oracle, P2 fail-loud) — SCAN modifier `q` unsupported and exits 1; SAS returns `"b,c"` for word 2 of `a,"b,c",d`; other unsupported modifiers must exit 2. (likely: src/functions.zig)  (queue dev4)
-- [DOING @dev5] BUG-missingfileexit (GH#91, oracle, P1 silent-wrong) — a program file that cannot be read, or no argument, prints a message and exits 0; README: exit 1. (likely: src/main.zig)
-- [TODO] BUG-sortkeepempty (GH#88, oracle, P1 silent-wrong) — `proc sort data=e out=b(keep=x)` keeps every variable when the input has 0 observations; SAS keeps x only. (likely: src/proc.zig)  (queue dev5)
+- [DOING @dev5] BUG-sortkeepempty (GH#88, oracle, P1 silent-wrong) — `proc sort data=e out=b(keep=x)` keeps every variable when the input has 0 observations; SAS keeps x only. (likely: src/proc.zig)  (queue dev5)
 - [TODO] BUG-importnodbms (GH#90, oracle, P1 silent-wrong) — PROC IMPORT without DBMS= reads a .parquet file as CSV at rc 0; SAS: `ERROR: Unable to determine datasource type.  Please use the DBMS= option.` (likely: src/proc.zig)  (queue dev5)
 - [TODO] BUG-likepercentname (GH#86, oracle, P1 silent-wrong) — an unresolved `%name` in a double-quoted string is dropped (`like "IG.TR%TARGET%"` also matches IG.TRNT); SAS keeps the text and warns. (likely: src/macro.zig)  (queue dev5)
 
