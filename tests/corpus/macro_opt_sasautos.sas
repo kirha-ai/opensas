@@ -8,8 +8,8 @@
        tests/autocall — DIR2 answers;
      - a macro the first dir lacks (shout) still resolves from the second;
      - NOMAUTOSOURCE suspends the search: whisper is NOT yet compiled there,
-       so %whisper(C) is dropped (its "apparent invocation" WARNING is log
-       output, not stdout) and NO psst-C line reaches the listing;
+       so %whisper(C) stays text (a %PUT writes it to the log, with the
+       "apparent invocation" WARNING) and NO psst-C line reaches the listing;
      - MAUTOSOURCE resumes it: whisper resolves on the next try.
    MCOMPILENOTE=ALL (ch.20 p.454) rides along: the compile NOTEs go to the
    log, so the listing diff stays pure. */
@@ -17,7 +17,7 @@ options mautosource sasautos=('tests/autocall2', 'tests/autocall') mcompilenote=
 %greet(A)
 %shout(B)
 options nomautosource;
-%whisper(C)
+%put %whisper(C);
 options mautosource;
 %whisper(D)
 data _null_; put "END"; run;

@@ -20,13 +20,16 @@ data _null_; put 'CONTROL OK'; run;
 %macro s / store;
 data _null_; put 'STORE RAN — silent accept regressed'; run;
 %mend;
-%s
 %macro c / cmd;
 data _null_; put 'CMD RAN — silent accept regressed'; run;
 %mend;
-%c
 %macro u / bogusword;
 data _null_; put 'BOGUS RAN — silent accept regressed'; run;
 %mend;
-%u
 data _null_; put 'AFTER ERROR'; run;
+/* The three are undefined, so each call is left as text: an invalid statement
+   (ERROR 180-322), after which steps are only syntax-checked. */
+%s;
+%c;
+%u;
+data _null_; put 'RAN AFTER AN INVALID STATEMENT'; run;
