@@ -2941,20 +2941,27 @@ fn exprHasAgg(toks: []const Token) bool {
 /// True when `name` is a single-name GROUP BY term — constant per group, so a BARE
 /// selection of it collapses normally and never forces a remerge. `gexprs` are the
 /// RESOLVED group expressions (aliases/positionals already expanded).
-fn isGroupTerm(gexprs: []const []const Token, name: []const u8) bool {
+fn isGroupTerm(ds: *Dataset, gexprs: []const []const Token, name: []const u8) bool {
     for (gexprs) |g|
-        if (g.len == 1 and g[0].tag == .name and eqi(unqualify(g[0].text), name)) return true;
+        if (g.len == 1 and g[0].tag == .name and sameCol(ds, g[0].text, name)) return true;
     return false;
+}
+
+/// Whether two references name one contributing column: `a.id` and `b.id` of a
+/// join do not, `id` and `t.id` of a single table do.
+fn sameCol(ds: *Dataset, x: []const u8, y: []const u8) bool {
+    const i = resolveCol(ds, x) orelse return eqi(unqualify(x), unqualify(y));
+    return resolveCol(ds, y) == i;
 }
 
 /// True when `name` appears as a name token anywhere inside a resolved GROUP BY
 /// expression (e.g. `dt` within `group by year(dt)`, `v` within `group by (v>10)`,
 /// `age` within a CASE grouped by its alias). A select EXPRESSION built only from
 /// grouped columns is constant per group → not detail. (Subsumes isGroupTerm.)
-fn inGroupExpr(gexprs: []const []const Token, name: []const u8) bool {
+fn inGroupExpr(ds: *Dataset, gexprs: []const []const Token, name: []const u8) bool {
     for (gexprs) |g|
         for (g) |tk|
-            if (tk.tag == .name and eqi(unqualify(tk.text), name)) return true;
+            if (tk.tag == .name and sameCol(ds, tk.text, name)) return true;
     return false;
 }
 
@@ -2991,9 +2998,9 @@ fn exprHasDetailCol(toks: []const Token, gexprs: []const []const Token, ds: *Dat
         }
         if (toks[i].tag != .name) continue;
         if (atTag(toks, i + 1, .lparen)) continue; // a function name, not a column
-        const name = unqualify(toks[i].text);
+        const name = toks[i].text;
         if (resolveCol(ds, name) == null) continue; // keyword/alias, not a real column
-        if (!inGroupExpr(gexprs, name)) return true;
+        if (!inGroupExpr(ds, gexprs, name)) return true;
     }
     return false;
 }
@@ -3016,7 +3023,7 @@ fn hasDetailCol(arena: std.mem.Allocator, q: Query, ds: *Dataset) !bool {
         } else if (it.case_toks) |ct| {
             if (exprHasDetailCol(ct, gexprs, ds)) return true;
         } else if (it.col) |c| {
-            if (!isGroupTerm(gexprs, unqualify(c))) return true;
+            if (!isGroupTerm(ds, gexprs, c)) return true;
         }
     }
     return false;
@@ -3852,6 +3859,10 @@ fn execQuery(arena: std.mem.Allocator, lib: *Library, diags: *diag.Diagnostics, 
         return null;
     };
 
+    const outer_alias = g_from_alias;
+    defer g_from_alias = outer_alias;
+    g_from_alias = if (q.joins.len == 0) q.alias else null;
+
     // `alias.*` / bare `*` items now expand against the resolved (possibly joined)
     // dataset — each becomes a plain-column item (ISS-sqlaliasstar).
     q.items = try expandStars(arena, ds, q);
@@ -3872,6 +3883,7 @@ fn execQuery(arena: std.mem.Allocator, lib: *Library, diags: *diag.Diagnostics, 
     // taking the first table silently corrupts a merge (a bare RIGHT/FULL join key
     // then drops right-only rows to a missing key) — BUG-sqlambigcol.
     if (!(try validateNoAmbiguity(diags, ds, q))) return null;
+    if (q.joins.len > 0 and !(try validateQualified(diags, ds, q))) return null;
 
     // A summary function in WHERE is illegal in SAS ("Summary functions are not
     // allowed in the WHERE clause." — aggregates belong in HAVING). Left alone, a
@@ -4009,7 +4021,16 @@ fn orderCol(q: Query, cols: []const OutCol, o: Order) OrderCol {
         if (qualified) for (q.items, 0..) |it, k| {
             if (it.col != null and it.agg == null and eqi(it.col.?, name)) idx = idx orelse k;
         };
-        if (idx == null and (!qualified or q.joins.len == 0)) {
+        // `order by t.x` sorts by the source column: a computed item that is
+        // merely named `x` is not the key.
+        if (idx == null and qualified and q.joins.len == 0) for (cols, 0..) |_, k| {
+            const source: ?[]const u8 = if (k >= q.items.len) cols[k].name else if (q.items[k].agg == null) q.items[k].col else null;
+            if (source) |c| if (eqi(unqualify(c), unqualify(name))) {
+                idx = k;
+                break;
+            };
+        };
+        if (idx == null and !qualified) {
             const bare = unqualify(name);
             for (cols, 0..) |c, k| if (eqi(c.name, bare)) {
                 idx = k;
@@ -4320,7 +4341,7 @@ fn substituteAggs(arena: std.mem.Allocator, diags: *diag.Diagnostics, ds: *Datas
             const val = if (arg.len == 1 and arg[0].tag == .star)
                 try computeAgg(arena, diags, ds, f, true, null, grp, distinct)
             else if (arg.len == 1 and arg[0].tag == .name)
-                try computeAgg(arena, diags, ds, f, false, resolveCol(ds, arg[0].text), grp, distinct)
+                try computeAgg(arena, diags, ds, f, false, resolveCol(ds, arg[0].text) orelse return colNotFound(diags, arg[0].text), grp, distinct)
             else
                 try computeAggExpr(arena, diags, ds, f, arg, grp, distinct);
             try out.append(arena, try valueToken(arena, val));
@@ -4540,7 +4561,7 @@ fn buildJoin(arena: std.mem.Allocator, lib: *Library, diags: *diag.Diagnostics, 
     acc.* = Dataset.init(arena, "_join");
     // An alias hides the table name — qualify columns by it so `x.col` resolves
     // and a self-join's two sides get distinct qualifiers (BUG-sqljoinalias).
-    const t1q = t1alias orelse t1name;
+    const t1q = t1alias orelse unqualify(t1name);
     for (t1.columns.items) |c| _ = try acc.addColumnLike(try qualify(arena, t1q, c.name), c); // GH#49: keep format
     try acc.rows.appendSlice(arena, t1.rows.items); // same values, requalified columns
 
@@ -4559,6 +4580,12 @@ fn buildJoin(arena: std.mem.Allocator, lib: *Library, diags: *diag.Diagnostics, 
             if (isUnsupportedDict(step.table)) unsupportedDict(arena, step.table) else unsupported("PROC SQL: JOIN table not found");
             return null;
         }, step.opts); // GH#33: apply the joined table's dataset options
+        // `from lib.a, lib.b` answers to `a.x` / `b.x`. Two members of one name
+        // from different librefs keep the libref so their columns stay distinct.
+        if (step.alias == null and step.from_sub == null) {
+            const member = unqualify(step.table);
+            step.alias = if (hasQualifier(acc, member)) step.table else member;
+        }
         // PERF-sqlcommajoin: a comma step has no ON — push the top-level
         // `col = col` WHERE conjuncts linking the accumulated left side with
         // this step's table into a synthetic ON so joinTwo's hash fast path
@@ -4569,6 +4596,13 @@ fn buildJoin(arena: std.mem.Allocator, lib: *Library, diags: *diag.Diagnostics, 
         acc = (try joinTwo(arena, diags, acc, step, t2)) orelse return null;
     }
     return acc;
+}
+
+/// True when some column of `ds` is stored as `qual.col`.
+fn hasQualifier(ds: *Dataset, qual: []const u8) bool {
+    for (ds.columns.items) |c|
+        if (c.name.len > qual.len and c.name[qual.len] == '.' and eqi(c.name[0..qual.len], qual)) return true;
+    return false;
 }
 
 /// Parse a span that is supposed to be ONE WHOLE predicate and REFUSE a
@@ -4872,10 +4906,15 @@ fn passCol(name: []const u8, c: Column) OutCol {
     return .{ .name = name, .type = c.type, .format = c.format, .informat = c.informat, .label = c.label, .len = c.len };
 }
 
+/// The `from T alias` of the single-table query being evaluated (execQuery sets
+/// and restores it), so every row load answers to `alias.col`: inside a summary
+/// function, GROUP BY, HAVING and CASE as much as in WHERE.
+var g_from_alias: ?[]const u8 = null;
+
 /// Load a row into the PDV under each column's qualified name AND its unqualified
 /// alias, so a join's ON/WHERE may reference either `a.x` or (unambiguous) `x`.
 fn loadForEval(pdv: *Pdv, ds: *Dataset, row: []const Value) !void {
-    try loadForEvalAlias(pdv, ds, row, null);
+    try loadForEvalAlias(pdv, ds, row, g_from_alias);
 }
 
 /// As loadForEval, but a single-table column `col` also answers to `<alias>.col`
@@ -5104,7 +5143,7 @@ fn hasCorrelatedSubq(toks: []const Token, ds: *Dataset, outer_table: []const u8,
             for (toks[i + 2 .. j]) |tk| {
                 if (tk.tag == .name) if (std.mem.indexOfScalar(u8, tk.text, '.')) |d| {
                     const q = tk.text[0..d];
-                    if ((eqi(q, outer_table) or (outer_alias != null and eqi(q, outer_alias.?))) and resolveCol(ds, tk.text[d + 1 ..]) != null) return true;
+                    if ((eqi(q, unqualify(outer_table)) or (outer_alias != null and eqi(q, outer_alias.?))) and resolveCol(ds, tk.text[d + 1 ..]) != null) return true;
                 };
             }
             i = j + 1;
@@ -5124,9 +5163,9 @@ const ClassifiedRef = struct { kind: RefKind, col: usize };
 fn classifyRef(text: []const u8, q: Query, iq: Query, ds: *Dataset, itbl: *Dataset) ClassifiedRef {
     const dot = std.mem.lastIndexOfScalar(u8, text, '.') orelse return .{ .kind = .neither, .col = 0 };
     const qual = text[0..dot];
-    if (eqi(qual, iq.table) or (iq.alias != null and eqi(qual, iq.alias.?)))
+    if (eqi(qual, unqualify(iq.table)) or (iq.alias != null and eqi(qual, iq.alias.?)))
         return if (resolveCol(itbl, text)) |ci| .{ .kind = .inner, .col = ci } else .{ .kind = .neither, .col = 0 };
-    if (eqi(qual, q.table) or (q.alias != null and eqi(qual, q.alias.?)))
+    if (eqi(qual, unqualify(q.table)) or (q.alias != null and eqi(qual, q.alias.?)))
         return if (resolveCol(ds, text)) |ci| .{ .kind = .outer, .col = ci } else .{ .kind = .neither, .col = 0 };
     return .{ .kind = .neither, .col = 0 };
 }
@@ -5455,7 +5494,7 @@ fn detectScalarSubq(arena: std.mem.Allocator, lib: *Library, q: Query, ds: *Data
             else => return null,
         }
         if (it.agg_arg != null) return null;
-        const agg_col: ?usize = if (it.agg_star) null else if (it.col) |c| (resolveCol(itbl, unqualify(c)) orelse return null) else return null;
+        const agg_col: ?usize = if (it.agg_star) null else if (it.col) |c| (resolveCol(itbl, c) orelse return null) else return null;
         if (ineq != null) {
             // Inequality-filtered fold: only order-exact aggregates — count (an
             // integer) and min/max (order-independent), min/max restricted to the
@@ -5609,7 +5648,7 @@ fn substituteExists(arena: std.mem.Allocator, lib: *Library, diags: *diag.Diagno
 /// (`from T x` → `x.col`), else the table name — an alias shadows the name, so
 /// matching only the effective qualifier avoids rebinding the inner table's refs.
 fn correlateSubq(arena: std.mem.Allocator, toks: []const Token, ds: *Dataset, ri: usize, outer_table: []const u8, outer_alias: ?[]const u8) diag.Error![]const Token {
-    const outer_q = outer_alias orelse outer_table;
+    const outer_q = outer_alias orelse unqualify(outer_table);
     var out: std.ArrayList(Token) = .empty;
     for (toks) |tk| {
         // the lexer coalesces `table.col` into one `.name` token, so a correlated
@@ -5792,7 +5831,7 @@ fn execStarRemerge(arena: std.mem.Allocator, lib: *Library, ds: *Dataset, diags:
         try srows.append(arena, ri);
     }
     var res = Result{ .cols = try cols.toOwnedSlice(arena), .rows = try rows.toOwnedSlice(arena) };
-    try orderRows(arena, diags, &res, q.order, null, .{ .ds = ds, .rows = srows.items });
+    try orderRows(arena, diags, &res, q.order, null, .{ .ds = ds, .rows = srows.items, .q = q });
     return res;
 }
 
@@ -5821,7 +5860,7 @@ fn execRowWise(arena: std.mem.Allocator, lib: *Library, ds: *Dataset, diags: *di
             try rows.append(arena, cells);
         }
         var res = Result{ .cols = try cols.toOwnedSlice(arena), .rows = try rows.toOwnedSlice(arena) };
-        try orderRows(arena, diags, &res, q.order, null, .{ .ds = ds, .rows = kept });
+        try orderRows(arena, diags, &res, q.order, null, .{ .ds = ds, .rows = kept, .q = q });
         return res;
     }
     // output column names (an expression/CASE without an alias gets `_colN`)
@@ -5926,7 +5965,7 @@ fn execRowWise(arena: std.mem.Allocator, lib: *Library, ds: *Dataset, diags: *di
     }
 
     var res = Result{ .cols = try cols.toOwnedSlice(arena), .rows = try rows.toOwnedSlice(arena) };
-    try orderRows(arena, diags, &res, q.order, null, .{ .ds = ds, .rows = kept });
+    try orderRows(arena, diags, &res, q.order, null, .{ .ds = ds, .rows = kept, .q = q });
     return res;
 }
 
@@ -6342,7 +6381,7 @@ fn uniqueOutputCol(q: Query, name: []const u8) bool {
 /// First UNQUALIFIED ambiguous name in a token stream, or null. A nested
 /// `(select …)` owns its own names (skipped whole); a `name(` is a function call;
 /// a SELECT alias resolves to the output column, not a contributing table.
-fn firstAmbiguous(ds: *Dataset, q: Query, toks: []const Token) ?[]const u8 {
+fn firstAmbiguous(ds: *Dataset, q: ?Query, toks: []const Token) ?[]const u8 {
     var i: usize = 0;
     while (i < toks.len) : (i += 1) {
         if (toks[i].tag == .lparen and atKw(toks, i + 1, "select")) {
@@ -6357,7 +6396,11 @@ fn firstAmbiguous(ds: *Dataset, q: Query, toks: []const Token) ?[]const u8 {
         }
         if (toks[i].tag != .name) continue;
         if (atTag(toks, i + 1, .lparen)) continue; // a function name, not a column
-        if (isSelectAlias(q, toks[i].text)) continue; // resolves to the output alias
+        // With a query, a SELECT alias resolves to the output column. In the
+        // SELECT list itself (null) only `calculated alias` does.
+        if (q) |qq| {
+            if (isSelectAlias(qq, toks[i].text)) continue;
+        } else if (i > 0 and tkKw(toks[i - 1], "calculated")) continue;
         if (ambiguousCol(ds, toks[i].text)) return toks[i].text;
     }
     return null;
@@ -6375,13 +6418,13 @@ fn ambigErr(diags: *diag.Diagnostics, name: []const u8) diag.Error!bool {
 fn validateNoAmbiguity(diags: *diag.Diagnostics, ds: *Dataset, q: Query) diag.Error!bool {
     for (q.items) |it| {
         if (it.expr_toks) |et| {
-            if (firstAmbiguous(ds, q, et)) |c| return ambigErr(diags, c);
+            if (firstAmbiguous(ds, null, et)) |c| return ambigErr(diags, c);
         } else if (it.case_toks) |ct| {
-            if (firstAmbiguous(ds, q, ct)) |c| return ambigErr(diags, c);
+            if (firstAmbiguous(ds, null, ct)) |c| return ambigErr(diags, c);
         } else if (it.agg_arg) |ag| {
-            if (firstAmbiguous(ds, q, ag)) |c| return ambigErr(diags, c);
+            if (firstAmbiguous(ds, null, ag)) |c| return ambigErr(diags, c);
         } else if (it.col) |c| {
-            if (!isSelectAlias(q, c) and ambiguousCol(ds, c)) return ambigErr(diags, c);
+            if (ambiguousCol(ds, c)) return ambigErr(diags, c);
         }
     }
     if (q.where) |w| if (firstAmbiguous(ds, q, w)) |c| return ambigErr(diags, c);
@@ -6400,6 +6443,60 @@ fn validateNoAmbiguity(diags: *diag.Diagnostics, ds: *Dataset, q: Query) diag.Er
         }
     }
     return true;
+}
+
+/// In a join every column is stored as `qualifier.col`, so a qualified reference
+/// that is not one of them resolves nowhere. Left to the per-row evaluation it
+/// would read as missing, so it is an ERROR in every clause.
+fn validateQualified(diags: *diag.Diagnostics, ds: *Dataset, q: Query) diag.Error!bool {
+    for (q.items) |it| {
+        if (it.expr_toks orelse it.case_toks orelse it.agg_arg) |toks| {
+            if (!try qualifiedSpanOk(diags, ds, toks)) return false;
+        } else if (it.col) |c| {
+            if (!try qualifiedOk(diags, ds, c, 0)) return false;
+        }
+    }
+    if (q.where) |w| if (!try qualifiedSpanOk(diags, ds, w)) return false;
+    for (q.group_exprs) |g| if (!try qualifiedSpanOk(diags, ds, g)) return false;
+    if (q.having) |h| if (!try qualifiedSpanOk(diags, ds, h)) return false;
+    for (q.order) |o| {
+        if (o.expr_toks orelse o.case_toks) |toks| {
+            if (!try qualifiedSpanOk(diags, ds, toks)) return false;
+        } else if (o.idx == null) {
+            if (!try qualifiedOk(diags, ds, o.col, 0)) return false;
+        }
+    }
+    return true;
+}
+
+/// A nested `(select …)` resolves its own names and is skipped whole.
+fn qualifiedSpanOk(diags: *diag.Diagnostics, ds: *Dataset, toks: []const Token) diag.Error!bool {
+    var i: usize = 0;
+    while (i < toks.len) : (i += 1) {
+        if (toks[i].tag == .lparen and atKw(toks, i + 1, "select")) {
+            var depth: usize = 0;
+            while (i < toks.len) : (i += 1) {
+                if (toks[i].tag == .lparen) depth += 1 else if (toks[i].tag == .rparen) {
+                    depth -= 1;
+                    if (depth == 0) break;
+                }
+            }
+            continue;
+        }
+        if (toks[i].tag != .name or atTag(toks, i + 1, .lparen)) continue;
+        if (!try qualifiedOk(diags, ds, toks[i].text, toks[i].line)) return false;
+    }
+    return true;
+}
+
+fn qualifiedOk(diags: *diag.Diagnostics, ds: *Dataset, name: []const u8, line: usize) diag.Error!bool {
+    const dot = std.mem.lastIndexOfScalar(u8, name, '.') orelse return true;
+    if (dot == 0 or dot + 1 == name.len or ds.indexOf(name) != null) return true;
+    if (hasQualifier(ds, name[0..dot]))
+        try diags.report(.err, line, "PROC SQL: Column {s} could not be found in the table/view identified with the correlation name {s}.", .{ name[dot + 1 ..], name[0..dot] })
+    else
+        try diags.report(.err, line, "PROC SQL: Unresolved reference to table/correlation name {s}.", .{name[0..dot]});
+    return false;
 }
 
 /// Output-column names (an expression/CASE without an alias gets `_colN`).
@@ -6704,7 +6801,7 @@ fn execGrouped(arena: std.mem.Allocator, lib: *Library, ds: *Dataset, diags: *di
                 cells[k] = if (it.agg_arg) |arg|
                     try computeAggExpr(arena, diags, ds, f, arg, grp, it.agg_distinct)
                 else
-                    try computeAgg(arena, diags, ds, f, it.agg_star, if (it.col) |c| resolveCol(ds, unqualify(c)) else null, grp, it.agg_distinct);
+                    try computeAgg(arena, diags, ds, f, it.agg_star, if (it.col) |c| resolveCol(ds, c) orelse return colNotFound(diags, c) else null, grp, it.agg_distinct);
             } else if (it.col) |c| {
                 const j = resolveCol(ds, c) orelse return colNotFound(diags, c); // was an unchecked .? (crash)
                 cells[k] = ds.row(reps.items[gi])[j]; // group key: same across the group
@@ -6719,19 +6816,23 @@ fn execGrouped(arena: std.mem.Allocator, lib: *Library, ds: *Dataset, diags: *di
         if (order_has_case) { // sort key per surviving row, aggregates resolved over the group
             const key = try arena.alloc(Value, q.order.len);
             for (q.order, 0..) |o, oi| {
-                if (o.case_toks != null and has_rows) try loadForEval(&pdv, ds, ds.row(reps.items[gi]));
+                if ((o.case_toks != null or o.expr_toks != null) and has_rows) try loadForEval(&pdv, ds, ds.row(reps.items[gi]));
                 // SELECT output columns (aliases) are visible to the CASE, bare or via
                 // CALCULATED aliases are allowed; an aggregate itself is rejected at parse.
-                if (o.case_toks != null) for (cols.items, cells) |c, v| try bindCol(&pdv, c.name, c.type, c.len, v);
+                if (o.case_toks != null or o.expr_toks != null) for (cols.items, cells) |c, v| try bindCol(&pdv, c.name, c.type, c.len, v);
                 key[oi] = if (o.case_toks) |ct0| blk2: {
                     const ct = try removeCalculated(arena, ct0);
                     break :blk2 (evalCase(arena, lib, diags, &ev, try substituteAggs(arena, diags, ds, if (hasSubquery(ct))
                         try substituteSubqueries(arena, lib, diags, ct, if (has_rows) RowCtx{ .ds = ds, .ri = reps.items[gi], .table = q.table, .alias = q.alias } else null)
                     else
                         ct, grp), if (has_rows) RowCtx{ .ds = ds, .ri = reps.items[gi], .table = q.table, .alias = q.alias } else null) catch Value.missing);
-                } else if (o.idx) |ci|
+                } else if (o.expr_toks) |et|
+                    (evalExprItem(arena, diags, &ev, et) catch Value.missing)
+                else if (o.idx) |ci|
                     (if (ci < cells.len) cells[ci] else Value.missing)
                 else nm: {
+                    const src: OrderSrc = .{ .ds = ds, .rows = reps.items, .q = q };
+                    if (src.qualifiedCol(o.col)) |j| break :nm src.value(gi, j);
                     for (cols.items, 0..) |c, ci| if (eqi(c.name, unqualify(o.col))) break :nm cells[ci];
                     // a non-selected source column (e.g. the GROUP BY key) rides the
                     // group's rep row; a genuinely unknown name fails loud in orderRows
@@ -6744,7 +6845,7 @@ fn execGrouped(arena: std.mem.Allocator, lib: *Library, ds: *Dataset, diags: *di
     }
     retypeComputed(cols.items, q.items, rows.items); // BUG-sqlremergecharcol
     var res = Result{ .cols = try cols.toOwnedSlice(arena), .rows = try rows.toOwnedSlice(arena) };
-    try orderRows(arena, diags, &res, q.order, if (order_has_case) order_keys.items else null, .{ .ds = ds, .rows = srows.items });
+    try orderRows(arena, diags, &res, q.order, if (order_has_case) order_keys.items else null, .{ .ds = ds, .rows = srows.items, .q = q });
     return res;
 }
 
@@ -6893,7 +6994,7 @@ fn execRemerge(arena: std.mem.Allocator, lib: *Library, ds: *Dataset, diags: *di
                 aggvals[slot] = if (it.agg_arg) |arg|
                     try computeAggExpr(arena, diags, ds, f, arg, grp, it.agg_distinct)
                 else
-                    try computeAgg(arena, diags, ds, f, it.agg_star, if (it.col) |c| resolveCol(ds, unqualify(c)) else null, grp, it.agg_distinct);
+                    try computeAgg(arena, diags, ds, f, it.agg_star, if (it.col) |c| resolveCol(ds, c) orelse return colNotFound(diags, c) else null, grp, it.agg_distinct);
             }
         }
     }
@@ -6968,7 +7069,7 @@ fn execRemerge(arena: std.mem.Allocator, lib: *Library, ds: *Dataset, diags: *di
     }
     retypeComputed(cols.items, q.items, rows.items); // BUG-sqlremergecharcol
     var res = Result{ .cols = try cols.toOwnedSlice(arena), .rows = try rows.toOwnedSlice(arena) };
-    try orderRows(arena, diags, &res, q.order, null, .{ .ds = ds, .rows = srows.items });
+    try orderRows(arena, diags, &res, q.order, null, .{ .ds = ds, .rows = srows.items, .q = q });
     return res;
 }
 
@@ -7082,7 +7183,60 @@ fn computeAgg(arena: std.mem.Allocator, diags: *diag.Diagnostics, ds: *Dataset, 
 /// Row-aligned source context for ORDER BY: `rows[i]` is the contributing-table
 /// row that produced `res.rows[i]`, so an ORDER BY name missing from the SELECT
 /// list still sorts by its real per-row value (BUG-sqlordernonselected).
-const OrderSrc = struct { ds: *Dataset, rows: []const usize };
+const OrderSrc = struct {
+    ds: *Dataset,
+    rows: []const usize,
+    q: Query,
+
+    /// The contributing column a qualified ORDER BY name stands for. It sorts
+    /// by that column even when the output has another column of the same name.
+    fn qualifiedCol(self: OrderSrc, name: []const u8) ?usize {
+        const dot = std.mem.lastIndexOfScalar(u8, name, '.') orelse return null;
+        if (self.ds.indexOf(name)) |j| return j;
+        if (self.q.joins.len > 0) return null;
+        const qual = name[0..dot];
+        if (!eqi(qual, unqualify(self.ds.name)) and !eqi(qual, unqualify(self.q.table)) and
+            !(self.q.alias != null and eqi(qual, self.q.alias.?))) return null;
+        return resolveCol(self.ds, name[dot + 1 ..]);
+    }
+
+    fn selects(self: OrderSrc, col: usize) bool {
+        if (self.q.star) return true;
+        for (self.q.items) |it| if (it.col) |c|
+            if (it.agg == null and resolveCol(self.ds, c) == col) return true;
+        return false;
+    }
+
+    /// Row `ri`'s contributing value; missing for the summary row of no rows.
+    fn value(self: OrderSrc, ri: usize, col: usize) Value {
+        const r = self.rows[ri];
+        return if (r < self.ds.rows.items.len) self.ds.row(r)[col] else Value.missing;
+    }
+
+    /// Bind row `ri` for an ORDER BY expression. A bare name that is an output
+    /// column keeps the output value; every other reference reads the source.
+    fn load(self: OrderSrc, pdv: *Pdv, ri: usize, cols: []const OutCol) !void {
+        const r = self.rows[ri];
+        if (r >= self.ds.rows.items.len) return;
+        for (self.ds.columns.items, self.ds.row(r)) |c, v| {
+            const bare = unqualify(c.name);
+            const shadowed = for (cols) |o| {
+                if (eqi(o.name, bare)) break true;
+            } else false;
+            if (!shadowed) try bindCol(pdv, bare, c.type, c.len, v);
+            if (bare.len != c.name.len) {
+                try bindCol(pdv, c.name, c.type, c.len, v);
+                continue;
+            }
+            const table = try std.fmt.allocPrint(pdv.arena, "{s}.{s}", .{ unqualify(self.ds.name), c.name });
+            try bindCol(pdv, table, c.type, c.len, v);
+            if (self.q.alias) |al| {
+                const aliased = try std.fmt.allocPrint(pdv.arena, "{s}.{s}", .{ al, c.name });
+                try bindCol(pdv, aliased, c.type, c.len, v);
+            }
+        }
+    }
+};
 
 /// `precomp`, when given, is the sort-key vector per row (aligned with res.rows) —
 /// used by the grouped path so a CASE containing an aggregate resolves over its
@@ -7103,6 +7257,14 @@ fn orderRows(arena: std.mem.Allocator, diags: *diag.Diagnostics, res: *Result, o
     for (order, 0..) |o, oi| {
         src_col[oi] = null;
         if (o.case_toks != null or o.expr_toks != null or o.idx != null) continue;
+        if (src) |s| if (s.qualifiedCol(o.col)) |j| {
+            src_col[oi] = j;
+            if (!noted and !s.selects(j)) {
+                noted = true;
+                try diags.note(0, "The query as specified involves ordering by an item that doesn't appear in its SELECT clause.", .{});
+            }
+            continue;
+        };
         for (res.cols) |c| {
             if (eqi(c.name, unqualify(o.col))) break;
         } else {
@@ -7131,7 +7293,10 @@ fn orderRows(arena: std.mem.Allocator, diags: *diag.Diagnostics, res: *Result, o
         var ev: eval.Evaluator = .{ .arena = arena, .pdv = &pdv, .diags = diags, .call_fn = &sqlDispatch };
         for (res.rows, 0..) |row, ri| {
             kv[ri] = try arena.alloc(Value, order.len);
-            if (has_expr) for (res.cols, row) |c, v| try bindCol(&pdv, c.name, c.type, c.len, v);
+            if (has_expr) {
+                for (res.cols, row) |c, v| try bindCol(&pdv, c.name, c.type, c.len, v);
+                if (src) |s| try s.load(&pdv, ri, res.cols);
+            }
             for (order, 0..) |o, oi| {
                 kv[ri][oi] = if (o.case_toks) |ct|
                     (evalCase(arena, null, diags, &ev, ct, null) catch Value.missing) // subquery-free: guarded above
@@ -7140,8 +7305,8 @@ fn orderRows(arena: std.mem.Allocator, diags: *diag.Diagnostics, res: *Result, o
                 else if (o.idx) |ci|
                     (if (ci < row.len) row[ci] else Value.missing)
                 else nm: {
+                    if (src_col[oi]) |j| break :nm src.?.value(ri, j);
                     for (res.cols, 0..) |c, ci| if (eqi(c.name, unqualify(o.col))) break :nm row[ci];
-                    if (src_col[oi]) |j| break :nm src.?.ds.row(src.?.rows[ri])[j];
                     break :nm Value.missing; // unreachable — named keys pre-validated above
                 };
             }
@@ -8499,6 +8664,37 @@ test "SQL INFORMAT= coercion notes invalid data like the INPUT function (GAP-sql
         try runSql(a, &lib, &d, "proc sql; create table u (n num informat=8.); insert into u values (1); update u set n='zzz'; quit;");
         try t.expect(hasNote(&d, "Invalid argument to function INPUT."));
         try t.expect(lib.find("u").?.row(0)[0].isMissing());
+    }
+}
+
+test "a qualified reference that names no column of a join is an error (GH#82)" {
+    const cases = [_][]const u8{
+        "select max(c.v) as m from a, b where a.id=b.id;",
+        "select max(a.nosuch) as m from a, b where a.id=b.id;",
+        "select sum(c.v+1) as m from a, b where a.id=b.id;",
+        "select a.id, case when c.v>0 then 1 else 0 end as f from a, b where a.id=b.id;",
+        "select a.id from a, b where a.id=b.id order by c.v;",
+        // the item's own name does not hide an ambiguous argument
+        "select max(v) as v from a, b where a.id=b.id;",
+    };
+    for (cases) |sql| {
+        var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+        defer arena.deinit();
+        const al = arena.allocator();
+        var diags = diag.Diagnostics.init(al);
+        var lib = Library.init(al);
+        for ([_][]const u8{ "a", "b" }) |name| {
+            const ds = try al.create(Dataset);
+            ds.* = Dataset.init(al, name);
+            _ = try ds.addColumn("id", .num);
+            _ = try ds.addColumn("v", .num);
+            try ds.appendRow(&.{ numV(1), numV(2) });
+            try lib.put(name, ds);
+        }
+        const src = try std.fmt.allocPrint(al, "proc sql; create table o as {s} quit;", .{sql});
+        runSql(al, &lib, &diags, src) catch {};
+        try t.expect(diags.hasErrors());
+        try t.expect(lib.find("o") == null);
     }
 }
 
