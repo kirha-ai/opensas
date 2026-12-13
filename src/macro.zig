@@ -2308,6 +2308,9 @@ fn applySasautosRaw(st: *State, stmt: []const u8, from: usize, end: *usize) Erro
         n = 1;
     }
     if (!clean or n == 0 or n > max_autocall_dirs) return;
+    // The list outlives `stmt`, which may be a slice of an output buffer that
+    // is freed when it next grows.
+    for (specs[0..n]) |*spec| spec.text = try st.a.dupe(u8, spec.text);
     setAutocallSpecs(specs[0..n]);
 }
 
