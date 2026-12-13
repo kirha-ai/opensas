@@ -758,8 +758,16 @@ in_test        = [ "NOT" ] "IN" [ ":" ]                            (* opensas *)
                     An ARRAY NAME right operand searches the array's elements
                     (Language Reference: Concepts p.128 numeric / p.130 character, Example Code
                     6.2/6.3) — fixture in_array_operand. A `{*} _numeric_`
-                    array is loud (members known only at run time). *)
-in_value       = expression | expression ":" expression ; (* M:N inclusive range → lhs>=M and lhs<=N *) (* opensas *)
+                    array is loud (members known only at run time). A WHERE
+                    expression has no arrays. *)
+in_value       = constant | constant ":" constant ; (* M:N inclusive range → lhs>=M and lhs<=N *) (* opensas *)
+                 (* `constant` is a number with an optional sign, a quoted
+                    string, a date / time / datetime / hex constant or a missing
+                    value (Language Reference: Concepts p.127-128): a variable,
+                    call or expression is a syntax error, in DATA step, WHERE and
+                    PROC SQL. `1 -2` is two values. A `+` value with no comma
+                    before it, and the `n*value` repetition factor, are loud.
+                    Fixture in_constant_list. *)
 
 concat_expr    = add_expr   { ( "||" | "!!" | "¦¦" ) add_expr } ;  (* Group IV *) (* opensas *)
 add_expr       = mul_expr   { ( "+" | "-" )         mul_expr } ;   (* Group III *) (* opensas *)

@@ -4821,7 +4821,8 @@ fn hasQualifier(ds: *Dataset, qual: []const u8) bool {
 fn parseWholeSpan(arena: std.mem.Allocator, diags: *diag.Diagnostics, toks: []const Token, what: []const u8) diag.Error!?*const ast.Expr {
     var p = pe.Parser.init(arena, try withEof(arena, toks), diags);
     const e = p.parseExpr() catch {
-        unsupported(try std.fmt.allocPrint(arena, "PROC SQL: unsupported {s} condition", .{what}));
+        if (!p.in_list_error)
+            unsupported(try std.fmt.allocPrint(arena, "PROC SQL: unsupported {s} condition", .{what}));
         return null;
     };
     const tail = p.peek();
