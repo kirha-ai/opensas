@@ -5405,7 +5405,8 @@ pub const Executor = struct {
         var kept_obs: std.ArrayList(usize) = .empty;
         for (src.rows.items, 0..) |row, ri| {
             for (src.columns.items, 0..) |col, j| {
-                _ = try pdv.define(col.name, col.type);
+                const vi = try pdv.define(col.name, col.type);
+                if (col.len) |l| pdv.vars.items[vi].len = l; // the width a blank search pads to
                 try pdv.set(col.name, row[j]);
             }
             // WHERE-context truthiness (Language Reference: Concepts p.216): a bare char var means

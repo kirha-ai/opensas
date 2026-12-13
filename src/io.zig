@@ -2580,7 +2580,8 @@ fn applyWhere(a: std.mem.Allocator, ds: *Dataset, opt_toks: []const lex.Token, r
     var kept_obs: std.ArrayList(usize) = .empty;
     for (ds.rows.items, 0..) |row, ri| {
         for (ds.columns.items, 0..) |col, j| {
-            _ = try pdv.define(col.name, col.type);
+            const vi = try pdv.define(col.name, col.type);
+            if (col.len) |l| pdv.vars.items[vi].len = l; // the width a blank search pads to
             try pdv.set(col.name, row[j]);
             // SAS renames before the WHERE, so a where= on the NEW name resolves;
             // also keep the OLD name defined so a where= on it still works (the

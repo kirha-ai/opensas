@@ -518,6 +518,19 @@ pub const Evaluator = struct {
             }
             try argv.append(self.arena, try self.eval(arg));
         }
+        // BUG-indexblank: searching FOR blanks sees the trailing blanks of a
+        // declared-width variable (char values are stored unpadded), so a
+        // blank-only search argument pads the source, and itself, to width.
+        if (blankSearchArg(c.name)) |si| if (si < c.args.len and argv.items.len == c.args.len) {
+            const needle = argv.items[si];
+            if (needle == .str and std.mem.trimEnd(u8, needle.str, " ").len == 0 and
+                (needle.str.len > 0 or c.args[si] == .variable))
+            {
+                for ([_]usize{ 0, si }) |ai| if (argv.items[ai] == .str) {
+                    argv.items[ai] = .{ .str = try self.concatStr(&c.args[ai], argv.items[ai]) };
+                };
+            }
+        };
         if (self.call_fn) |f| {
             const result = try f(self, c.name, argv.items);
             if (literal_prxparse and result == .num and !result.isMissing())
@@ -668,6 +681,13 @@ pub const Evaluator = struct {
         @memcpy(out[0..s.len], s);
         @memset(out[s.len..], ' ');
         return .{ .str = out };
+    }
+
+    /// The argument slot holding what a character search function looks for.
+    fn blankSearchArg(name: []const u8) ?usize {
+        const first_after_source = [_][]const u8{ "index", "indexc", "find", "findc", "findw", "count", "countc", "tranwrd", "transtrn" };
+        for (first_after_source) |n| if (std.ascii.eqlIgnoreCase(name, n)) return 1;
+        return if (std.ascii.eqlIgnoreCase(name, "translate")) 2 else null;
     }
 
     fn concatStr(self: *Evaluator, e: *const ast.Expr, v: Value) Error![]const u8 {
