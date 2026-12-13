@@ -18,6 +18,29 @@ what it changes.
 
 ---
 
+## GitHub issues
+
+- [DOING @dev1] BUG-sqlqualagg (GH#82, oracle, P1 silent-wrong) — an aggregate of a qualified column (`min(b.aval)`) reads the same-named column of the other joined table: `tr a left join tr b` nadir gives 10,5,8, SAS .,10,5; `max(y.num)`/`sum(y.num)` read x.num. (likely: src/sql.zig)
+- [TODO] BUG-sqlminmaxchar (GH#83, oracle, P1 silent-wrong) — SQL MIN over character values returns a blank when one is present; SAS skips blanks as missing (mn=B), also through `case ... else "" end`. (likely: src/sql.zig)  (queue dev1)
+- [TODO] BUG-sqlfromexit (GH#92, oracle, P3) — `select * from nosuch` says UNSUPPORTED and exits 2; SAS: `ERROR: File WORK.NOSUCH.DATA does not exist.`, must exit 1. (likely: src/sql.zig)  (queue dev1)
+- [DOING @dev2] BUG-sqlstarcount (GH#78, oracle, P2 fail-loud) — `select *, count(*) as n from ae group by term order by n desc, term` is `unsupported SELECT`; SAS runs it. (likely: src/sql.zig)
+- [TODO] BUG-sqlbetweenvalue (GH#97, oracle, P2 fail-loud) — BETWEEN/LIKE as a SELECT value (`(x between 1 and 5) as inr`, `(g like 'x%') as lk`) is a parse error; SAS gives 1/0. (likely: src/sql.zig, src/parser_expr.zig)  (queue dev2)
+- [TODO] GAP-sqldescribe (GH#95, oracle, P3 fail-loud) — `proc sql; describe table a;` unsupported; SAS writes `create table WORK.A( bufsize=... ) c char(4), x num );` to the log. (likely: src/sql.zig)  (queue dev2)
+- [DOING @dev3] BUG-wdtrailingzero (GH#85, oracle, P1 silent-wrong) — `put(x, 32.10)` / `12.10` act as `32.1` / `12.1`; SAS writes ten decimals (`putn` and 32.9 are right). (likely: src/lexer.zig, src/parser.zig, src/format.zig)
+- [TODO] BUG-missingoptput (GH#87, oracle, P1 silent-wrong) — `options missing=' '` is not applied by the PUT function: `put(.,yymmdd10.)` and `put(.,best8.)` still hold `.`; SAS both blank. (likely: src/format.zig, src/functions.zig)  (queue dev3)
+- [TODO] BUG-putnamedcolon (GH#80, oracle, P2 fail-loud) — `put x= :dollar20.;` is `unexpected item in put statement`; SAS prints `x=$1,234,568`. (likely: src/parser.zig)  (queue dev3)
+- [TODO] GAP-varyingfmt (GH#96, oracle, P2 fail-loud) — `put s $varying8. n;` writes the whole value and length, then `format varying was not found` (rc 2); SAS writes `abc` for n=3. (likely: src/parser.zig, src/exec.zig)  (queue dev3)
+- [DOING @dev4] BUG-indexblank (GH#84, oracle, P1 silent-wrong) — `index(s," ")` returns 0 when s contains a blank; SAS returns its position (j=3); `index('abc',' ')` stays 0. (likely: src/functions.zig)
+- [TODO] BUG-dsdleadblank (GH#99, oracle, P1 silent-wrong) — DSD list input keeps the leading blanks of a quoted value read with `$` (`a,"       7"` gives length 8; SAS 1). (likely: src/io.zig, src/exec.zig)  (queue dev4)
+- [TODO] BUG-invarlist (GH#98, oracle, P2 silent-different) — DATA step `flag="Y" in (a,b);` with variables is accepted; SAS: syntax error (constants or an array name only; PROC SQL differs). (likely: src/parser_expr.zig)  (queue dev4)
+- [TODO] GAP-scanq (GH#93, oracle, P2 fail-loud) — SCAN modifier `q` unsupported and exits 1; SAS returns `"b,c"` for word 2 of `a,"b,c",d`; other unsupported modifiers must exit 2. (likely: src/functions.zig)  (queue dev4)
+- [DOING @dev5] BUG-missingfileexit (GH#91, oracle, P1 silent-wrong) — a program file that cannot be read, or no argument, prints a message and exits 0; README: exit 1. (likely: src/main.zig)
+- [TODO] BUG-sortkeepempty (GH#88, oracle, P1 silent-wrong) — `proc sort data=e out=b(keep=x)` keeps every variable when the input has 0 observations; SAS keeps x only. (likely: src/proc.zig)  (queue dev5)
+- [TODO] BUG-importnodbms (GH#90, oracle, P1 silent-wrong) — PROC IMPORT without DBMS= reads a .parquet file as CSV at rc 0; SAS: `ERROR: Unable to determine datasource type.  Please use the DBMS= option.` (likely: src/proc.zig)  (queue dev5)
+- [TODO] BUG-likepercentname (GH#86, oracle, P1 silent-wrong) — an unresolved `%name` in a double-quoted string is dropped (`like "IG.TR%TARGET%"` also matches IG.TRNT); SAS keeps the text and warns. (likely: src/macro.zig)  (queue dev5)
+
+---
+
 ## Follow-ups found during fixes
 
 - [TODO] GAP-defaultgraphs (oracle, P2) — Graphs SAS draws by default under `ods graphics on;` that opensas does not draw. Measured on SAS 9.4 (SAS Studio) with ODS TRACE; the false warnings are fixed. The medium-difficulty graphs have their own tickets (FEAT-graph-*); the rest below waits for the user's go-ahead.
