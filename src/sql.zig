@@ -1282,7 +1282,8 @@ fn runAlter(arena: std.mem.Allocator, lib: *Library, diags: *diag.Diagnostics, s
     if (atKw(stmt, i, "table")) i += 1;
     const ds = if (atTag(stmt, i, .name)) lib.find(stmt[i].text) else null;
     if (ds == null) {
-        unsupported("PROC SQL: ALTER TABLE — table not found");
+        if (atTag(stmt, i, .name)) return tableNotFound(arena, diags, stmt[i].text, stmt[i].line);
+        unsupported("PROC SQL: ALTER TABLE without a table");
         return;
     }
     i += 1;
@@ -1539,7 +1540,8 @@ fn runCreate(arena: std.mem.Allocator, lib: *Library, diags: *diag.Diagnostics, 
         i += 1;
         const src = if (atTag(stmt, i, .name)) lib.find(stmt[i].text) else null;
         if (src == null) {
-            unsupported("PROC SQL: CREATE TABLE LIKE — source table not found");
+            if (atTag(stmt, i, .name)) return tableNotFound(arena, diags, stmt[i].text, stmt[i].line);
+            unsupported("PROC SQL: CREATE TABLE LIKE without a source table");
             return;
         }
         const ds = try arena.create(Dataset);
@@ -1959,10 +1961,7 @@ fn runInsert(arena: std.mem.Allocator, lib: *Library, diags: *diag.Diagnostics, 
         return;
     };
     i += 1;
-    const ds = lib.find(name) orelse {
-        unsupported("PROC SQL: INSERT target not found");
-        return;
-    };
+    const ds = lib.find(name) orelse return tableNotFound(arena, diags, name, stmt[0].line);
     // A table that gained rows is no longer marked sorted,
     // even when they arrive in order; an INSERT of no rows leaves the mark.
     const rows_before = ds.rows.items.len;
@@ -2287,10 +2286,7 @@ fn runUpdate(arena: std.mem.Allocator, lib: *Library, diags: *diag.Diagnostics, 
         return;
     };
     i += 1;
-    const ds = lib.find(name) orelse {
-        unsupported("PROC SQL: UPDATE target not found");
-        return;
-    };
+    const ds = lib.find(name) orelse return tableNotFound(arena, diags, name, stmt[0].line);
     // optional `[as] alias` (`update m as x set …`) — needed so a correlated SET
     // subquery binds the outer row via `x.col` (ISS-sqlupdate #42). `set` is a
     // .name token, so guard against consuming it as the alias.
@@ -2401,10 +2397,7 @@ fn runDelete(arena: std.mem.Allocator, lib: *Library, diags: *diag.Diagnostics, 
         return;
     };
     i += 1;
-    const ds = lib.find(name) orelse {
-        unsupported("PROC SQL: DELETE target not found");
-        return;
-    };
+    const ds = lib.find(name) orelse return tableNotFound(arena, diags, name, stmt[0].line);
     if (!(atKw(stmt, i, "where"))) {
         ds.rows = .empty; // DELETE FROM t; → remove every row
         return;
@@ -3885,10 +3878,7 @@ fn execQuery(arena: std.mem.Allocator, lib: *Library, diags: *diag.Diagnostics, 
     else if (isUnsupportedDict(q.table)) {
         unsupportedDict(arena, q.table);
         return null;
-    } else {
-        unsupported("PROC SQL: FROM table not found");
-        return null;
-    };
+    } else return tableNotFound(arena, diags, q.table, 0);
 
     const outer_alias = g_from_alias;
     defer g_from_alias = outer_alias;
@@ -4597,7 +4587,8 @@ fn commaStepOn(arena: std.mem.Allocator, acc: *Dataset, t2: *Dataset, t2q: []con
 
 fn buildJoin(arena: std.mem.Allocator, lib: *Library, diags: *diag.Diagnostics, t1name: []const u8, t1alias: ?[]const u8, t1opts: ?[]const Token, joins: []const JoinStep, where: ?[]const Token) !?*Dataset {
     const t1 = try withOptions(arena, diags, lib.find(t1name) orelse {
-        if (isUnsupportedDict(t1name)) unsupportedDict(arena, t1name) else unsupported("PROC SQL: FROM table not found");
+        if (!isUnsupportedDict(t1name)) return tableNotFound(arena, diags, t1name, 0);
+        unsupportedDict(arena, t1name);
         return null;
     }, t1opts); // GH#33: apply the FROM table's dataset options before joining
     var acc = try arena.create(Dataset);
@@ -4620,7 +4611,8 @@ fn buildJoin(arena: std.mem.Allocator, lib: *Library, diags: *diag.Diagnostics, 
             for (res.rows) |row| try sub.appendRow(row);
             break :blk sub;
         } else try withOptions(arena, diags, lib.find(step.table) orelse {
-            if (isUnsupportedDict(step.table)) unsupportedDict(arena, step.table) else unsupported("PROC SQL: JOIN table not found");
+            if (!isUnsupportedDict(step.table)) return tableNotFound(arena, diags, step.table, 0);
+            unsupportedDict(arena, step.table);
             return null;
         }, step.opts); // GH#33: apply the joined table's dataset options
         // `from lib.a, lib.b` answers to `a.x` / `b.x`. Two members of one name
@@ -4894,6 +4886,18 @@ fn resolveCol(ds: *Dataset, name: []const u8) ?usize {
         for (ds.columns.items, 0..) |c, j|
             if (std.mem.indexOfScalar(u8, c.name, '.') == null and eqi(c.name, bare)) return j;
     return null;
+}
+
+/// A statement that names a table which is not there is the user's error (exit
+/// code 1), worded as SAS words it: the libref when that is what is missing,
+/// otherwise the member.
+fn tableNotFound(arena: std.mem.Allocator, diags: *diag.Diagnostics, name: []const u8, line: usize) diag.Error {
+    const full = try std.ascii.allocUpperString(arena, name);
+    const dot = std.mem.indexOfScalar(u8, full, '.');
+    const libref = if (dot) |d| full[0..d] else "WORK";
+    if (!dsfns.librefAssigned(libref))
+        return diags.fail(error.ExecError, line, "Libref {s} is not assigned.", .{libref});
+    return diags.fail(error.ExecError, line, "File {s}.{s}.DATA does not exist.", .{ libref, if (dot) |d| full[d + 1 ..] else full });
 }
 
 /// The SAS "columns were not found" ERROR for a SELECT/CREATE-AS column that
@@ -8747,6 +8751,37 @@ test "a qualified reference that names no column of a join is an error (GH#82)" 
         runSql(al, &lib, &diags, src) catch {};
         try t.expect(diags.hasErrors());
         try t.expect(lib.find("o") == null);
+    }
+}
+
+test "a table that does not exist is the user's error, not a gap (GH#92)" {
+    const cases = [_]struct { sql: []const u8, msg: []const u8 }{
+        .{ .sql = "select * from nosuch", .msg = "File WORK.NOSUCH.DATA does not exist." },
+        .{ .sql = "select * from have, nosuch", .msg = "File WORK.NOSUCH.DATA does not exist." },
+        .{ .sql = "select * from have as a left join nosuch as b on a.v=b.v", .msg = "File WORK.NOSUCH.DATA does not exist." },
+        .{ .sql = "select * from nolib.nosuch", .msg = "Libref NOLIB is not assigned." },
+        .{ .sql = "create table t like nosuch", .msg = "File WORK.NOSUCH.DATA does not exist." },
+        .{ .sql = "insert into nosuch values(1)", .msg = "File WORK.NOSUCH.DATA does not exist." },
+        .{ .sql = "update nosuch set v=1", .msg = "File WORK.NOSUCH.DATA does not exist." },
+        .{ .sql = "delete from nosuch", .msg = "File WORK.NOSUCH.DATA does not exist." },
+        .{ .sql = "alter table nosuch add w num", .msg = "File WORK.NOSUCH.DATA does not exist." },
+    };
+    for (cases) |c| {
+        var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+        defer arena.deinit();
+        const al = arena.allocator();
+        var diags = diag.Diagnostics.init(al);
+        var lib = Library.init(al);
+        const ds = try al.create(Dataset);
+        ds.* = Dataset.init(al, "have");
+        _ = try ds.addColumn("v", .num);
+        try lib.put("have", ds);
+        const src = try std.fmt.allocPrint(al, "proc sql; {s}; quit;", .{c.sql});
+        runSql(al, &lib, &diags, src) catch {};
+        const reported = for (diags.list.items) |m| {
+            if (m.severity == .err and std.mem.indexOf(u8, m.message, c.msg) != null) break true;
+        } else false;
+        try t.expect(reported);
     }
 }
 
