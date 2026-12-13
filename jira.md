@@ -22,8 +22,7 @@ what it changes.
 
 - [DOING @dev1] BUG-sqlminmaxchar (GH#83, oracle, P1 silent-wrong) — SQL MIN over character values returns a blank when one is present; SAS skips blanks as missing (mn=B), also through `case ... else "" end`. (likely: src/sql.zig)  (queue dev1)
 - [TODO] BUG-sqlfromexit (GH#92, oracle, P3) — `select * from nosuch` says UNSUPPORTED and exits 2; SAS: `ERROR: File WORK.NOSUCH.DATA does not exist.`, must exit 1. (likely: src/sql.zig)  (queue dev1)
-- [DOING @dev2] BUG-sqlstarcount (GH#78, oracle, P2 fail-loud) — `select *, count(*) as n from ae group by term order by n desc, term` is `unsupported SELECT`; SAS runs it. (likely: src/sql.zig)
-- [TODO] BUG-sqlbetweenvalue (GH#97, oracle, P2 fail-loud) — BETWEEN/LIKE as a SELECT value (`(x between 1 and 5) as inr`, `(g like 'x%') as lk`) is a parse error; SAS gives 1/0. (likely: src/sql.zig, src/parser_expr.zig)  (queue dev2)
+- [DOING @dev2] BUG-sqlbetweenvalue (GH#97, oracle, P2 fail-loud) — BETWEEN/LIKE as a SELECT value (`(x between 1 and 5) as inr`, `(g like 'x%') as lk`) is a parse error; SAS gives 1/0. (likely: src/sql.zig, src/parser_expr.zig)  (queue dev2)
 - [TODO] GAP-sqldescribe (GH#95, oracle, P3 fail-loud) — `proc sql; describe table a;` unsupported; SAS writes `create table WORK.A( bufsize=... ) c char(4), x num );` to the log. (likely: src/sql.zig)  (queue dev2)
 - [DOING @dev3] BUG-missingoptput (GH#87, oracle, P1 silent-wrong) — `options missing=' '` is not applied by the PUT function: `put(.,yymmdd10.)` and `put(.,best8.)` still hold `.`; SAS both blank. (likely: src/format.zig, src/functions.zig)  (queue dev3)
 - [TODO] BUG-putnamedcolon (GH#80, oracle, P2 fail-loud) — `put x= :dollar20.;` is `unexpected item in put statement`; SAS prints `x=$1,234,568`. (likely: src/parser.zig)  (queue dev3)
