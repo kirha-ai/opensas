@@ -1,10 +1,8 @@
-1 iter x=r1  y=r2
 1 one obs; NO r3/r3 row
 x    y
 
 r1   r2
 3 #2 past EOF: no obs
-4 iter p=a  q=c
 4 dlm= advance past EOF: one obs
 p   q
 

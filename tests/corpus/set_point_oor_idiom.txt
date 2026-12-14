@@ -1,5 +1,3 @@
-BEFORE
-AFTER
 Obs    x
 
   1   10

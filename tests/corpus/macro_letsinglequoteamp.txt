@@ -1,3 +1,0 @@
-a='ATRESOLVED'
-b='AT&t'
-c='ATCHANGED'

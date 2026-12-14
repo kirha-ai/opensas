@@ -1,0 +1,9 @@
+WARNING: Multiple lengths were specified for the variable k by input data set(s). This may cause truncation of data.
+M k=AB x=1 y=2 first=1 last=0
+M k=AB x=1 y=3 first=0 last=1
+WARNING: Multiple lengths were specified for the variable k by input data set(s). This may cause truncation of data.
+S k=AB x=1 y=. first=1 last=0
+S k=AB x=. y=2 first=0 last=0
+S k=AB x=. y=3 first=0 last=1
+L k=ABC x=1 y=2 first=1 last=1
+L k=ABD x=. y=3 first=1 last=1

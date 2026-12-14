@@ -1,0 +1,3 @@
+GOOD STEP y=0
+ERROR: Width specified for format hour1. is invalid (minimum 2).
+NOTE: The SAS System stopped processing this step because of errors.

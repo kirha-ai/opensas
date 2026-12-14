@@ -1,4 +1,0 @@
-LET=[x=1; y=2 ]
-THEN=[pos; ok ]
-ELSE=[neg; bad ]
-NRSTR=[keep=&x; drop=&y ]

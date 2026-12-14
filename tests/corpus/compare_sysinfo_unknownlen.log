@@ -1,0 +1,4 @@
+WARNING(expanded L3): PROC COMPARE: the length of character variable(s) p is not recorded on both data sets; a length difference cannot be ruled out, so &SYSINFO includes 16 (declare the length with LENGTH, or name the compared variables in a VAR statement)
+with VAR 0
+without VAR 16
+WARNING(expanded L2): PROC COMPARE: the length of character variable(s) p is not recorded on both data sets; a length difference cannot be ruled out, so &SYSINFO includes 16 (declare the length with LENGTH, or name the compared variables in a VAR statement)

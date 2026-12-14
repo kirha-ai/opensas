@@ -1,0 +1,16 @@
+base_extra 64
+comp_extra 128
+both_extra_value 4288
+positional 4096
+dup_in_comp 128
+dup_in_base 64
+dup_both 0
+id_attributes 40
+id_attributes_var 0
+two_keys 4288
+char_key_length 4240
+id_mixed 2272
+id_mixed_var 192
+id_empty_base 128
+id_empty_both 0
+id_missing_key 0

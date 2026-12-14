@@ -1,0 +1,4 @@
+MIN=1 MAX=40 DEFAULT=7 LENGTH=7 FUZZ=1E-12 MULT=0 NOEDIT=0
+n=12
+a=Child b=1.23% d=1,235 e=01JAN1960 f=Range g=Senior
+a=abc c=xy

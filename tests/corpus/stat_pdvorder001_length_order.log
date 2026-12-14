@@ -1,0 +1,10 @@
+WARNING: Length of character variable c has already been set. Use the LENGTH statement as the very first statement in the DATA STEP.
+s1 lc=5 c=abcde
+WARNING: Length of character variable x has already been set. Use the LENGTH statement as the very first statement in the DATA STEP.
+s4 lx=3
+s5 q=abc
+s6 q=abc lq=3
+s10 lc=10
+WARNING: Length of character variable q has already been set. Use the LENGTH statement as the very first statement in the DATA STEP.
+s12 lq=3
+WARNING: Length of character variable c has already been set. Use the LENGTH statement as the very first statement in the DATA STEP.

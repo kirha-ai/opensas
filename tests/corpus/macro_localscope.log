@@ -1,0 +1,4 @@
+IN dom=[AE] tmp=[working]
+WARNING(expanded L3): Apparent symbolic reference TMP not resolved.
+OUT dom=[STUDYWIDE] tmp=[&tmp]
+GLOBAL=[survives]

@@ -1,0 +1,13 @@
+NOTE: The query requires remerging summary statistics back with the original data.
+NOTE: The query requires remerging summary statistics back with the original data.
+REMERGE set ub=[AB ] lengthc=4
+REMERGE set ub=[CD ] lengthc=4
+GROUPED set ub=[AB ] lengthc=4
+GROUPED set ub=[CD ] lengthc=4
+NOTE: The query requires remerging summary statistics back with the original data.
+NOTE: The query requires remerging summary statistics back with the original data.
+NOTE: The query requires remerging summary statistics back with the original data.
+NOTE: The query requires remerging summary statistics back with the original data.
+NOTE: The query requires remerging summary statistics back with the original data.
+NUMERIC set vv=10  mv=2
+NUMERIC set vv=20  mv=2

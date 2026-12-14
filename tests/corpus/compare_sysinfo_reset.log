@@ -1,0 +1,5 @@
+saved copy: values differ
+saved copy: observation only in compare
+r_initial=0 r_direct=4224 r_again=4224 r_title=4224 r_options=4224
+r_sort=0 r_null=0 r_data=0 r_sql=0 r_recompare=0
+m_if=DIFF m_band=4096 m_band64=N m_eval=1 m_else=SAME

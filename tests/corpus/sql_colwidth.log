@@ -1,0 +1,6 @@
+DATA lengthc  a=3  b=4  c=10
+DATA vlength  a=3  b=4  c=10
+DATA length   a=3  b=2  c=5
+AFTER lengthc a=3  bb=4  c=10
+DATA concat=[AB  ! ] trimmed=[AB! ]
+DATA trunc 0 1 0 1 0 1

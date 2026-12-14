@@ -1,0 +1,15 @@
+env1-inside=[a token] param=[10]
+WARNING(expanded L4): Apparent symbolic reference MYVAR1 not resolved.
+env1-open=[&myvar1]
+env2-open=[a token]
+env3-inside=[a token]
+env3-open=[a token]
+WARNING(expanded L4): Apparent symbolic reference MYVAR3B not resolved.
+env3b-open=[&myvar3b]
+nested-in-outer=[a token]
+WARNING(expanded L4): Apparent symbolic reference NESTED not resolved.
+nested-open=[&nested]
+env4-inside=[a token]
+WARNING(expanded L4): Apparent symbolic reference MYVAR4 not resolved.
+env4-open=[&myvar4]
+plain-open=[a token]

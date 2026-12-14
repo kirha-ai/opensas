@@ -1,4 +1,3 @@
-empty rc=0
                           The CONTENTS Procedure
 
 Data Set Name  empty_out
@@ -9,4 +8,3 @@ Variables      1
 
 #  Variable  Type  Len  Format  Informat  Label
 1  name      Char    1
-nods rc=1

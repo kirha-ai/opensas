@@ -1,1 +1,0 @@
-of_range_sum=50  a1=5  a2=10

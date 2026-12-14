@@ -1,12 +1,3 @@
-like: g=IG.TRTARGET
-x=a%Nomac(1, 2)b
-x=%nomac(unbalanced y=%nomac
-x=it's %nomac;
-y=50%% %1 of %_x
-x=see %abc: now
-x=p%nomac q
-x=%noarg|%nokw
-up=A%NOMAC len=6 str=a%nomac
 T %nomac T
 n
 

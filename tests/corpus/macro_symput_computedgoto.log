@@ -1,0 +1,8 @@
+T1-INSIDE=[a token]
+WARNING(expanded L5): Apparent symbolic reference CGVAR1 not resolved.
+T1-OPEN=[&cgvar1]
+T2-INSIDE=[a token]
+WARNING(expanded L4): Apparent symbolic reference CGVAR2 not resolved.
+T2-OPEN=[&cgvar2]
+T3-OPEN=[a token]
+T4-OPEN=[a token]

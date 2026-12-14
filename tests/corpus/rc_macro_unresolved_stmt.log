@@ -1,0 +1,5 @@
+before
+WARNING: Apparent invocation of macro NOMAC not resolved.
+ERROR(L6): Statement is not valid or it is used out of proper order: %nomac
+NOTE: The SAS System stopped processing this step because of errors.
+NOTE: The SAS System stopped processing this step because of errors.

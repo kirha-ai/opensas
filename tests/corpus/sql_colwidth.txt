@@ -1,6 +1,3 @@
-DATA lengthc  a=3  b=4  c=10
-DATA vlength  a=3  b=4  c=10
-DATA length   a=3  b=2  c=5
 la  lb  lc
 ----------
  3   4  10
@@ -43,12 +40,9 @@ Variables      3
 1  a         Char    3
 2  bb        Char    4
 3  c         Char   10
-AFTER lengthc a=3  bb=4  c=10
-DATA concat=[AB  ! ] trimmed=[AB! ]
 cat    tr
 ----------
 AB  !  AB!
-DATA trunc 0 1 0 1 0 1
 e1  e2  e3  e4  e5  e6
 ----------------------
  1   0   0   1   1   0

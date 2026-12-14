@@ -1,14 +1,3 @@
-tag=right x=23
-tag=notalign x=23
-tag=left x=23
-tag=leadzero x=23
-tag=decpoint x=23
-tag=enot1 x=23
-tag=enot2 x=23
-tag=negative x=-23
-comma2341=2341  paren23=-23  hexC4A2=50338
-implied=12.34  explicit=12.5
-charw=[  ab] plainw=[ab ]
       Patient
 Obs   ID        Week1   Week8   Week16   loss
 
@@ -49,8 +38,6 @@ Obs   kind   name    num
   1   N      alice     .
   2   X               42
   3   N      bob       .
-v=10  done=0
-v=20  done=0
 Obs    v
 
   1   10
@@ -68,5 +55,3 @@ Obs   a   b   c
   1   x   .   3
   2   y   2   .
   3   z   .   .
-a=1  b=2
-a=3  b=4

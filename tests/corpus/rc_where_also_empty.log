@@ -1,0 +1,3 @@
+before
+ERROR(L5): Syntax error while parsing WHERE clause.
+NOTE: The SAS System stopped processing this step because of errors.

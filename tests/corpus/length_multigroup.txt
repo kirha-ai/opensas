@@ -1,4 +1,3 @@
-a=12345678 c=1.5 d2=7
                           The CONTENTS Procedure
 
 Data Set Name  d

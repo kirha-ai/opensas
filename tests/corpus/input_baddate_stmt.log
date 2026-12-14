@@ -1,0 +1,5 @@
+NOTE: Invalid numeric data, '31FEB2020', at line 1 column 1.
+NOTE: Invalid numeric data, '2020-02-31', at line 2 column 1.
+d=.  e=.
+d=. e=. _ERROR_=1 _N_=1
+d=21929  e=21974

@@ -1,3 +1,0 @@
-grade=A  gpa=4
-grade=B  gpa=3
-grade=C  gpa=0

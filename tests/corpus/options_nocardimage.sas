@@ -6,6 +6,7 @@
    later step was skipped. */
 options nocardimage;
 data a;
+  file print;
   infile datalines truncover;
   input x $ 1-5 @95 z $5.;
   len = length(_infile_);

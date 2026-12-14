@@ -1,0 +1,5 @@
+control hit  arm=placebo
+control miss
+control items
+control after
+ERROR: hash object ghost is not declared

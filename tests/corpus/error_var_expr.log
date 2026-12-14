@@ -1,0 +1,11 @@
+NOTE: Character values have been converted to numeric values at the places given by: (Line):(Column).
+NOTE: Invalid numeric data, 'abc'.
+NOTE: Missing values were generated as a result of performing an operation on missing values.
+row=1  conv err=1
+NOTE: Division by zero detected.
+row=1  divz err=1
+c=abc x=. z=. _ERROR_=1 _N_=1
+NOTE: Character values have been converted to numeric values at the places given by: (Line):(Column).
+NOTE: Division by zero detected.
+row=2  divz err=1
+c=12 x=12 z=. _ERROR_=1 _N_=2

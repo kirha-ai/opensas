@@ -1,0 +1,4 @@
+one
+two
+other
+ERROR(L22): OTHERWISE must be the last clause in a SELECT block

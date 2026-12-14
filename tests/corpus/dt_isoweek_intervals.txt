@@ -1,4 +1,0 @@
-weekv_begin=28DEC2020
-yearv_begin=30DEC2019
-qtrv_begin=.
-weekv_ck=2

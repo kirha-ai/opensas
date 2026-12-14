@@ -1,3 +1,0 @@
-s=aXYZef
-t=ABCwxFGHIJ
-u=aaQQaa

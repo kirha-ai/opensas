@@ -28,6 +28,7 @@ datalines;
 ;
 run;
 data scored;
+  file print;
 set incoming;
 %include 'common020-score.sas';
 put 'p=' P_y 8.3 ' r=' R_y 8.3 ' warn=[' _WARN_ $char2. ']';

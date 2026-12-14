@@ -1,0 +1,3 @@
+id=1  slab=Male  agrp=Pediatric  clab=Yes
+id=2  slab=Female  agrp=Adult  clab=No
+id=3  slab=Unknown  agrp=Senior  clab=Yes

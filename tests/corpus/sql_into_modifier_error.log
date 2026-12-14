@@ -1,0 +1,2 @@
+R ok1=[       1] ok2=[       2]
+ERROR(L25): PROC SQL: syntax error in the INTO clause — expecting ',' or FROM (TRIMMED is valid only on a single :variable, NOTRIM only after a :v1-:vn range or SEPARATED BY) (SAS 9.4: ERROR 22-322, the rest of the step is not executed)

@@ -1,0 +1,4 @@
+20
+20
+ERROR(L7): Array subscript nan out of range for a at line 7 column 0.
+NOTE: The SAS System stopped processing this step because of errors.

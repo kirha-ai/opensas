@@ -1,0 +1,43 @@
+NOTE: SAS went to a new line when INPUT statement reached past the end of a line.
+n=1  a=1  b=2
+NOTE: SAS went to a new line when INPUT statement reached past the end of a line.
+n=2  a=3  b=4
+NOTE: SAS went to a new line when INPUT statement reached past the end of a line.
+n=3  a=5  b=6
+NOTE: SAS went to a new line when INPUT statement reached past the end of a line.
+n=4  a=7  b=8
+NOTE: SAS went to a new line when INPUT statement reached past the end of a line.
+n=5  a=9  b=10
+NOTE: SAS went to a new line when INPUT statement reached past the end of a line.
+n=6  a=11  b=12
+NOTE: SAS went to a new line when INPUT statement reached past the end of a line.
+n=7  a=13  b=14
+NOTE: SAS went to a new line when INPUT statement reached past the end of a line.
+n=8  a=15  b=16
+NOTE: SAS went to a new line when INPUT statement reached past the end of a line.
+n=9  a=17  b=18
+NOTE: SAS went to a new line when INPUT statement reached past the end of a line.
+n=10  a=19  b=20
+NOTE: SAS went to a new line when INPUT statement reached past the end of a line.
+n=11  a=21  b=22
+NOTE: SAS went to a new line when INPUT statement reached past the end of a line.
+n=12  a=23  b=24
+NOTE: SAS went to a new line when INPUT statement reached past the end of a line.
+n=13  a=25  b=26
+NOTE: SAS went to a new line when INPUT statement reached past the end of a line.
+n=14  a=27  b=28
+NOTE: SAS went to a new line when INPUT statement reached past the end of a line.
+n=15  a=29  b=30
+NOTE: SAS went to a new line when INPUT statement reached past the end of a line.
+n=16  a=31  b=32
+NOTE: SAS went to a new line when INPUT statement reached past the end of a line.
+n=17  a=33  b=34
+NOTE: SAS went to a new line when INPUT statement reached past the end of a line.
+n=18  a=35  b=36
+NOTE: SAS went to a new line when INPUT statement reached past the end of a line.
+n=19  a=37  b=38
+NOTE: SAS went to a new line when INPUT statement reached past the end of a line.
+NOTE: Further 'SAS went to a new line' notes are suppressed for this input.
+n=20  a=39  b=40
+n=21  a=41  b=42
+n=22  a=43  b=44

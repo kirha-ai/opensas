@@ -25,6 +25,7 @@ minr: model y=x z w / selection=minr stop=2 cp sse;
 run;
 quit;
 data _null_;
+  file print;
 set selected;
 put _MODEL_ _IN_ 2. _EDF_ 2. _SSE_ 8.2 _CP_ 8.2 Intercept 8.2 x 8.2 z 8.2 w 8.2 _RMSE_ 8.5;
 run;

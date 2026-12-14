@@ -1,0 +1,5 @@
+MIXED: [ab ][cd ] 123 456
+PARITY: v{i}=7
+PARITY: v{i}=8
+PARITY: v{i}=9
+ERROR: Array subscript 0 out of range for v in INPUT.

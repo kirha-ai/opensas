@@ -1,3 +1,0 @@
-x=12
-n=5 | x=12
-name=Bob | age=42

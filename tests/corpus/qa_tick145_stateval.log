@@ -1,0 +1,3 @@
+NOTE: pow: argument out of domain (result set to missing)
+l1=5 s1=3 o1=15 m1=2.5 p1=3 co=7 a=512 b=-9 w=1 neg=.
+l1=5 s1=3 o1=15 m1=2.5 p1=3 co=7 a=512 b=-9 w=1 neg=. _ERROR_=1 _N_=1

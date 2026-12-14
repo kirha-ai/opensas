@@ -1,0 +1,6 @@
+NOTE: Character values have been converted to numeric values at the places given by: (Line):(Column).
+NOTE: Invalid numeric data, '2024-01-01'.
+x=.
+x=. _ERROR_=1 _N_=1
+y=2024-01-
+z=5

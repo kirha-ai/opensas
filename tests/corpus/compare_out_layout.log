@@ -1,0 +1,168 @@
+S o1 4224
+V o1 1 _TYPE_ 2 8 f=0.0 l=[Type of Observation]
+V o1 2 _OBS_ 1 8 f=0.0 l=[Observation Number]
+V o1 3 c 2 6 f=0.0 l=[]
+V o1 4 x 1 8 f=8.2 l=[]
+V o1 5 y 1 8 f=0.0 l=[Why]
+V o1 6 id 1 8 f=0.0 l=[]
+V o1 7 d 1 8 f=DATE9.0 l=[]
+R o1 DIF 1 id=0 x=0.00 y=0 c=...... d=01JAN1960
+R o1 DIF 2 id=0 x=0.10 y=0 c=.X.... d=01JAN1960
+R o1 DIF 3 id=0 x=0.00 y=3 c=...... d=03JAN1960
+R o1 DIF 4 id=1 x=0.00 y=0 c=...... d=01JAN1960
+R o3 DIF 2 id=E x=0.10 y=E c=.X.... d=E
+R o3 DIF 3 id=E x=E y=3 c=...... d=03JAN1960
+R o3 DIF 4 id=1 x=E y=E c=...... d=E
+S o4 4288
+V o4 1 _TYPE_ 2 8 f=0.0 l=[Type of Observation]
+V o4 2 _OBS_ 1 8 f=0.0 l=[Observation Number]
+V o4 3 id 1 8 f=0.0 l=[]
+V o4 4 c 2 6 f=0.0 l=[]
+V o4 5 x 1 8 f=8.2 l=[]
+V o4 6 y 1 8 f=0.0 l=[Why]
+V o4 7 d 1 8 f=DATE9.0 l=[]
+R o4 BASE 2 id=2 x=2.50 y=20 c=def d=02JAN2020
+R o4 COMPARE 2 id=2 x=2.60 y=20 c=dXf d=02JAN2020
+R o4 BASE 3 id=3 x=3.50 y=30 c=ghi d=03JAN2020
+R o4 COMPARE 3 id=3 x=3.50 y=33 c=ghi d=05JAN2020
+R o4 BASE 4 id=4 x=4.50 y=40 c=jkl d=04JAN2020
+R o4 COMPARE 4 id=5 x=4.50 y=40 c=jkl d=04JAN2020
+R o4 COMPARE 5 id=6 x=1.00 y=1 c=z d=04JAN2020
+V o5 1 _TYPE_ 2 8 f=0.0 l=[Type of Observation]
+V o5 2 _OBS_ 1 8 f=0.0 l=[Observation Number]
+V o5 3 id 1 8 f=0.0 l=[]
+V o5 4 x 1 8 f=8.2 l=[]
+V o5 5 c 2 6 f=0.0 l=[]
+R o5 DIF 1 id=1 x=0.00 c=......
+R o5 DIF 2 id=2 x=0.10 c=.X....
+R o5 DIF 3 id=3 x=0.00 c=......
+R o6 BASE 1 id=1 x=1.50 y=10 c=abc d=01JAN2020
+R o6 COMPARE 1 id=1 x=1.50 y=10 c=abc d=01JAN2020
+R o6 DIF 1 id=1 x=0.00 y=0 c=...... d=01JAN1960
+R o6 PERCENT 1 id=1 x=0.00 y=0 c=...... d=01JAN1960
+R o6 BASE 2 id=2 x=2.50 y=20 c=def d=02JAN2020
+R o6 COMPARE 2 id=2 x=2.60 y=20 c=dXf d=02JAN2020
+R o6 DIF 2 id=2 x=0.10 y=0 c=.X.... d=01JAN1960
+R o6 PERCENT 2 id=2 x=4.00 y=0 c=.X.... d=01JAN1960
+R o6 BASE 3 id=3 x=3.50 y=30 c=ghi d=03JAN2020
+R o6 COMPARE 3 id=3 x=3.50 y=33 c=ghi d=05JAN2020
+R o6 DIF 3 id=3 x=0.00 y=3 c=...... d=03JAN1960
+R o6 PERCENT 3 id=3 x=0.00 y=10 c=...... d=01JAN1960
+R o6 BASE 4 id=4 x=4.50 y=40 c=jkl d=04JAN2020
+R o6 COMPARE 4 id=5 x=4.50 y=40 c=jkl d=04JAN2020
+R o6 COMPARE 5 id=6 x=1.00 y=1 c=z d=04JAN2020
+R o8 DIF 1 id=0 x=0.00 y=0 c=...... d=01JAN1960
+R o8 DIF 2 id=0 x=0.00 y=0 c=...... d=01JAN1960
+R o8 DIF 3 id=0 x=0.00 y=0 c=...... d=01JAN1960
+R o8 DIF 4 id=0 x=0.00 y=0 c=...... d=01JAN1960
+V o9 1 _TYPE_ 2 8 f=0.0 l=[Type of Observation]
+V o9 2 _OBS_ 1 8 f=0.0 l=[Observation Number]
+V o9 3 c 2 6 f=0.0 l=[]
+V o9 4 x 1 8 f=8.2 l=[]
+V o9 5 y 1 8 f=0.0 l=[Why]
+V o9 6 id 1 8 f=0.0 l=[]
+V o9 7 d 1 8 f=DATE9.0 l=[]
+V o10 1 _TYPE_ 2 8 f=0.0 l=[Type of Observation]
+V o10 2 _OBS_ 1 8 f=0.0 l=[Observation Number]
+V o10 3 y 1 8 f=0.0 l=[Why]
+R o10 DIF 1 y=0
+R o10 DIF 2 y=0
+R o10 DIF 3 y=3
+R o10 DIF 4 y=0
+V o11 1 _TYPE_ 2 8 f=0.0 l=[Type of Observation]
+V o11 2 _OBS_ 1 8 f=0.0 l=[Observation Number]
+V o11 3 c 2 6 f=0.0 l=[]
+V o11 4 x 1 8 f=8.2 l=[]
+V o11 5 id 1 8 f=0.0 l=[]
+V o11 6 d 1 8 f=DATE9.0 l=[]
+R o11 BASE 1 id=1 x=1.50 c=abc d=01JAN2020
+R o11 COMPARE 1 id=1 x=1.50 c=abc d=01JAN2020
+R o11 BASE 2 id=2 x=2.50 c=def d=02JAN2020
+R o11 COMPARE 2 id=2 x=2.60 c=dXf d=02JAN2020
+R o11 BASE 3 id=3 x=3.50 c=ghi d=03JAN2020
+R o11 COMPARE 3 id=3 x=3.50 c=ghi d=05JAN2020
+R o11 BASE 4 id=4 x=4.50 c=jkl d=04JAN2020
+R o11 COMPARE 4 id=5 x=4.50 c=jkl d=04JAN2020
+R o11 COMPARE 5 id=6 x=1.00 c=z d=04JAN2020
+R o12 DIF 1 id=0 x=0.00 y=0 c=...... d=01JAN1960
+R o12 DIF 2 id=0 x=0.10 y=0 c=.X.... d=01JAN1960
+R o12 DIF 3 id=0 x=0.00 y=3 c=...... d=03JAN1960
+R o12 DIF 4 id=1 x=0.00 y=0 c=...... d=01JAN1960
+R o13 DIF 2 id=E x=E y=E c=.X.... d=E
+R o13 DIF 3 id=E x=E y=3 c=...... d=03JAN1960
+R o13 DIF 4 id=1 x=E y=E c=...... d=E
+S p1 4224
+R p1 BASE 1 id=1 x=1.50 y=. c=abc d=01JAN2020
+R p1 COMPARE 1 id=1 x=1.50 y=. c=abc d=01JAN2020
+R p1 DIF 1 id=0 x=0.00 y=. c=...... d=01JAN1960
+R p1 PERCENT 1 id=0 x=0.00 y=. c=...... d=01JAN1960
+R p1 BASE 2 id=2 x=. y=20 c=def d=02JAN2020
+R p1 COMPARE 2 id=2 x=2.60 y=20 c=dXf d=02JAN2020
+R p1 DIF 2 id=0 x=. y=0 c=.X.... d=01JAN1960
+R p1 PERCENT 2 id=0 x=. y=0 c=.X.... d=01JAN1960
+R p1 BASE 3 id=3 x=3.50 y=30 c=  d=03JAN2020
+R p1 COMPARE 3 id=3 x=. y=33 c=ghi d=05JAN2020
+R p1 DIF 3 id=0 x=. y=3 c=XXX... d=03JAN1960
+R p1 PERCENT 3 id=0 x=. y=10 c=XXX... d=01JAN1960
+R p1 BASE 4 id=4 x=4.50 y=0 c=jkl d=A
+R p1 COMPARE 4 id=5 x=4.50 y=40 c=jkl d=B
+R p1 DIF 4 id=1 x=0.00 y=40 c=...... d=.
+R p1 PERCENT 4 id=25 x=0.00 y=. c=...... d=.
+R p1 COMPARE 5 id=6 x=1.00 y=1 c=z d=04JAN2020
+R p2 DIF 2 id=E x=. y=E c=.X.... d=E
+R p2 PERCENT 2 id=E x=. y=E c=.X.... d=E
+R p2 DIF 3 id=E x=. y=3 c=XXX... d=03JAN1960
+R p2 PERCENT 3 id=E x=. y=10 c=XXX... d=01JAN1960
+R p2 DIF 4 id=1 x=E y=40 c=...... d=.
+R p2 PERCENT 4 id=25 x=E y=. c=...... d=.
+S p3 4160
+R p3 BASE 1 id=1 x=1.50 y=10 c=abc d=01JAN2020
+R p3 BASE 2 id=2 x=2.50 y=20 c=def d=02JAN2020
+R p3 COMPARE 1 id=2 x=2.60 y=20 c=dXf d=02JAN2020
+R p3 DIF 1 id=2 x=0.10 y=0 c=.X.... d=01JAN1960
+R p3 PERCENT 1 id=2 x=4.00 y=0 c=.X.... d=01JAN1960
+R p3 BASE 3 id=3 x=3.50 y=30 c=ghi d=03JAN2020
+R p3 COMPARE 2 id=3 x=3.50 y=33 c=ghi d=05JAN2020
+R p3 DIF 2 id=3 x=0.00 y=3 c=...... d=03JAN1960
+R p3 PERCENT 2 id=3 x=0.00 y=10 c=...... d=01JAN1960
+R p3 BASE 4 id=4 x=4.50 y=40 c=jkl d=04JAN2020
+R p4 DIF 1 id=2 x=0.10 y=0 c=.X.... d=01JAN1960
+R p4 DIF 2 id=3 x=0.00 y=3 c=...... d=03JAN1960
+R p5 BASE 3 id=3 y=30
+R p5 DIF 3 id=3 y=3
+R p5 BASE 4 id=4 y=40
+S p6 4112
+V p6 1 _TYPE_ 2 8 f=0.0 l=[Type of Observation]
+V p6 2 _OBS_ 1 8 f=0.0 l=[Observation Number]
+V p6 3 s 2 5 f=0.0 l=[]
+V p6 4 t 2 8 f=0.0 l=[]
+V p6 5 n 1 8 f=0.0 l=[]
+R p6 BASE 1 s=abc t=abcdefgh n=1
+R p6 COMPARE 1 s=abcde t=abcd n=1
+R p6 DIF 1 s=...XX t=....XXXX n=0
+R p6 PERCENT 1 s=...XX t=....XXXX n=0
+R p6 BASE 2 s=x t=y n=2
+R p6 COMPARE 2 s=x t=z n=3
+R p6 DIF 2 s=..... t=X....... n=1
+R p6 PERCENT 2 s=..... t=X....... n=50
+V p7 1 _TYPE_ 2 8 f=0.0 l=[Type of Observation]
+V p7 2 _OBS_ 1 8 f=0.0 l=[Observation Number]
+V p7 3 c 2 6 f=0.0 l=[]
+V p7 4 x 1 8 f=8.2 l=[]
+V p7 5 y 1 8 f=0.0 l=[Why]
+V p7 6 id 1 8 f=0.0 l=[]
+S p8 4224
+R p8 BASE 1 id=1 x=1.50 y=10 c=abc d=01JAN2020
+R p8 BASE 2 id=2 x=2.50 y=20 c=def d=02JAN2020
+R p8 BASE 3 id=3 x=3.50 y=30 c=ghi d=03JAN2020
+R p8 BASE 4 id=4 x=4.50 y=40 c=jkl d=04JAN2020
+S p9 4224
+R p9 DIF 2 id=E x=0.10 y=E c=.X.... d=E
+R p9 DIF 3 id=E x=E y=3 c=...... d=E
+R p9 DIF 4 id=1 x=E y=E c=...... d=E
+R p10 DIF 2 id=E x=0.10 y=E c=.X.... d=E
+R p10 DIF 3 id=E x=E y=3 c=...... d=E
+R p10 DIF 4 id=1 x=E y=E c=...... d=E
+R p11 DIF 2 id=E x=E y=E c=.X.... d=E
+R p11 DIF 3 id=E x=E y=3 c=...... d=E
+R p11 DIF 4 id=1 x=E y=E c=...... d=E

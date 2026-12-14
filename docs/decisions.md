@@ -533,3 +533,12 @@ header or function comment), with its guard and its check.
   wrap at their LRECL. Do not settle this value against SAS Studio, whose
   interactive default is shorter. A program that PUTs longer lines and wants
   them whole says `options linesize=max;`.
+
+- D-037 **STDOUT IS THE LISTING, STDERR IS THE LOG** (GH#79) [files: src/diag.zig,
+  src/exec.zig, src/main.zig, tests/corpus_runner.zig] The split SAS makes with
+  `-stdio`. `PUT` to the default destination, `FILE LOG` and `PUTLOG` are log
+  text and go to stderr in step with NOTEs and messages; `FILE PRINT` and PROC
+  output are the listing on stdout. `FILE` is executable: every iteration starts
+  at the log. A corpus fixture checks the listing in `<name>.txt` and the log in
+  `<name>.log` (checked only when that file exists). Do not add a switch that
+  sends `PUT` back to stdout for tests: they must run the behaviour users get.

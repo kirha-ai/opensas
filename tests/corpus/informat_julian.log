@@ -1,0 +1,6 @@
+a=10 b=10
+a=0 b=730
+a=14975 b=365
+NOTE: Invalid numeric data, '1900366', at line 1 column 1.
+c=.
+c=. _ERROR_=1 _N_=1

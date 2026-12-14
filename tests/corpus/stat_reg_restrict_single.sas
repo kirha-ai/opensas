@@ -18,6 +18,7 @@ restrict z=0;
 run;
 quit;
 data _null_;
+  file print;
 set est;
 put _TYPE_ _NAME_ Intercept 8.5 x 8.5 z 8.5 _RMSE_ 8.5;
 run;

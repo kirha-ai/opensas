@@ -1,0 +1,3 @@
+BEFORE: runs
+ERROR: The informat nosuchfmt was not found or could not be loaded.
+NOTE: The SAS System stopped processing this step because of errors.

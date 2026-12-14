@@ -21,6 +21,7 @@ ods output WinsorizedMeans=captured;
 proc univariate data=sample trimmed=.1 winsorized=.1; var a;
 run;
 data _null_;
+  file print;
   length line $512 nm $32 kind $4 fmt infmt $49 lab $256;
   id=open('work.captured','i');
   if id>0 then do;
@@ -43,6 +44,7 @@ data _null_;
 run;
 
 data _null_;
+  file print;
   length line $512 text $256;
   id=open('work.captured','i');
   if id>0 then do;

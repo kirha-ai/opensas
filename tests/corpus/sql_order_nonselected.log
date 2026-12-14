@@ -1,0 +1,11 @@
+NOTE: The query as specified involves ordering by an item that doesn't appear in its SELECT clause.
+nonselected=30
+nonselected=20
+nonselected=10
+NOTE: The query as specified involves ordering by an item that doesn't appear in its SELECT clause.
+desc=10
+desc=20
+desc=30
+control=10
+control=20
+control=30

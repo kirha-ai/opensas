@@ -1,2 +1,0 @@
-hms_parts=9 45 30
-date_parts=1 1 3

@@ -1,0 +1,17 @@
+1 rows=3
+2 read _n_=1  name=bob age=42
+2 read _n_=2  name=sue age=37
+2 read _n_=3  name=ann age=29
+NOTE: Invalid numeric data, 'age', at line 1 column 6.
+name=name age=. _ERROR_=1 _N_=1
+3 rows=2
+4 rows=2
+5 rows=3  (3 = infile wins; 1 = composed)
+6 infile firstobs=2 rows=3
+NOTE: Invalid numeric data, 'age', at line 1 column 6.
+name=name age=. _ERROR_=1 _N_=1
+6 infile obs=2 rows=2
+7 datalines rows=2
+NOTE: Invalid numeric data, 'age', at line 1 column 6.
+name=name age=. _ERROR_=1 _N_=1
+8 unset rows=4

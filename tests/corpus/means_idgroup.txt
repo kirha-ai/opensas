@@ -21,9 +21,6 @@ Obs   g   _TYPE_   _FREQ_   t       sy
   1            0        8   s7   360.0
   2   a        1        4   s7   160.0
   3   b        1        4   s5   200.0
-maxid label: Subject
-maxid type: C
-maxy format: 5.1
 Obs   g   _TYPE_   _FREQ_   id   _OBS_
 
   1            0        8   s6       7

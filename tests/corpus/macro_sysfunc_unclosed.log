@@ -1,0 +1,6 @@
+ERROR: Expected close parenthesis after macro function invocation not found.
+ERROR: Expected close parenthesis after macro function invocation not found.
+ERROR: Expected close parenthesis after macro function invocation not found.
+ERROR: Expected close parenthesis after macro function invocation not found.
+ERROR: Expected close parenthesis after macro function invocation not found.
+a=[] b=[ tail c=[ y] tail d=[ tail e=[ tail

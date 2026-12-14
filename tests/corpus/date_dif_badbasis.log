@@ -1,0 +1,5 @@
+NOTE: Invalid basis 'ACT/360' in DATDIF (result set to missing)
+NOTE: Invalid basis 'GARBAGE' in DATDIF (result set to missing)
+NOTE: Invalid basis 'GARBAGE' in YRDIF (result set to missing)
+d30=60 y360=0.25 ddef=182 bad1=. bad2=. bad3=.
+d30=60 y360=0.25 ddef=182 bad1=. bad2=. bad3=. _ERROR_=1 _N_=1

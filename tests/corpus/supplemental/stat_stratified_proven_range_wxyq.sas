@@ -20,5 +20,5 @@ run;
 ods output CommonOddsRatioTest=ct CommonOddsRatioCL=cl;
 proc freq data=d; tables g*r*c; weight w/zeros; exact comor / point midp; run;
 ods output close;
-data _null_; set ct; if name1 ne ''; put 'FREQHAND|proven-range-wxyq|' name1 '|' nvalue1 best32.; run;
-data _null_; set cl; if name1 in ('XL_COMOR','XU_COMOR'); put 'FREQHAND|proven-range-wxyq|' name1 '|' nvalue1 best32.; run;
+data _null_; file print; set ct; if name1 ne ''; put 'FREQHAND|proven-range-wxyq|' name1 '|' nvalue1 best32.; run;
+data _null_; file print; set cl; if name1 in ('XL_COMOR','XU_COMOR'); put 'FREQHAND|proven-range-wxyq|' name1 '|' nvalue1 best32.; run;

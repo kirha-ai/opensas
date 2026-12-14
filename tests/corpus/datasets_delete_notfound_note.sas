@@ -10,6 +10,7 @@ proc datasets lib=work nolist;
   delete tmp_: missing_prefix_: nosuch real1;
 quit;
 data _null_;
+  file print;
   t1 = exist('tmp_1');
   t2 = exist('tmp_2');
   r1 = exist('real1');

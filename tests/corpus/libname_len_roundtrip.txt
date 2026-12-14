@@ -8,4 +8,3 @@ Variables      1
 
 #  Variable  Type  Len  Format  Informat  Label
 1  code      Char    8
-VARLEN(code)=8

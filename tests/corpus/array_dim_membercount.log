@@ -1,0 +1,5 @@
+20
+3
+99
+ERROR(L20): ARRAY big: the number of variables in the variable list (3) does not correspond to the number of array elements (5)
+NOTE: The SAS System stopped processing this step because of errors.

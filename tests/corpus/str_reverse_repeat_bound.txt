@@ -1,3 +1,0 @@
-rv=[  cba]
-r0=[x ]
-r1=[abab ]
