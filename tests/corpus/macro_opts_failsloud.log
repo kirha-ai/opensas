@@ -1,0 +1,12 @@
+CONTROL OK
+ERROR: The %MACRO option STORE is not supported (opensas keeps macros for the session only — no stored-macro catalog)
+ERROR: The %MACRO option CMD is not supported (command-/statement-style invocation; opensas invokes macros via %name only)
+ERROR: Unrecognized %MACRO option BOGUSWORD
+AFTER ERROR
+WARNING: Apparent invocation of macro S not resolved.
+WARNING: Apparent invocation of macro C not resolved.
+WARNING: Apparent invocation of macro U not resolved.
+ERROR(expanded L4): Statement is not valid or it is used out of proper order: %s (open code)
+ERROR(expanded L5): Statement is not valid or it is used out of proper order: %c (open code)
+ERROR(expanded L6): Statement is not valid or it is used out of proper order: %u (open code)
+NOTE: The SAS System stopped processing this step because of errors.

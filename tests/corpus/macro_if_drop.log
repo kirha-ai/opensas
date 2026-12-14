@@ -1,0 +1,3 @@
+NOTE: Variable DAY_ is uninitialized.
+c1 X=1 DAY_=.
+c0 X=1 DAY_=99

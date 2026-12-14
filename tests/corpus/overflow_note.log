@@ -1,0 +1,6 @@
+NOTE: exp: argument out of domain (result set to missing)
+NOTE: pow: argument out of domain (result set to missing)
+NOTE: mul: argument out of domain (result set to missing)
+NOTE: Division by zero detected.
+ex=. ov=. om=. q=. e1=2.7182818285 p=1024 d=3
+ex=. ov=. om=. q=. e1=2.7182818285 p=1024 d=3 _ERROR_=1 _N_=1

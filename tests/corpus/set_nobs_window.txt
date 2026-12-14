@@ -1,1 +1,0 @@
-WINDOW NOBS=3

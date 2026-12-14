@@ -1,6 +1,3 @@
-apple
-Banana
-cherry
                           The CONTENTS Procedure
 
 Data Set Name  v

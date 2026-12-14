@@ -1,4 +1,3 @@
-f=x           
                           The CONTENTS Procedure
 
 Data Set Name  e
@@ -9,7 +8,6 @@ Variables      1
 
 #  Variable  Type  Len  Format    Informat  Label
 1  f         Char   12  $CHAR12.
-Flavor=CherryPie!
                           The CONTENTS Procedure
 
 Data Set Name  ex42
@@ -20,7 +18,6 @@ Variables      1
 
 #  Variable  Type  Len  Format  Informat  Label
 1  Flavor    Char   10  $10.
-g=abc
                           The CONTENTS Procedure
 
 Data Set Name  g15
@@ -31,7 +28,6 @@ Variables      1
 
 #  Variable  Type  Len  Format  Informat  Label
 1  g         Char   15          $15.
-x=3.50
                           The CONTENTS Procedure
 
 Data Set Name  n

@@ -1,0 +1,11 @@
+NOTE: Invalid second argument to function SUBSTR.
+caught-pos
+a=[  ]
+NOTE: Invalid third argument to function SUBSTR.
+caught-len
+b=[ello ]
+NOTE: log: argument out of domain (result set to missing)
+caught-dom
+c=[. ]
+clean
+d=[ell ]

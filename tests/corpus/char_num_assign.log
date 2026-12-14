@@ -1,0 +1,10 @@
+NOTE: Character values have been converted to numeric values at the places given by: (Line):(Column).
+NOTE: Invalid numeric data, 'hello'.
+a n=n=.
+NOTE: Character values have been converted to numeric values at the places given by: (Line):(Column).
+b n=n=123
+n=123 _ERROR_=1 _N_=1
+NOTE: Character values have been converted to numeric values at the places given by: (Line):(Column).
+NOTE: Invalid numeric data, '2022-10-03'.
+c RFICDTC=RFICDTC=.
+RFICDTC=. ICDTC_=03OCT2022 _ERROR_=1 _N_=1

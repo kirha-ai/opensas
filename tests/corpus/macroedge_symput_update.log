@@ -1,0 +1,10 @@
+remedy-open=[a token]
+upd-inside=[NEW]
+upd-open=[NEW]
+outer2-inside=[from-inner]
+WARNING(expanded L4): Apparent symbolic reference OV not resolved.
+outer2-open=[&ov]
+fresh-inside=[a token]
+WARNING(expanded L4): Apparent symbolic reference NV not resolved.
+fresh-open=[&nv]
+updx-open=[NEWX]

@@ -1,0 +1,3 @@
+BOUNDARY OK
+ERROR(L18): Character variable y has length 40000, over the SAS maximum character length 32767.
+NOTE: The SAS System stopped processing this step because of errors.

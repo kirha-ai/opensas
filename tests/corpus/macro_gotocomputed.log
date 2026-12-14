@@ -1,0 +1,13 @@
+T1-OK-reached-landing
+T2-OK-reached-ender
+T3-OK-leg1
+T3-OK-leg2
+ERROR: The %GOTO statement has no target. The statement will be ignored
+T4-OK-body-survived-null-target
+ERROR: The target of the statement %GOTO &h resolved into the label q-7, which is not a valid statement label
+T5-OK-body-survived-bad-label
+T6-OK-goto-not-taken
+T6-OK-tail
+T6-OK-tail
+T7-OK-label-came-from-symput
+END

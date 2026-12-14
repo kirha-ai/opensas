@@ -1,0 +1,7 @@
+ERROR: invalid capture reference $10 — pattern has 5 capture group(s) in PRX pattern "s/(a)(b)(c)(d)(e)/$10/"
+ERROR: invalid capture reference $2 — pattern has 1 capture group(s) in PRX pattern "s/(a)/$2/"
+dollar10=[j-akl ]
+controls=[ihgfedcba ]
+dollar0=[[a ]
+bad10=.
+bad2=.

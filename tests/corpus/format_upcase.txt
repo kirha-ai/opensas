@@ -1,4 +1,0 @@
-a=ABC
-b=ABC
-c=abc
-[ABC ]

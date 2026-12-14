@@ -1,0 +1,5 @@
+RAW=[10 20 ]
+RAW=[30 40 ]
+E=[p q r ] x=p
+E=[p q r ] x=q
+E=[p q r ] x=r

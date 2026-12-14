@@ -7,7 +7,6 @@
 |r    |     |
 |All  |   . |
 -------------
-survived 0-obs tabulate cross
 -----------------
 |   |     c     |
 |   |  p  |  q  |

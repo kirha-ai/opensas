@@ -1,2 +1,0 @@
-single=3
-multi=6

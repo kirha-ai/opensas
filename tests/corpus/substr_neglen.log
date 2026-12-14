@@ -1,0 +1,10 @@
+NOTE: Invalid third argument to function SUBSTR.
+NOTE: Invalid third argument to function SUBSTR.
+NOTE: Invalid third argument to function SUBSTR.
+NOTE: Invalid second argument to function SUBSTR.
+a=[ello ]
+b=[ello ]
+c=[llo ]
+d=[  ]
+e=[ell ]
+a=ello b=ello c=llo d=  e=ell _ERROR_=1 _N_=1

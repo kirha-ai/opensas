@@ -12,14 +12,10 @@ Obs   a    b
   2   2   20
   3   3   30
   4   4   40
-NOBS_ON_LOOKUP=4
-NOBS_ON_LOOKUP=4
 Obs   a    b
 
   1   1   10
   2   2   20
-NOBS_ON_DRIVER=2
-NOBS_ON_DRIVER=2
 Obs   a    b
 
   1   1   10

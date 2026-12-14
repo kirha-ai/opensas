@@ -1,0 +1,9 @@
+id=3  x=_
+id=2  x=.
+id=4  x=A
+id=5  x=B
+id=1  x=Z
+dup x=_
+dup x=.
+dup x=A
+dup x=B

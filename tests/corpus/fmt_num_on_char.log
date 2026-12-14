@@ -1,0 +1,8 @@
+ERROR: The numeric format 8.2 cannot be used with a character value.
+ERROR: The character format $8. cannot be used with a numeric value.
+abc     
+5       
+ERROR: The numeric format 8.2 cannot be used with character variable c.
+NOTE: The SAS System stopped processing this step because of errors.
+NOTE: The SAS System stopped processing this step because of errors.
+NOTE: The SAS System stopped processing this step because of errors.

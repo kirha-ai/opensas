@@ -1,10 +1,3 @@
-ATAT n=1  a=x
-ATAT n=2  a=y
-ATAT n=3  a=z
-ATAT n=4  a=p
-ATAT n=5  a=q
-SLASH a=[A ] b=[D ]
-HASH a=[A ] b=[D ]
 Obs   a   b
 
   1   A   B

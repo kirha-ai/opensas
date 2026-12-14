@@ -1,12 +1,9 @@
-ITER k=2  iorc=0
 one iteration per transaction row; unmatched master rows never visited
 k   stock
 
 1     100
 2     999
 3     300
-k=9  _iorc_=1230015
-k=9  _iorc_=-1230015
 consecutive unmatched transactions: _DSENMR then _DSEMTR, two iterations
 k    x
 

@@ -1,2 +1,0 @@
-greet=Hi Ada
-sig=Hi Ada from Grace

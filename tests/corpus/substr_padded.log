@@ -1,0 +1,33 @@
+Z1 "ab"        _ERROR_=0
+Z2 ""          _ERROR_=0
+NOTE: Invalid second argument to function SUBSTR.
+Z3 ""          _ERROR_=1
+NOTE: Invalid third argument to function SUBSTR.
+Z4 "ab"        _ERROR_=1
+Z5 "b   |"     _ERROR_=0
+NOTE: Invalid third argument to function SUBSTR.
+Z6 "ab"        _ERROR_=1
+Z7 "  |"       _ERROR_=0
+Z8 "x   |"     _ERROR_=0
+NOTE: Invalid second argument to function SUBSTR.
+Z9 ""          _ERROR_=1
+NOTE: Invalid second argument to function SUBSTR.
+Z10 ""          _ERROR_=1
+Z11 "ell"       _ERROR_=0
+L1 "ab  XY"    _ERROR_=0
+NOTE: Invalid third argument to function SUBSTR.
+L2 "ab  XY"    _ERROR_=1
+L3 "wxyQ"      _ERROR_=0
+NOTE: Invalid second argument to function SUBSTR.
+L4 "ab"      _ERROR_=1
+NOTE: Invalid second argument to function SUBSTR.
+L5 "ab"      _ERROR_=1
+NOTE: Invalid third argument to function SUBSTR.
+L6 "ab"      _ERROR_=1
+NOTE: Invalid third argument to function SUBSTR.
+L7 "ab"      _ERROR_=1
+L8 "ab   X"  _ERROR_=0
+L9 "ab XYZ"  _ERROR_=0
+NOTE: Invalid third argument to function SUBSTR.
+L10 "ab"      _ERROR_=1
+L11 "abQ"     _ERROR_=0

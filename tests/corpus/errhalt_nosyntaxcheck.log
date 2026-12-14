@@ -1,0 +1,6 @@
+ERROR: File no_such_ds does not exist
+NOTE: The SAS System stopped processing this step because of errors.
+independent-one ran, x=1
+independent-one ran, x=2
+independent-two ran
+independent-two ran

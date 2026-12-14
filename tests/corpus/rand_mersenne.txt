@@ -1,4 +1,0 @@
-seed1_draw1=0.8838658645
-seed1_draw2=0.9738211022
-reseed_reproducible=0
-seed123_draw1=0.8869405072

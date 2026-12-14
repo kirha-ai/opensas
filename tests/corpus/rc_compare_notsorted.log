@@ -1,0 +1,83 @@
+S equal 0
+R equal _TYPE_=BASE _OBS_=1 x=3 y=30 _ERROR_=0 _N_=1
+R equal _TYPE_=COMPARE _OBS_=1 x=3 y=30 _ERROR_=0 _N_=2
+R equal _TYPE_=DIF _OBS_=1 x=3 y=0 _ERROR_=0 _N_=3
+R equal _TYPE_=PERCENT _OBS_=1 x=3 y=0 _ERROR_=0 _N_=4
+R equal _TYPE_=BASE _OBS_=2 x=1 y=10 _ERROR_=0 _N_=5
+R equal _TYPE_=COMPARE _OBS_=2 x=1 y=10 _ERROR_=0 _N_=6
+R equal _TYPE_=DIF _OBS_=1 x=1 y=0 _ERROR_=0 _N_=7
+R equal _TYPE_=PERCENT _OBS_=1 x=1 y=0 _ERROR_=0 _N_=8
+R equal _TYPE_=BASE _OBS_=3 x=3 y=30 _ERROR_=0 _N_=9
+R equal _TYPE_=COMPARE _OBS_=3 x=3 y=30 _ERROR_=0 _N_=10
+R equal _TYPE_=DIF _OBS_=1 x=3 y=0 _ERROR_=0 _N_=11
+R equal _TYPE_=PERCENT _OBS_=1 x=3 y=0 _ERROR_=0 _N_=12
+S trail 640
+R trail _TYPE_=BASE _OBS_=1 x=3 y=30 _ERROR_=0 _N_=1
+R trail _TYPE_=COMPARE _OBS_=1 x=3 y=30 _ERROR_=0 _N_=2
+R trail _TYPE_=DIF _OBS_=1 x=3 y=0 _ERROR_=0 _N_=3
+R trail _TYPE_=PERCENT _OBS_=1 x=3 y=0 _ERROR_=0 _N_=4
+R trail _TYPE_=BASE _OBS_=2 x=1 y=10 _ERROR_=0 _N_=5
+R trail _TYPE_=COMPARE _OBS_=2 x=1 y=10 _ERROR_=0 _N_=6
+R trail _TYPE_=DIF _OBS_=1 x=1 y=0 _ERROR_=0 _N_=7
+R trail _TYPE_=PERCENT _OBS_=1 x=1 y=0 _ERROR_=0 _N_=8
+S short 320
+R short _TYPE_=BASE _OBS_=1 x=3 y=30 _ERROR_=0 _N_=1
+R short _TYPE_=COMPARE _OBS_=1 x=3 y=30 _ERROR_=0 _N_=2
+R short _TYPE_=DIF _OBS_=1 x=3 y=0 _ERROR_=0 _N_=3
+R short _TYPE_=PERCENT _OBS_=1 x=3 y=0 _ERROR_=0 _N_=4
+R short _TYPE_=BASE _OBS_=2 x=1 y=10 _ERROR_=0 _N_=5
+R short _TYPE_=COMPARE _OBS_=2 x=1 y=10 _ERROR_=0 _N_=6
+R short _TYPE_=DIF _OBS_=1 x=1 y=0 _ERROR_=0 _N_=7
+R short _TYPE_=PERCENT _OBS_=1 x=1 y=0 _ERROR_=0 _N_=8
+S extra 192
+R extra _TYPE_=BASE _OBS_=1 x=3 y=30 _ERROR_=0 _N_=1
+R extra _TYPE_=COMPARE _OBS_=1 x=3 y=30 _ERROR_=0 _N_=2
+R extra _TYPE_=DIF _OBS_=1 x=3 y=0 _ERROR_=0 _N_=3
+R extra _TYPE_=PERCENT _OBS_=1 x=3 y=0 _ERROR_=0 _N_=4
+R extra _TYPE_=BASE _OBS_=2 x=3 y=30 _ERROR_=0 _N_=5
+R extra _TYPE_=BASE _OBS_=3 x=1 y=10 _ERROR_=0 _N_=6
+R extra _TYPE_=COMPARE _OBS_=2 x=1 y=10 _ERROR_=0 _N_=7
+R extra _TYPE_=DIF _OBS_=1 x=1 y=0 _ERROR_=0 _N_=8
+R extra _TYPE_=PERCENT _OBS_=1 x=1 y=0 _ERROR_=0 _N_=9
+R extra _TYPE_=COMPARE _OBS_=3 x=1 y=10 _ERROR_=0 _N_=10
+S ignored 0
+R ignored _TYPE_=BASE _OBS_=1 x=3 y=30 _ERROR_=0 _N_=1
+R ignored _TYPE_=COMPARE _OBS_=1 x=3 y=30 _ERROR_=0 _N_=2
+R ignored _TYPE_=DIF _OBS_=1 x=3 y=0 _ERROR_=0 _N_=3
+R ignored _TYPE_=PERCENT _OBS_=1 x=3 y=0 _ERROR_=0 _N_=4
+R ignored _TYPE_=BASE _OBS_=2 x=1 y=10 _ERROR_=0 _N_=5
+R ignored _TYPE_=COMPARE _OBS_=2 x=1 y=10 _ERROR_=0 _N_=6
+R ignored _TYPE_=DIF _OBS_=1 x=1 y=0 _ERROR_=0 _N_=7
+R ignored _TYPE_=PERCENT _OBS_=1 x=1 y=0 _ERROR_=0 _N_=8
+R ignored _TYPE_=BASE _OBS_=3 x=2 y=20 _ERROR_=0 _N_=9
+R ignored _TYPE_=COMPARE _OBS_=3 x=2 y=20 _ERROR_=0 _N_=10
+R ignored _TYPE_=DIF _OBS_=1 x=2 y=0 _ERROR_=0 _N_=11
+R ignored _TYPE_=PERCENT _OBS_=1 x=2 y=0 _ERROR_=0 _N_=12
+ERROR(expanded L2): The BY variable x from bb has the value 1, but in cc it has the value 2. This is not permissible with the NOTSORTED option, in which all BY groups must match exactly.
+WARNING: The data set WORK.KEEP may be incomplete.  When this step was stopped there were 4 observations and 4 variables.
+WARNING: Data set WORK.KEEP was not replaced because this step was stopped.
+NOTE: The SAS System stopped processing this step because of errors.
+S order 32768
+R order k=1 _ERROR_=0 _N_=1
+ERROR(expanded L2): The BY variable x from bb has the value 3, but in cc it has the value 2. This is not permissible with the NOTSORTED option, in which all BY groups must match exactly.
+WARNING: The data set WORK.KEEP may be incomplete.  When this step was stopped there were 8 observations and 4 variables.
+WARNING: Data set WORK.KEEP was not replaced because this step was stopped.
+NOTE: The SAS System stopped processing this step because of errors.
+S late 32768
+R late k=1 _ERROR_=0 _N_=1
+ERROR(expanded L5): The BY variable h from bb has the value 1, but in cc it has the value 2. This is not permissible with the NOTSORTED option, in which all BY groups must match exactly.
+NOTE: The SAS System stopped processing this step because of errors.
+ERROR(expanded L5): The BY variable h from cc has the value 2, but in bb it has the value 1. This is not permissible with the NOTSORTED option, in which all BY groups must match exactly.
+NOTE: The SAS System stopped processing this step because of errors.
+ERROR(expanded L5): The BY variable h from bb has the value 1, but in cc it has the value 2. This is not permissible with the NOTSORTED option, in which all BY groups must match exactly.
+NOTE: The SAS System stopped processing this step because of errors.
+ERROR(expanded L5): The BY variable h from bb has the value 1, but in dd it has the value 2. This is not permissible with the NOTSORTED option, in which all BY groups must match exactly.
+NOTE: The SAS System stopped processing this step because of errors.
+ERROR(expanded L5): The ID variable values do not match at observation 3 in the base data set bb and observation 3 in the comparison data set dd.
+NOTE: The SAS System stopped processing this step because of errors.
+ERROR(expanded L5): The ID variable values do not match at observation 3 in the base data set bb and observation 3 in the comparison data set cc.
+NOTE: The SAS System stopped processing this step because of errors.
+ERROR(expanded L4): The BY variable g from c3 has the value ab, but in c8 it has the value ab. This is not permissible with the NOTSORTED option, in which all BY groups must match exactly.
+NOTE: The SAS System stopped processing this step because of errors.
+S by 34977 swapped 33889 var 32897 values 38945
+S id 38945 idx 34849 nobase 641 nocomp 321 len 32784

@@ -1,0 +1,5 @@
+consts=1 2 x y -1 0 1 7 7 1 2 . 5
+refs=p q 1 2
+retain=0 1 2
+ERROR(L55): The variable a1 is not a valid initial value for the array v; ARRAY initial values must be constants.
+NOTE: The SAS System stopped processing this step because of errors.

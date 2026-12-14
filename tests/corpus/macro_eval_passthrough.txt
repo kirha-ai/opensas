@@ -1,3 +1,0 @@
-n=5 m=2 p=9 x=7
-4 is even
-7 is odd

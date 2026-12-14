@@ -1,0 +1,18 @@
+NOTE: Character values have been converted to numeric values at the places given by: (Line):(Column).
+NOTE: Invalid numeric data, ':'.
+type_invalidcount=C
+          
+|
+type_oob=C
+type_zero=C
+type_neg=C
+type_huge=C
+type_empty=C
+          
+          
+          
+          
+          
+|
+a=a  b=b  c=c  w2=b  m4=b
+t=C x=  oob=  zero=  neg=  huge=  empty=  a=a b=b c=c w2=b m4=b _ERROR_=1 _N_=1

@@ -1,0 +1,18 @@
+NOTE: Invalid argument to function INPUT.
+x=. _ERROR_=1 _N_=1
+WARNING: The variable zz in the DROP, KEEP, or RENAME list has never been referenced
+ERROR: File nosuch does not exist
+NOTE: The SAS System stopped processing this step because of errors.
+ERROR: PROC PRINT with no dataset
+NOTE: The SAS System stopped processing this step because of errors.
+ERROR: PROC SQL: the following columns were not found in the contributing tables: zz
+ERROR: Variable ZZ not found.
+ERROR(expanded L4): Statement is not valid or it is used out of proper order: foo (open code)
+ERROR(expanded L4): system option nosuchopt is not recognized
+WARNING: The variable zz in the DROP, KEEP, or RENAME list has never been referenced
+ERROR: File nosuch does not exist
+WARNING: Data set WORK.D was not replaced because this step was stopped
+NOTE: The SAS System stopped processing this step because of errors.
+ERROR: Attempt to assign a value to a read-only symbolic variable (SYSERR).
+0/0 0/0 4/4 1012/1012 0/1012 3000/3000 1012/3000 3000/3000 3000 1012 4/4 1012/5000 1012
+Attempt to assign a value to a read-only symbolic variable (SYSERR).

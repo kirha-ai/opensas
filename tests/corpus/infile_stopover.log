@@ -1,0 +1,4 @@
+NOTE: SAS went to a new line when INPUT statement reached past the end of a line.
+flow x=1 y=2
+stop x=1 y=2
+ERROR: INPUT statement reached past the end of a record (STOPOVER)

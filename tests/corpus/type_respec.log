@@ -1,0 +1,10 @@
+v_char s=hi
+v_num k=5
+NOTE: Character values have been converted to numeric values at the places given by: (Line):(Column).
+NOTE: Invalid numeric data, 'abc'.
+k=. _ERROR_=1 _N_=1
+v_conv k=.
+v_retain r=ok
+ERROR: Variable x has been defined as both character and numeric.
+NOTE: The SAS System stopped processing this step because of errors.
+NOTE: The SAS System stopped processing this step because of errors.

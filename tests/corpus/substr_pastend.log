@@ -1,0 +1,6 @@
+NOTE: Invalid second argument to function SUBSTR.
+x=[  ]
+e1=1
+x=  e1=1 _ERROR_=1 _N_=1
+y=[ell ]
+e2=0

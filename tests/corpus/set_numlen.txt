@@ -1,5 +1,3 @@
-set: vlength=5  hex=40424CCCCC000000
-plain: vlength=5  hex=40424CCCCC000000
                           The CONTENTS Procedure
 
 Data Set Name  c

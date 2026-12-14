@@ -1,6 +1,0 @@
-  31.4
-  31.4
-low
-mid
-mid
-high

@@ -1,0 +1,5 @@
+NOTE: Numeric values have been converted to character values at the places given by: (Line):(Column).
+NOTE: Numeric values have been converted to character values at the places given by: (Line):(Column).
+num=3.14
+char=hello
+byname=42

@@ -1,0 +1,10 @@
+valid-dif x=10  d=.
+valid-dif x=14  d=4
+valid-dif x=19  d=5
+NOTE: Character values have been converted to numeric values at the places given by: (Line):(Column).
+NOTE: Invalid numeric data, 'abc'.
+difchar _error_=1
+c=abc d=. _ERROR_=1 _N_=1
+call-missing a=.  b=.
+NOTE: Variable x is uninitialized.
+ERROR: CALL nosuchroutine() is not supported

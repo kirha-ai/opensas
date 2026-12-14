@@ -1,0 +1,4 @@
+x=10  lag=.  dif=.
+x=14  lag=10  dif=4
+x=19  lag=14  dif=5
+ERROR: PROC SQL: lag() is invalid here — LAG/DIF are DATA-step functions (SQL has no observation order)

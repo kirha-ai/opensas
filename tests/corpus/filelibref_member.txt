@@ -1,5 +1,3 @@
-VARLABEL(usubjid)=Unique Subject
-VARFMT(age)=3.
 Obs   usubjid   age
 
   1   S1         34

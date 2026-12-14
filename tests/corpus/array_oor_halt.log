@@ -1,0 +1,4 @@
+10
+20
+ERROR(L6): Array subscript 5 out of range for a at line 6 column 0.
+NOTE: The SAS System stopped processing this step because of errors.

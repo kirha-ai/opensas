@@ -1,0 +1,4 @@
+NOTE: SAS went to a new line when INPUT statement reached past the end of a line.
+NOTE: SAS went to a new line when INPUT statement reached past the end of a line.
+obs a=1 b=2
+obs a=3 b=4

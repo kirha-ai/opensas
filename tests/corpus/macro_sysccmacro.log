@@ -1,0 +1,9 @@
+WARNING: Apparent symbolic reference NOSUCH_REF not resolved.
+&nosuch_ref
+ERROR: A character operand was found in the %EVAL function or %IF condition where a numeric operand is required: 'a'
+WARNING: Apparent symbolic reference NOSUCH_REF2 not resolved.
+&nosuch_ref2
+ERROR: A character operand was found in the %EVAL function or %IF condition where a numeric operand is required: 'b'
+ERROR: The macro will stop executing.
+c0=0 c1=4 c2=1012 c3=0 c4=5 c5=1012
+.|a|a-b|a b|.x

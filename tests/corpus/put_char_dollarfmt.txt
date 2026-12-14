@@ -1,3 +1,0 @@
-a=[hi ]
-b=[abc ]
-c=[clin ]

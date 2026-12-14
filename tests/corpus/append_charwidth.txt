@@ -16,11 +16,6 @@ Variables      2
 #  Variable  Type  Len  Format  Informat  Label
 2  n         Num     8
 1  s         Char    3
-READBACK=[abc ] len=3
-READBACK=[abc ] len=3
-READBACK=[pq ] len=2
-READBACK=[wxy ] len=3
-READBACK=[  ] len=0
 line
 
 s,n

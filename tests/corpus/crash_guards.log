@@ -1,0 +1,17 @@
+NOTE: juldate: argument out of domain (result set to missing)
+NOTE: gcd: argument out of domain (result set to missing)
+NOTE: comb: argument out of domain (result set to missing)
+NOTE: DATEJUL: argument out of domain (result set to missing)
+NOTE: WEEK: argument out of domain (result set to missing)
+a=.
+b=.
+c=.
+d=.
+e=.
+f=.
+g=.
+h=.
+i=0
+j=0
+k=[  ]
+a=. b=. c=. d=. e=. f=. g=. h=. i=0 j=0 k=  _ERROR_=1 _N_=1

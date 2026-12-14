@@ -11,6 +11,3 @@ Variables      4
 2  grp       Char    3
 1  name      Char   20          $20.      Full Name
 4  wt        Num     8  8.2               Weight (kg)
-VARINFMT(name)=$20.
-VARLEN(name)=20
-VARFMT(wt)=8.2

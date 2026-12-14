@@ -1,0 +1,3 @@
+NOTE: Variable k is uninitialized.
+v=two  k=.
+v=one  k=.

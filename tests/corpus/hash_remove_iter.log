@@ -1,0 +1,16 @@
+visit k=1
+ERROR: hash remove: key not removed — hash iterator it is positioned on it
+remove rc=1
+visit k=2
+ERROR: hash remove: key not removed — hash iterator it is positioned on it
+remove rc=1
+visit k=3
+ERROR: hash remove: key not removed — hash iterator it is positioned on it
+remove rc=1
+visit k=4
+ERROR: hash remove: key not removed — hash iterator it is positioned on it
+remove rc=1
+visit k=5
+ERROR: hash remove: key not removed — hash iterator it is positioned on it
+remove rc=1
+left in hash=5

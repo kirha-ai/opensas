@@ -1,0 +1,10 @@
+R1 l1=3 t1=C l2=2 l3=4 l4=5 t4=C l5=7 t5=C l6=3 l7=3 l8=3 y8=abc l9=4 l11=3 l12=3
+R2 l=6
+R3 ly=5 lz=8
+R4 ly=3
+R5 lq=5 ly=5 q=abcde y=abcde
+P1 lq=8 ly=8
+P2 lq=2 ly=2
+P3 ly=3
+P4 l2=4
+P5 l3=8

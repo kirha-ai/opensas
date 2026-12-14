@@ -1,0 +1,16 @@
+D l=80 m=3 [abc                                                                             ]
+D l=80 m=10 [abcdefghij                                                                      ]
+H l=80 [abc                                                                             ]
+B l=80
+B l=160
+B l=160
+B l=240
+B l=240
+R _N_=1 l=1 [Q]
+R _N_=2 l=80 [bbb                                                                             ]
+A1 l=5 [bb   ]
+A2 l=80 [bbb                                                                             ]
+S a=[AB ] b=[  ]
+S a=[CD ] b=[EFGH ]
+E l=3 [abc]
+E l=5 [xy   ]

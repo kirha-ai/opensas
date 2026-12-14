@@ -1,0 +1,9 @@
+NOTE: Invalid argument to function INPUT.
+NOTE: Invalid argument to function INPUT.
+FUNC_EDA=[. ] FUNC_EDN=[. ] BEXT=[21442 ] BPACK=[21442 ]
+FUNC_ERR=1
+eda=. edn=. bex=21442 bpk=21442 _ERROR_=1 _N_=1
+NOTE: Invalid numeric data, '20180915', at line 1 column 1.
+STMT_EDA=[. ]
+STMT_ERR=1
+eda=. _ERROR_=1 _N_=1

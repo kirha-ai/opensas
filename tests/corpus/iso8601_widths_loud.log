@@ -1,0 +1,13 @@
+ERROR: Width specified for format e8601da5. is invalid (must be 10).
+ERROR: Width specified for format e8601dn12. is invalid (must be 10).
+ERROR: Width specified for format e8601tm16. is invalid (valid 8-15).
+ERROR: Width specified for format b8601da7. is invalid (valid 8-10).
+ERROR: Width specified for format b8601dt14. is invalid (valid 15-26).
+ERROR: Width specified for format b8601tm16. is invalid (valid 6-15).
+ERROR: Width specified for format e8601da12. is invalid (must be 10).
+ERROR: Width specified for format e8601tm7. is invalid (valid 8-15).
+ERROR: Width specified for format b8601tm5. is invalid (valid 6-15).
+BEFORE: runs
+NOTE: Invalid argument to function INPUT.
+d=22100 dt=1909490706 t=50706 a=20-07 b=2020-07-04 c=14:05:06 e=200704 f=20200704T140506 g=140506 h=22100 i=50706 j=. k=50706
+_ERROR_=1 _N_=1

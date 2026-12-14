@@ -1,3 +1,0 @@
-num=3.14
-char=hello
-byname=42

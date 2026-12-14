@@ -1,0 +1,4 @@
+nofmterr in effect
+WARNING: %sysfunc: format nosuchfmt. not supported — using unformatted value
+d=[5]
+       2

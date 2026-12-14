@@ -1,4 +1,0 @@
-DIR2 A
-[B]
-one
-after

@@ -1,0 +1,10 @@
+NOTE: Character values have been converted to numeric values at the places given by: (Line):(Column).
+NOTE: Invalid numeric data, 'abc'.
+row=1  err=1
+n=. s=abc _ERROR_=1 _N_=1
+NOTE: Character values have been converted to numeric values at the places given by: (Line):(Column).
+row=2  err=0
+NOTE: Character values have been converted to numeric values at the places given by: (Line):(Column).
+NOTE: Invalid numeric data, 'xyz'.
+row=3  err=1
+n=. s=xyz _ERROR_=1 _N_=3

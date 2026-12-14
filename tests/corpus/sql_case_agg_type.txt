@@ -9,10 +9,6 @@ Variables      2
 #  Variable  Type  Len  Format  Informat  Label
 1  g         Char    8
 2  lvl       Char    2
-SET g=A lvl=[9 ]
-SET vtype(lvl)=C
-SET g=B lvl=[9 ]
-SET vtype(lvl)=C
                           The CONTENTS Procedure
 
 Data Set Name  lohi

@@ -1,5 +1,3 @@
-with VAR 0
-without VAR 16
 
                           The COMPARE Procedure
   Comparison of a with b

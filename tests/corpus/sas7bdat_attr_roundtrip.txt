@@ -14,7 +14,3 @@ Variables      7
 5  sm                  Num     8
 7  small               Num     8
 3  txt                 Char  300
-sm=K  l01=1  code=AB
-big=                           1E300
-small=                          1E-300
-dt=21DEC2022

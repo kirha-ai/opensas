@@ -1,2 +1,0 @@
-5 is positive
--2 is nonpositive

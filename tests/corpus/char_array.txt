@@ -1,3 +1,0 @@
-u1=APPLE  u3=CHERRY
-second=banana
-joined=APPLE-BANANA-CHERRY

@@ -1,7 +1,3 @@
-DATA eq blanks = 0
-DATA eq plain  = 1
-DATA gt blanks = 1
-DATA ne blanks = 1
 sql_eq_blanks
 -------------
             1

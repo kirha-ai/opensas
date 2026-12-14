@@ -1,0 +1,33 @@
+single default x3
+within 1e-12 x3
+beyond 1e-12 .3
+putn x3
+fuzz=0 .3
+lvl 2.1 B
+lvl 2.2 B
+lvl 2.25 2
+pair 1.1 A
+oct 1.55 F
+oct 1.7 F
+oct 1.9 H
+exa 0.3 0
+exa 0.1+0.2 a
+exb 1 b
+exb 1+1e-13 a
+exc 1 1
+exc 0.95 in
+exc 2.05 in
+opn lo
+opn hi
+oth x3
+big 1000000
+zer zero
+neg 1
+chr b
+pz 2.15 2.1
+cfz 2.15 B
+cfz 1.21 1
+cfm x3
+cfn .3
+reread lvl 2.1 B
+reread decz .3

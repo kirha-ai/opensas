@@ -1,0 +1,22 @@
+MPRINT(M_NOOP):   data t1;
+MPRINT(M_NOOP):   set
+MPRINT(M_NOOP):   src;
+MPRINT(M_NOOP):   run;
+MPRINT(M_LET):   data t2;
+MPRINT(M_LET):   set
+MPRINT(M_LET):   src;
+MPRINT(M_LET):   run;
+MPRINT(M_SPLIT):   data t3;
+MPRINT(M_SPLIT):   set
+MPRINT(EMITSRC):   src;
+MPRINT(M_SPLIT):   run;
+MPRINT(M_DEEP):   data t4;
+MPRINT(M_DEEP):   set
+MPRINT(M_DEEP):   src;
+MPRINT(M_DEEP):   run;
+MPRINT(M_QUOTE):   data _null_;
+MPRINT(M_QUOTE):   set src;
+MPRINT(M_QUOTE):   put "row  " name "=" v;
+MPRINT(M_QUOTE):   run;
+row  alpha =1
+row  beta =2

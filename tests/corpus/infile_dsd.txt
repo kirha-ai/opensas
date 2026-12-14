@@ -1,2 +1,0 @@
-name=Ann  note=hi, there
-name=Bob  note=plain
