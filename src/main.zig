@@ -1,6 +1,7 @@
 //! CLI — the whole pipeline, wired end to end: read a `.sas` file, split it into
-//! DATA/PROC steps, and for each run lexer → parser → executor, printing the SAS
-//! log (`put` output) and any `proc print` table to stdout.
+//! DATA/PROC steps, and for each run lexer → parser → executor. The listing
+//! (`proc print` tables, `file print;`) goes to stdout and the SAS log (`put`,
+//! NOTEs, messages) to stderr (D-037).
 //!
 //! Step framing is C3's job: the parser (A2) parses one step's *body* and knows
 //! nothing of `data name;` / `proc …;`. We split the token stream at `data`/
@@ -11,8 +12,8 @@
 //!
 //! `interpret` is deliberately IO-free (arena in, byte buffer out) so the whole
 //! pipeline is unit-testable under `zig build test`; only `main` touches files
-//! and stdout. Corpus programs are `data _null_;` + `put`, so their expected
-//! output is exactly the log we accumulate here.
+//! and stdout. Corpus programs check the listing in `<name>.txt` and, when they
+//! write to the log, `<name>.log`.
 //!
 //! ponytail: no dataset options (`data x(keep=…)`), no PROC but PRINT, and the
 //! PRINT layout is a plain aligned table, not SAS's exact listing — grow with
@@ -88,8 +89,8 @@ pub fn main(init: std.process.Init) !void {
         if (!diags.hasErrors()) failLoud("{t}", .{e});
     };
 
-    // stdout carries the program's output only (log + print); diagnostics and
-    // NOTEs go to stderr, SAS-style, so they never pollute a corpus diff.
+    // stdout carries the listing; the log (PUT lines, NOTEs and messages) goes
+    // to stderr, as SAS -stdio splits them (D-037).
     var buf: [4096]u8 = undefined;
     var fw = stdoutWriter(io, &buf);
     const w = &fw.interface;
@@ -2933,9 +2934,15 @@ fn runData(a: std.mem.Allocator, out: *std.ArrayList(u8), lib: *sas.exec.Library
         xds[i] = xd;
     }
     ex.extra_outs = xds;
+    diags.beginPut(&ex.log);
+    errdefer {
+        diags.endPut() catch {};
+        out.appendSlice(a, ex.print_out.items) catch {};
+    }
     try ex.run(program, ds);
+    try diags.endPut();
 
-    try out.appendSlice(a, ex.log.items);
+    try out.appendSlice(a, ex.print_out.items);
     // This step's own errors: main skips a step once any prior one errored.
     // MODIFY is EXEMPT — it edits the master IN PLACE, so there is no "replace"
     // for Language Reference: Concepts' warning to be about, and its re-emitted master is the edit.
@@ -6487,7 +6494,7 @@ test "GAP-mprint-loglines: macro trace options emit plain lines through NONOTES 
         "options nomprint nosymbolgen nomlogic;\n" ++
         "%outer(beta)\n";
     try std.testing.expectEqual(@as(u8, 0), try rcOf(a, &out, src, &log));
-    try std.testing.expectEqualStrings("inner=alpha\ninner=beta\n", out.items);
+    try std.testing.expectEqualStrings("", out.items); // PUT goes to the log
     try std.testing.expectEqualStrings(
         "MLOGIC(OUTER):  Beginning execution.\n" ++
             "SYMBOLGEN:  Macro variable NAME resolves to alpha\n" ++
@@ -6502,25 +6509,29 @@ test "GAP-mprint-loglines: macro trace options emit plain lines through NONOTES 
             "MPRINT(INNER):   put \"inner=alpha\";\n" ++
             "MLOGIC(INNER):  Ending execution.\n" ++
             "MPRINT(OUTER):   run;\n" ++
-            "MLOGIC(OUTER):  Ending execution.\n",
+            "inner=alpha\n" ++
+            "MLOGIC(OUTER):  Ending execution.\n" ++
+            "inner=beta\n",
         log,
     );
     try std.testing.expectEqual(@as(u8, 0), try rcOf(a, &out,
         "options mprint nonotes;\n" ++
             "%macro m; data _null_; /* comment; inside */ put 'left;right'; run; %mend;\n" ++
             "%m\n", &log));
-    try std.testing.expectEqualStrings("left;right\n", out.items);
+    try std.testing.expectEqualStrings("", out.items);
     try std.testing.expectEqualStrings(
         "MPRINT(M):   data _null_;\n" ++
             "MPRINT(M):   put 'left;right';\n" ++
-            "MPRINT(M):   run;\n",
+            "MPRINT(M):   run;\n" ++
+            "left;right\n",
         log,
     );
     try std.testing.expectEqual(@as(u8, 0), try rcOf(a, &out,
         "options nonotes mlogic;\n" ++
             "%macro choose(x); data _null_; %if &x > 0 %then put \"yes\"; %else put \"no\"; run; %mend;\n" ++
             "%choose(1) %choose(0)\n", &log));
-    try std.testing.expectEqual(@as(usize, 2), std.mem.count(u8, out.items, "\n"));
+    try std.testing.expect(std.mem.indexOf(u8, log, "\nyes.\n") != null);
+    try std.testing.expect(std.mem.indexOf(u8, log, "\nno.\n") != null);
     try std.testing.expect(std.mem.indexOf(u8, log, "MLOGIC(CHOOSE):  %IF condition &x > 0 is TRUE\n") != null);
     try std.testing.expect(std.mem.indexOf(u8, log, "MLOGIC(CHOOSE):  %IF condition &x > 0 is FALSE\n") != null);
 }
@@ -6559,7 +6570,7 @@ test "BUG-mprintfragnestedmend: nested macro flushes its MPRINT fragment before 
         "%macro outer; data _null_; %inner \"hi\"; run; %mend;\n" ++
         "%outer\n";
     try std.testing.expectEqual(@as(u8, 0), try rcOf(a, &out, src, &log));
-    try std.testing.expectEqualStrings("hi\n", out.items);
+    try std.testing.expectEqualStrings("", out.items);
     try std.testing.expectEqualStrings(
         "MLOGIC(OUTER):  Beginning execution.\n" ++
             "MPRINT(OUTER):   data _null_;\n" ++
@@ -6568,6 +6579,7 @@ test "BUG-mprintfragnestedmend: nested macro flushes its MPRINT fragment before 
             "MLOGIC(INNER):  Ending execution.\n" ++
             "MPRINT(OUTER):   \"hi\";\n" ++
             "MPRINT(OUTER):   run;\n" ++
+            "hi\n" ++
             "MLOGIC(OUTER):  Ending execution.\n",
         log,
     );
@@ -6674,13 +6686,73 @@ test "BUG-mprintfragownerwrong: a macro boundary inside a literal does not sever
         "%macro q1; data _null_; put \"x %noop y\"; run; %mend;\n" ++
         "%q1\n";
     try std.testing.expectEqual(@as(u8, 0), try rcOf(a, &out, src, &log));
-    try std.testing.expectEqualStrings("x  y\n", out.items);
+    try std.testing.expectEqualStrings("", out.items);
     try std.testing.expectEqualStrings(
         "MPRINT(Q1):   data _null_;\n" ++
             "MPRINT(Q1):   put \"x  y\";\n" ++
-            "MPRINT(Q1):   run;\n",
+            "MPRINT(Q1):   run;\n" ++
+            "x  y\n",
         log,
     );
+}
+
+/// `expectRun` for what PUT writes to the log (stderr) with nothing else said.
+fn expectPutLog(src: []const u8, want: []const u8) !void {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var diags = sas.diag.Diagnostics.init(a);
+    var out: std.ArrayList(u8) = .empty;
+    try interpret(a, &out, &diags, src, null);
+    try std.testing.expectEqualStrings("", out.items);
+    try std.testing.expectEqualStrings(want, try diags.render());
+}
+
+test "GH#79: PUT writes to the log in step with its messages; FILE PRINT writes the listing" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var diags = sas.diag.Diagnostics.init(a);
+    var out: std.ArrayList(u8) = .empty;
+    try interpret(a, &out, &diags, "data _null_;\n" ++
+        "  put 'one';\n" ++
+        "  x=input('z', 8.);\n" ++
+        "  file print;\n" ++
+        "  put 'listed';\n" ++
+        "  putlog 'two';\n" ++
+        "  file log;\n" ++
+        "  put 'three';\n" ++
+        "run;\n", null);
+    try std.testing.expectEqualStrings("listed\n", out.items);
+    const log = try diags.render();
+    const one = std.mem.indexOf(u8, log, "one\n") orelse return error.TestUnexpectedResult;
+    const note = std.mem.indexOf(u8, log, "INPUT") orelse return error.TestUnexpectedResult;
+    const two = std.mem.indexOf(u8, log, "two\nthree\n") orelse return error.TestUnexpectedResult;
+    try std.testing.expect(one < note and note < two);
+    try std.testing.expect(std.mem.indexOf(u8, log, "listed") == null);
+}
+
+test "GH#79: a held PUT line ends when the next PUT writes somewhere else" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var diags = sas.diag.Diagnostics.init(a);
+    var out: std.ArrayList(u8) = .empty;
+    try interpret(a, &out, &diags, "data _null_; put 'hello world'; file print; put @3 'x' @; file log; put 'y'; run;\n" ++
+        "data _null_; file print; put 'next'; run;\n", null);
+    try std.testing.expectEqualStrings("  x\nnext\n", out.items);
+    try std.testing.expectEqualStrings("hello world\ny\n", try diags.render());
+}
+
+test "GH#79: FILE takes effect when it runs, so PUT before it goes to the log" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var diags = sas.diag.Diagnostics.init(a);
+    var out: std.ArrayList(u8) = .empty;
+    try interpret(a, &out, &diags, "data _null_; put 'before'; file print; put 'after'; run;\n", null);
+    try std.testing.expectEqualStrings("after\n", out.items);
+    try std.testing.expectEqualStrings("before\n", try diags.render());
 }
 
 fn expectRun(src: []const u8, want: []const u8) !void {
@@ -6828,8 +6900,8 @@ test "BUG-badaritywrongtype: wrong arity aborts the DATA step; a %sysfunc bad ca
     var out: std.ArrayList(u8) = .empty;
     var d1 = sas.diag.Diagnostics.init(a);
     try interpret(a, &out, &d1,
-        "data _null_; length a $5; put 'before'; x=abs(1,2); put 'reached1'; a=upcase('abc','x'); put 'reached2'; run;\n" ++
-            "data _null_; put 'skipped'; run;\n", null);
+        "data _null_; file print; length a $5; put 'before'; x=abs(1,2); put 'reached1'; a=upcase('abc','x'); put 'reached2'; run;\n" ++
+            "data _null_; file print; put 'skipped'; run;\n", null);
     try std.testing.expect(d1.hasErrors());
     try std.testing.expect(std.mem.indexOf(u8, out.items, "reached") == null); // step stopped at the call
     try std.testing.expect(std.mem.indexOf(u8, out.items, "skipped") == null); // BUG-errhalt: post-error step skipped
@@ -6843,7 +6915,7 @@ test "BUG-badaritywrongtype: wrong arity aborts the DATA step; a %sysfunc bad ca
     var d2 = sas.diag.Diagnostics.init(a);
     try interpret(a, &out, &d2,
         "%put x=%sysfunc(abs(1,2));\n" ++
-            "data _null_; y=1; put 'stepran' y=; run;\n", null);
+            "data _null_; file print; y=1; put 'stepran' y=; run;\n", null);
     try std.testing.expect(d2.hasErrors()); // loud in the log, exit-code weight kept
     try std.testing.expect(!d2.hasStepErrors()); // recoverable: not a step error
     try std.testing.expect(std.mem.indexOf(u8, out.items, "stepran") != null); // later step ran
@@ -7093,8 +7165,8 @@ test "BUG-fmterrorneverreset: format.zig's run-scoped globals must NOT leak into
     defer arena.deinit();
     const a = arena.allocator();
     var out: std.ArrayList(u8) = .empty;
-    const unknown_fmt = "data _null_; x=1; put x nosuchfmt8.; run;\n";
-    const clean = "data _null_; y=2; put y 8.; run;\n";
+    const unknown_fmt = "data _null_; file print; x=1; put x nosuchfmt8.; run;\n";
+    const clean = "data _null_; file print; y=2; put y 8.; run;\n";
 
     // (1) g_fmt_error — the reported half. Program 1 is genuinely wrong (rc 1)…
     resetRcSignals();
@@ -7315,7 +7387,7 @@ test "BUG-libnamemidstepboth + BUG-filenamemidstep: mid-PROC globals EXECUTE (pr
     var d2 = sas.diag.Diagnostics.init(a);
     try interpret(a, &out, &d2, mk ++
         "proc print data=d noobs; filename zzzq \"tests/corpus/filename_infile.dat\"; var x; run;\n" ++
-        "data _null_; infile zzzq; input w $; put \"READ-VIA-MIDPROC-FILEREF: \" w; run;\n", null);
+        "data _null_; file print; infile zzzq; input w $; put \"READ-VIA-MIDPROC-FILEREF: \" w; run;\n", null);
     try std.testing.expect(!g_failed and !d2.hasErrors());
     try std.testing.expect(std.mem.indexOf(u8, out.items, "READ-VIA-MIDPROC-FILEREF:") != null);
 
@@ -7388,7 +7460,7 @@ test "GAP-printby-low-tick274: ID∩VAR/dup VAR keep both columns; SPLIT= implie
 
 test "data _null_ with assignment, functions and put" {
     try expectRun(
-        "data _null_;\n  s = sum(1,2,3);\n  put \"s=\" s;\nrun;\n",
+        "data _null_; file print;\n  s = sum(1,2,3);\n  put \"s=\" s;\nrun;\n",
         "s=6\n",
     );
 }
@@ -7517,11 +7589,11 @@ test "BUG-lengthaftersetinput: char LENGTH/ATTRIB after SET or INPUT keeps the f
         var out: std.ArrayList(u8) = .empty;
         try interpret(a, &out, &diags,
             "data a; length s $10; s='abcdefghij'; run;\n" ++
-                "data b; set a; length s $3; put \"set=[\" s \"]\"; run;\n" ++
-                "data b2; set a; attrib s length=$3; put \"setat=[\" s \"]\"; run;\n" ++
-                "data c; input s $10.; length s $3; put \"inp=[\" s \"]\"; datalines;\nabcdefghij\n;\nrun;\n" ++
-                "data d; s='abcdefghij'; length s $3; put \"asn=[\" s \"]\"; run;\n" ++
-                "data e; set a; length newv $3; newv='xyz'; put \"new=[\" newv \"]\"; run;\n", null);
+                "data b; file print; set a; length s $3; put \"set=[\" s \"]\"; run;\n" ++
+                "data b2; file print; set a; attrib s length=$3; put \"setat=[\" s \"]\"; run;\n" ++
+                "data c; file print; input s $10.; length s $3; put \"inp=[\" s \"]\"; datalines;\nabcdefghij\n;\nrun;\n" ++
+                "data d; file print; s='abcdefghij'; length s $3; put \"asn=[\" s \"]\"; run;\n" ++
+                "data e; file print; set a; length newv $3; newv='xyz'; put \"new=[\" newv \"]\"; run;\n", null);
         // expected strings carry the BUG-putlistsep blank a list value owes a
         // following literal (`s "]"` → `… ]`) — the test's intent is lengths.
         try std.testing.expectEqualStrings("set=[abcdefghij ]\nsetat=[abcdefghij ]\ninp=[abcdefghij ]\nasn=[abcdefghij ]\nnew=[xyz ]\n", out.items);
@@ -7555,14 +7627,14 @@ test "QL-D2: prx/dsfns/hashing globals reset per run — stale handles die, not 
     // Run 1: register handle 1 in all three module-global tables.
     try interpret(a, &out, &diags,
         "data x; v=42; run;\n" ++
-            "data _null_; p=prxparse('/abc/'); d=open('work.x'); h=hashing_init('MD5'); put p= d= h=; run;", null);
+            "data _null_; file print; p=prxparse('/abc/'); d=open('work.x'); h=hashing_init('MD5'); put p= d= h=; run;", null);
     try std.testing.expect(std.mem.indexOf(u8, out.items, "p=1 d=1 h=1") != null); // handles live in run 1
     // Run 2 (same process): every stale handle-1 must be dead. Without the
     // per-run reset, prxmatch=1 (stale pattern matches), fetch=0 (reads run 1's
     // freed Library), hashing_term=hex digest.
     out.clearRetainingCapacity();
     try interpret(a, &out, &diags,
-        "data _null_; m=prxmatch(1,'abc'); f=fetch(1); t=hashing_term(1); put m= f= t=; run;", null);
+        "data _null_; file print; m=prxmatch(1,'abc'); f=fetch(1); t=hashing_term(1); put m= f= t=; run;", null);
     try std.testing.expect(std.mem.indexOf(u8, out.items, "m=0 f=-1 t=.") != null);
 }
 
@@ -7574,7 +7646,7 @@ test "BUG-likepercentname: an unresolved %word stays text; as a statement it is 
     const a = arena.allocator();
     var diags = sas.diag.Diagnostics.init(a);
     var out: std.ArrayList(u8) = .empty;
-    try interpret(a, &out, &diags, "data _null_; x=\"a%undefmac(1)b\"; put x; run; %undefmac; data _null_; put \"after\"; run;", null);
+    try interpret(a, &out, &diags, "data _null_; file print; x=\"a%undefmac(1)b\"; put x; run; %undefmac; data _null_; file print; put \"after\"; run;", null);
     try std.testing.expectEqualStrings("a%undefmac(1)b\n", out.items); // then syntax-check mode
     try std.testing.expect(std.mem.indexOf(u8, try diags.render(), "used out of proper order: %undefmac (open code)") != null);
 }
@@ -7590,11 +7662,11 @@ test "BUG-errhalt: a DATA-step ERROR poisons downstream steps (syntax-check mode
     // truncated intermediate can't flow into later (clinical) outputs
     // (a real MH run wrote a plausible 310-obs TARGET.MH, golden 227).
     try interpret(a, &out, &diags,
-        "data a; input k; datalines;\n1\n3\n;\nrun;\n" ++
-            "data b; input k; datalines;\n2\n1\n;\nrun;\n" ++
-            "data _null_; put \"before\"; run;\n" ++
+        "data a; file print; input k; datalines;\n1\n3\n;\nrun;\n" ++
+            "data b; file print; input k; datalines;\n2\n1\n;\nrun;\n" ++
+            "data _null_; file print; put \"before\"; run;\n" ++
             "data m; set a b; by k; run;\n" ++
-            "data _null_; put \"after\"; run;\n", null);
+            "data _null_; file print; put \"after\"; run;\n", null);
     try std.testing.expect(diags.hasErrors()); // captured diagnostic (D-003)
     try std.testing.expect(std.mem.indexOf(u8, out.items, "before") != null); // pre-error ran
     try std.testing.expect(std.mem.indexOf(u8, out.items, "after") == null); // post-error skipped
@@ -7648,9 +7720,9 @@ test "GH#3 ISS-steperrhalt: OPTIONS NOSYNTAXCHECK lets later independent steps r
     const src =
         "data src; input x; datalines;\n1\n2\n;\nrun;\n" ++
         "data gone; set no_such_ds; run;\n" ++
-        "data _null_; put \"independent-one\"; run;\n" ++
+        "data _null_; file print; put \"independent-one\"; run;\n" ++
         "proc print data=src; run;\n" ++
-        "data _null_; put \"independent-two\"; run;\n";
+        "data _null_; file print; put \"independent-two\"; run;\n";
 
     { // control: the DEFAULT still stops everything after the failing step
         var diags2 = sas.diag.Diagnostics.init(a);
@@ -7689,7 +7761,7 @@ test "GH#3 ISS-steperrhalt: OPTIONS NOSYNTAXCHECK lets later independent steps r
             "data src; input x; datalines;\n1\n;\nrun;\n" ++
                 "data gone; set no_such_ds; run;\n" ++
                 "options nosyntaxcheck;\n" ++
-                "data _null_; put \"late-independent\"; run;\n", null);
+                "data _null_; file print; put \"late-independent\"; run;\n", null);
         try std.testing.expect(diags2.hasErrors());
         try std.testing.expect(std.mem.indexOf(u8, out2.items, "late-independent") != null);
         try std.testing.expectEqual(@as(usize, 1), countStepHaltNotes(try diags2.render()));
@@ -7704,7 +7776,7 @@ test "GH#3 ISS-steperrhalt: OPTIONS NOSYNTAXCHECK lets later independent steps r
                 "data src; input x; datalines;\n1\n;\nrun;\n" ++
                 "options syntaxcheck;\n" ++
                 "data gone; set no_such_ds; run;\n" ++
-                "data _null_; put \"rearmed-stops\"; run;\n", null);
+                "data _null_; file print; put \"rearmed-stops\"; run;\n", null);
         try std.testing.expect(diags2.hasErrors());
         try std.testing.expect(std.mem.indexOf(u8, out2.items, "rearmed-stops") == null); // stop-all is back
     }
@@ -7725,7 +7797,7 @@ test "BUG-sortseq-byverify: PRINT's BY verify honors SORTSEQ=LINGUISTIC — the 
             "data cls; input grp $ x; datalines;\nb 2\nB 3\nc 4\nA 1\na 5\n;\nrun;\n" ++
             "proc sort data=cls out=s; by grp; run;\n" ++
             "proc print data=s; by grp; run;\n" ++
-            "data _null_; put \"later-step-ran\"; run;\n", null);
+            "data _null_; file print; put \"later-step-ran\"; run;\n", null);
     try std.testing.expect(!diags.hasErrors()); // the valid program is NOT rejected
     try std.testing.expectEqual(@as(u8, 0), testRc(&diags));
     // the print really ran, in linguistic order (byte order would be A B a b c)
@@ -7933,7 +8005,7 @@ test "BUG-macrointerleave: intra-body CALL SYMPUT feeds the SAME body's later %d
     // &n resolves to 3 (whole-body-first expansion saw it unset → printed nothing).
     try expectRun(
         "%macro t; data _null_; call symput(\"n\",\"3\"); run;" ++
-            " data _null_; %do i=1 %to &n; put \"I=&i\"; %end; run; %mend; %t",
+            " data _null_; file print; %do i=1 %to &n; put \"I=&i\"; %end; run; %mend; %t",
         "I=1\nI=2\nI=3\n",
     );
     // The metadata-driven shell-macro shape: a later step's %do generates columns
@@ -7941,7 +8013,7 @@ test "BUG-macrointerleave: intra-body CALL SYMPUT feeds the SAME body's later %d
     try expectRun(
         "%macro t; data _null_; call symput(\"k\",\"2\"); run;" ++
             " data want; %do i=1 %to &k; x&i=&i; %end; run; %mend; %t" ++
-            " data _null_; set want; put \"row \" x1= x2=; run;",
+            " data _null_; file print; set want; put \"row \" x1= x2=; run;",
         "row x1=1 x2=2\n",
     );
 }
@@ -7957,7 +8029,7 @@ test "BUG-yearcutoffflushorder: a same-chunk OPTIONS YEARCUTOFF= windows the SAM
     // data step reads two-digit years, whichever surface reads them).
     try expectRun(
         "options yearcutoff=1950;\n" ++
-            "data _null_;\n" ++
+            "data _null_; file print;\n" ++
             "  a='26oct49'd;\n" ++
             "  b=input('01jan49', date9.);\n" ++
             "  y=year(a); z=year(b);\n" ++
@@ -7970,14 +8042,14 @@ test "BUG-yearcutoffflushorder: a same-chunk OPTIONS YEARCUTOFF= windows the SAM
     // literal still reads 1949 (1940-2039), so the fix moved only what the
     // option itself moves.
     try expectRun(
-        "data _null_;\n  y=year('26oct49'd);\n  put y=;\nrun;\n",
+        "data _null_; file print;\n  y=year('26oct49'd);\n  put y=;\nrun;\n",
         "y=1949\n",
     );
 
     // Hoisted mid-step OPTIONS: the statement takes effect for its step's
     // compile, so the step's literal windows under its own option too.
     try expectRun(
-        "data _null_;\n  options yearcutoff=1950;\n  y=year('26oct49'd);\n  put y=;\nrun;\n",
+        "data _null_; file print;\n  options yearcutoff=1950;\n  y=year('26oct49'd);\n  put y=;\nrun;\n",
         "y=2049\n",
     );
 
@@ -7996,7 +8068,7 @@ test "BUG-yearcutoffflushorder: a same-chunk OPTIONS YEARCUTOFF= windows the SAM
         var out2: std.ArrayList(u8) = .empty;
         try interpret(a2, &out2, &diags2,
             "options yearcutoff=banana;\n" ++
-                "data _null_;\n  y=1;\n  put y=;\nrun;\n", null);
+                "data _null_; file print;\n  y=1;\n  put y=;\nrun;\n", null);
         try std.testing.expect(diags2.hasErrors());
         const log2 = try diags2.render();
         try std.testing.expectEqual(@as(usize, 1), std.mem.count(u8, log2, "Invalid value for the YEARCUTOFF option."));
@@ -8020,14 +8092,14 @@ test "CALL SYMPUT var resolves in a later step's string literal (BUG-symput)" {
     // step 1 sets &a at run time; step 2's "&a" — unknown to the up-front macro
     // pass — must bind to it before step 2 compiles.
     try expectRun(
-        "data _null_;\n  call symput(\"a\", \"hello\");\nrun;\n" ++
-            "data _null_;\n  x = \"&a\";\n  put x=;\nrun;\n",
+        "data _null_; file print;\n  call symput(\"a\", \"hello\");\nrun;\n" ++
+            "data _null_; file print;\n  x = \"&a\";\n  put x=;\nrun;\n",
         "x=hello\n",
     );
     // symputx numeric value + trailing-dot delimiter inside a string
     try expectRun(
-        "data _null_;\n  call symputx(\"n\", 42);\nrun;\n" ++
-            "data _null_;\n  put \"n is &n.!\";\nrun;\n",
+        "data _null_; file print;\n  call symputx(\"n\", 42);\nrun;\n" ++
+            "data _null_; file print;\n  put \"n is &n.!\";\nrun;\n",
         "n is 42!\n",
     );
 }
@@ -8036,14 +8108,14 @@ test "CALL SYMPUT var resolves BARE (unquoted) in a later step's expression (BUG
     // `&cnt` outside quotes: the lexer split it into `&` + name, so binding must
     // splice the re-lexed value back in — `n = &cnt + 1` → 7 + 1.
     try expectRun(
-        "data _null_;\n  call symput(\"cnt\", \"7\");\nrun;\n" ++
-            "data _null_;\n  n = &cnt + 1;\n  put n=;\nrun;\n",
+        "data _null_; file print;\n  call symput(\"cnt\", \"7\");\nrun;\n" ++
+            "data _null_; file print;\n  n = &cnt + 1;\n  put n=;\nrun;\n",
         "n=8\n",
     );
     // bare &var in a comparison and a product
     try expectRun(
-        "data _null_;\n  call symputx(\"m\", 3);\nrun;\n" ++
-            "data _null_;\n  if &m > 2 then put \"big\";\n  y = &m * 10;\n  put y=;\nrun;\n",
+        "data _null_; file print;\n  call symputx(\"m\", 3);\nrun;\n" ++
+            "data _null_; file print;\n  if &m > 2 then put \"big\";\n  y = &m * 10;\n  put y=;\nrun;\n",
         "big\ny=30\n",
     );
 }
@@ -8051,17 +8123,18 @@ test "CALL SYMPUT var resolves BARE (unquoted) in a later step's expression (BUG
 test "global statements: OPTIONS/TITLE/FOOTNOTE/FILENAME/ODS/X accepted, no DATA-step output (G-global)" {
     // TITLE/FOOTNOTE are settings, not statements that print here: a DATA step
     // emits only its own log (titles show atop a *proc* — see G-global-apply).
-    try expectRun(
+    try expectPutLog(
         "options nodate;\ntitle \"Rpt\";\nfootnote \"cf\";\ndata _null_;\n  put \"body\";\nrun;\n",
         "body\n",
     );
     // filename / ods / x accepted with no output, between and around a step
-    try expectRun(
+    try expectPutLog(
         "filename f \"/tmp/x\";\nods listing;\nx \"echo hi\";\ndata _null_;\n  put \"ok\";\nrun;\nods listing close;\n",
+        "NOTE(L3): X statement not executed: opensas does not run OS commands, so anything the command would have created does not exist\n" ++
         "ok\n",
     );
     // a numbered title between two steps is inert until a proc consumes it
-    try expectRun(
+    try expectPutLog(
         "data _null_;\n  put \"a\";\nrun;\ntitle2 \"Mid\";\ndata _null_;\n  put \"b\";\nrun;\n",
         "a\nb\n",
     );
@@ -8107,7 +8180,7 @@ test "BUG-optmissing: OPTIONS MISSING= char prints for a PLAIN missing numeric (
         "options missing='X';\n" ++
             "data a; input id v w; datalines;\n1 . .A\n2 5 3\n;\nrun;\n" ++
             "proc print data=a; run;\n" ++
-            "data _null_; x = .; y = ._; put x; put y; run;\n" ++
+            "data _null_; file print; x = .; y = ._; put x; put y; run;\n" ++
             "options missing='.';\n" ++
             "proc print data=a; run;\n",
         "Obs   id   v   w\n\n" ++
@@ -8201,8 +8274,7 @@ test "BUG-sasautosfilerefreadlate: OPTIONS SASAUTOS=fileref feeds same-chunk aut
             "%greet(x)\n",
         null);
     try std.testing.expect(!diags.hasErrors());
-    try std.testing.expectEqualStrings("Hello x\n", out.items);
-    try std.testing.expect(std.mem.indexOf(u8, try diags.render(), "Apparent invocation of macro GREET not resolved") == null);
+    try std.testing.expectEqualStrings("Hello x\n", try diags.render());
 }
 
 test "BUG-filenameconcatnoop: FILENAME concatenation form fails loud AT the FILENAME statement" {
@@ -8236,13 +8308,13 @@ test "GAP-liststmt: DATA-step LIST fails LOUD with a clear message (not the misl
     const a = arena.allocator();
     var diags = sas.diag.Diagnostics.init(a);
     var out: std.ArrayList(u8) = .empty;
-    try interpret(a, &out, &diags, "data a; input x; list; datalines;\n1\n;\nrun;\n", null);
+    try interpret(a, &out, &diags, "data a; file print; input x; list; datalines;\n1\n;\nrun;\n", null);
     try std.testing.expect(diags.hasErrors()); // captured (D-003), no spawn
     const log = try diags.render();
     try std.testing.expect(std.mem.indexOf(u8, log, "The LIST statement is not supported") != null);
     try std.testing.expect(std.mem.indexOf(u8, log, "expected '=' in assignment") == null); // the old misdirection is gone
     // a variable NAMED list (`list = 5;`) is not the statement — still parses
-    try expectRun("data _null_; list = 5; put list; run;\n", "5\n");
+    try expectRun("data _null_; file print; list = 5; put list; run;\n", "5\n");
 }
 
 test "GAP-listingwidth: LINESIZE=/PAGESIZE= captured (inert), garbage fails loud" {
@@ -8256,10 +8328,10 @@ test "GAP-listingwidth: LINESIZE=/PAGESIZE= captured (inert), garbage fails loud
     );
     try std.testing.expectEqual(@as(usize, 64), sas.io.global_linesize);
     try std.testing.expectEqual(@as(usize, 15), sas.io.global_pagesize);
-    try expectRun("options nodate nonumber linesize=120 pagesize=max nostimer nofullstimer;\ndata _null_; put 'ready'; run;\n", "ready\n");
+    try expectRun("options nodate nonumber linesize=120 pagesize=max nostimer nofullstimer;\ndata _null_; file print; put 'ready'; run;\n", "ready\n");
     try std.testing.expectEqual(@as(usize, 120), sas.io.global_linesize);
     try std.testing.expectEqual(@as(usize, 32767), sas.io.global_pagesize);
-    try expectRun("options ps=MiN;\ndata _null_; put 'ready'; run;\n", "ready\n");
+    try expectRun("options ps=MiN;\ndata _null_; file print; put 'ready'; run;\n", "ready\n");
     try std.testing.expectEqual(@as(usize, 15), sas.io.global_pagesize);
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
@@ -8274,7 +8346,7 @@ test "GAP-listingwidth: LINESIZE=/PAGESIZE= captured (inert), garbage fails loud
 test "BUG-marginunitmmpt: OPTIONS margin units accept IN/CM but reject MM/PT" {
     try expectRun(
         "options leftmargin=0.5in rightmargin=1cm topmargin=2IN bottommargin=3CM;\n" ++
-            "data _null_; put \"ok\"; run;\n",
+            "data _null_; file print; put \"ok\"; run;\n",
         "ok\n",
     );
 
@@ -8321,7 +8393,7 @@ test "BUG-optionsstmtswallow: OPTIONS fails LOUD on typos/unsupported; the inert
         "x\n\n1\n",
     );
     try std.testing.expectEqual(sas.io.CondLevel.warn, sas.io.global_dkricond);
-    try expectRun("options missing=N; data _null_; x=.; put x; run;\n", "N\n");
+    try expectRun("options missing=N; data _null_; file print; x=.; put x; run;\n", "N\n");
     // honoured: the K suffix is a magnitude, not a token to drop — obs=2k = 2048
     try expectRun("options obs=2k; data d; x=1; run;\n", "");
     try std.testing.expectEqual(@as(usize, 2048), sas.io.global_obs);
@@ -8330,11 +8402,11 @@ test "BUG-optionsstmtswallow: OPTIONS fails LOUD on typos/unsupported; the inert
     // the SYSPARM() function reads it, and a &SYSPARM reference in a LATER
     // step (the chunk after the first `run;`) reads it live. Default "".
     try expectRun(
-        "options sysparm=\"PROBE123\"; data _null_; sp=sysparm(); put \"FUNCTION=[\" sp \"]\"; run;\n" ++
-            "data _null_; mv = \"&sysparm\"; put \"MACRO=[\" mv \"]\"; run;\n",
+        "options sysparm=\"PROBE123\"; data _null_; file print; sp=sysparm(); put \"FUNCTION=[\" sp \"]\"; run;\n" ++
+            "data _null_; file print; mv = \"&sysparm\"; put \"MACRO=[\" mv \"]\"; run;\n",
         "FUNCTION=[PROBE123 ]\nMACRO=[PROBE123 ]\n",
     );
-    try expectRun("data _null_; sp=sysparm(); put \"DEFAULT=[\" sp \"]\"; run;\n", "DEFAULT=[  ]\n"); // a blank value is one blank, then the list blank (GAP-putlistblank)
+    try expectRun("data _null_; file print; sp=sysparm(); put \"DEFAULT=[\" sp \"]\"; run;\n", "DEFAULT=[  ]\n"); // a blank value is one blank, then the list blank (GAP-putlistblank)
 
     const Case = struct { src: []const u8, msg: []const u8 };
     const cases = [_]Case{
@@ -8655,7 +8727,7 @@ test "PROC PRINT FORMAT special lists override stored formats and respect assign
 test "put with a format, and a format statement applied by PROC PRINT (F1)" {
     // put statement with trailing format specs
     try expectRun(
-        "data _null_;\n  x = 3.14159;\n  put x 8.2;\nrun;\n",
+        "data _null_; file print;\n  x = 3.14159;\n  put x 8.2;\nrun;\n",
         "    3.14\n",
     );
     // `format` statement → the display format PROC PRINT renders
@@ -8677,7 +8749,7 @@ test "put with a format, and a format statement applied by PROC PRINT (F1)" {
 
 test "retain + input + datalines drives the loop" {
     try expectRun(
-        "data _null_;\n  retain t 0;\n  input x;\n  t = t + x;\n  put \"t=\" t;\n  datalines;\n1\n2\n3\n;\nrun;\n",
+        "data _null_; file print;\n  retain t 0;\n  input x;\n  t = t + x;\n  put \"t=\" t;\n  datalines;\n1\n2\n3\n;\nrun;\n",
         "t=1\nt=3\nt=6\n",
     );
 }
@@ -8691,7 +8763,7 @@ test "two steps: set reads the first step's dataset, then proc print" {
         \\7
         \\;
         \\run;
-        \\data _null_;
+        \\data _null_; file print;
         \\  set nums;
         \\  put "v=" v;
         \\run;
@@ -9028,7 +9100,7 @@ test "FILE libref serves only the file's own member name + applies sibling .labe
     try interpret(a, &out, &d1,
         "libname f \"/tmp/flm_ae.sas7bdat\";\n" ++
             "data back; set f.flm_ae; run;\n" ++
-            "data _null_; dsid=open(\"back\");\n" ++
+            "data _null_; file print; dsid=open(\"back\");\n" ++
             "  l=varlabel(dsid,1); fm=varfmt(dsid,2);\n" ++
             "  put \"LBL=\" l; put \"FMT=\" fm; rc=close(dsid); run;\n", io_);
     try std.testing.expect(!d1.hasErrors());
@@ -9111,7 +9183,7 @@ test "GAP-libnameopt + GAP-filenameopt: LIBNAME/FILENAME option lists end in a r
     {
         var out: std.ArrayList(u8) = .empty;
         var d = sas.diag.Diagnostics.init(a);
-        try interpret(a, &out, &d, "libname zzzq \"nowhere\" bogusopt=1;\ndata _null_; put \"LOST\"; run;\n", null);
+        try interpret(a, &out, &d, "libname zzzq \"nowhere\" bogusopt=1;\ndata _null_; file print; put \"LOST\"; run;\n", null);
         try std.testing.expect(d.hasErrors());
         try std.testing.expect(std.mem.indexOf(u8, try d.render(), "LIBNAME option bogusopt is not supported") != null);
         try std.testing.expect(std.mem.indexOf(u8, out.items, "LOST") == null);
@@ -9139,7 +9211,7 @@ test "GAP-libnameopt + GAP-filenameopt: LIBNAME/FILENAME option lists end in a r
     {
         var out: std.ArrayList(u8) = .empty;
         var d = sas.diag.Diagnostics.init(a);
-        try interpret(a, &out, &d, "libname zzzq \"nowhere\" access=temp compress=yes reuse=no;\nlibname ro \"nowhere\" access=readonly compress=char;\ndata _null_; put \"OK\"; run;\n", null);
+        try interpret(a, &out, &d, "libname zzzq \"nowhere\" access=temp compress=yes reuse=no;\nlibname ro \"nowhere\" access=readonly compress=char;\ndata _null_; file print; put \"OK\"; run;\n", null);
         try std.testing.expect(!d.hasErrors());
         try std.testing.expect(std.mem.indexOf(u8, out.items, "OK") != null);
     }
@@ -9164,7 +9236,7 @@ test "GAP-libnameopt + GAP-filenameopt: LIBNAME/FILENAME option lists end in a r
     {
         var out: std.ArrayList(u8) = .empty;
         var d = sas.diag.Diagnostics.init(a);
-        try interpret(a, &out, &d, "filename zzzf \"nowhere.txt\" lrecl=32767 termstr=crlf recfm=v;\nfilename zzzf clear;\nfilename zzzg;\ndata _null_; put \"OK2\"; run;\n", null);
+        try interpret(a, &out, &d, "filename zzzf \"nowhere.txt\" lrecl=32767 termstr=crlf recfm=v;\nfilename zzzf clear;\nfilename zzzg;\ndata _null_; file print; put \"OK2\"; run;\n", null);
         try std.testing.expect(!d.hasErrors());
         try std.testing.expect(std.mem.indexOf(u8, out.items, "OK2") != null);
     }
@@ -9227,7 +9299,7 @@ test "GAP-macrooptfamily: documented-but-absent macro options are rc-2 gaps that
         \\        msymtabmax=2m mvarsize=1m cmdmac nocmdmac implmac noimplmac
         \\        mautocomploc nomautocomploc mautolocdisplay nomautolocdisplay
         \\        mautolocindes nomautolocindes obs=1;
-        \\data _null_; put "STILL-RUNNING"; run;
+        \\data _null_; file print; put "STILL-RUNNING"; run;
     , null);
     const rendered = try d.render();
     for ([_][]const u8{ "NOMCOMPILE", "MCOVERAGE", "MCOVERAGELOC", "MEXECNOTE", "MEXECSIZE", "MFILE", "MLOGICNEST", "MPRINTNEST", "MSYMTABMAX", "MVARSIZE", "CMDMAC", "IMPLMAC", "MAUTOCOMPLOC", "MAUTOLOCDISPLAY", "MAUTOLOCINDES" }) |name| {
@@ -9247,7 +9319,7 @@ test "GAP-macrooptfamily: documented-but-absent macro options are rc-2 gaps that
     try interpret(a, &out, &d2,
         \\options nomacro blotkeywords;
         \\%macro m; %mend m;
-        \\data _null_; put "MACRO-STILL-ON"; run;
+        \\data _null_; file print; put "MACRO-STILL-ON"; run;
     , null);
     try std.testing.expect(!d2.hasErrors());
     try std.testing.expect(std.mem.indexOf(u8, try d2.render(), "is valid only at startup") != null);
@@ -9285,7 +9357,7 @@ test "NOTE-libnameengine: an unknown LIBNAME engine fails loud (SAS: 'engine can
     {
         var out: std.ArrayList(u8) = .empty;
         var d = sas.diag.Diagnostics.init(a);
-        try interpret(a, &out, &d, "libname t boguseng \"nowhere\";\ndata _null_; put \"LOST\"; run;\n", null);
+        try interpret(a, &out, &d, "libname t boguseng \"nowhere\";\ndata _null_; file print; put \"LOST\"; run;\n", null);
         try std.testing.expect(d.hasErrors());
         try std.testing.expect(std.mem.indexOf(u8, try d.render(), "The boguseng engine cannot be found.") != null);
         try std.testing.expect(std.mem.indexOf(u8, out.items, "LOST") == null);
@@ -9309,7 +9381,7 @@ test "NOTE-libnameengine: an unknown LIBNAME engine fails loud (SAS: 'engine can
     {
         var out: std.ArrayList(u8) = .empty;
         var d = sas.diag.Diagnostics.init(a);
-        try interpret(a, &out, &d, "libname a BASE \"nowhere\";\nlibname b v9 \"nowhere\";\nlibname c Xport \"nowhere.xpt\";\nlibname e \"nowhere\";\ndata _null_; put \"OK\"; run;\n", null);
+        try interpret(a, &out, &d, "libname a BASE \"nowhere\";\nlibname b v9 \"nowhere\";\nlibname c Xport \"nowhere.xpt\";\nlibname e \"nowhere\";\ndata _null_; file print; put \"OK\"; run;\n", null);
         try std.testing.expect(!d.hasErrors());
         try std.testing.expect(std.mem.indexOf(u8, out.items, "OK") != null);
     }
@@ -9393,7 +9465,7 @@ test "BUG-dropoptfalsewarn: output dataset-option drop=/keep=/rename= of a refer
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const a = arena.allocator();
-    const mk = "data a; input x; datalines;\n1\n2\n;\nrun;\n";
+    const mk = "data a; file print; input x; datalines;\n1\n2\n;\nrun;\n";
     // The ticket's exact case: `e` IS referenced (`if e then`) — the
     // STATEMENT path (`drop e;`) already stayed silent by validating against
     // the PDV (exec.assertReferenced); the OPTION path validated against the
@@ -9405,11 +9477,11 @@ test "BUG-dropoptfalsewarn: output dataset-option drop=/keep=/rename= of a refer
         var diags = sas.diag.Diagnostics.init(a);
         var out: std.ArrayList(u8) = .empty;
         try interpret(a, &out, &diags, mk ++
-            "data b(drop=e); set a end=e; if e then put \"LAST\"; run;\n" ++
+            "data b(drop=e); file print; set a end=e; if e then put \"LAST\"; run;\n" ++
             "data b2(keep=x e); set a end=e; run;\n" ++
             "data b3(rename=(e=last)); set a end=e; run;\n" ++
-            "data b4(drop=f); set a(in=f) end=e; if f then put \"F\"; run;\n" ++
-            "data b5; set a end=e; drop e; if e then put \"LAST5\"; run;\n", null);
+            "data b4(drop=f); file print; set a(in=f) end=e; if f then put \"F\"; run;\n" ++
+            "data b5; file print; set a end=e; drop e; if e then put \"LAST5\"; run;\n", null);
         // STAT-KEEPDROP-001 (SAS 9.4 runs): an OUTPUT option naming the end=/
         // in= temp DOES warn — the temp is not in the output descriptor
         // (`data q14(drop=e); set src end=e;` warns `e`, likewise keep=, rename=
@@ -9445,13 +9517,13 @@ test "FEAT-odsoutput seven tables through global hoisting and typed datasets" {
         "proc corr data=d; ods output PearsonCorr=pc SimpleStats=ss; by b; var x y; run;\n" ++
         "ods output OneWayFreqs=ow CrossTabFreqs=ct; proc freq data=d; by b; tables x x*y; run;\n" ++
         "ods output Moments=mo Quantiles=qu BasicMeasures=bm; proc univariate data=d; by b; var x y; run;\n" ++
-        "data _null_; set pc; if b=1 and Variable='x' then put 'ODS_CORR=' y 16.12; run;\n" ++
-        "data _null_; set ss; if b=1 and Variable='x' then put 'ODS_MEAN=' Mean 16.12; run;\n" ++
-        "data _null_; set ow; if b=1 and x=2 then put 'ODS_CUM=' CumFrequency 1.; run;\n" ++
-        "data _null_; set ct; if b=1 and _TYPE_='00' then put 'ODS_TOTAL=' Frequency 1.; run;\n" ++
-        "data _null_; set mo; if b=1 and VarName='x' and Label1='Mean' then put 'ODS_MOMENT=' nValue1 16.12; run;\n" ++
-        "data _null_; set qu; if b=1 and VarName='x' and Quantile='50% Median' then put 'ODS_MEDIAN=' Estimate; run;\n" ++
-        "data _null_; set bm; if b=1 and VarName='x' and LocMeasure='Median' then put 'ODS_BASIC=' LocValue; run;\n";
+        "data _null_; file print; set pc; if b=1 and Variable='x' then put 'ODS_CORR=' y 16.12; run;\n" ++
+        "data _null_; file print; set ss; if b=1 and Variable='x' then put 'ODS_MEAN=' Mean 16.12; run;\n" ++
+        "data _null_; file print; set ow; if b=1 and x=2 then put 'ODS_CUM=' CumFrequency 1.; run;\n" ++
+        "data _null_; file print; set ct; if b=1 and _TYPE_='00' then put 'ODS_TOTAL=' Frequency 1.; run;\n" ++
+        "data _null_; file print; set mo; if b=1 and VarName='x' and Label1='Mean' then put 'ODS_MOMENT=' nValue1 16.12; run;\n" ++
+        "data _null_; file print; set qu; if b=1 and VarName='x' and Quantile='50% Median' then put 'ODS_MEDIAN=' Estimate; run;\n" ++
+        "data _null_; file print; set bm; if b=1 and VarName='x' and LocMeasure='Median' then put 'ODS_BASIC=' LocValue; run;\n";
     try std.testing.expectEqual(@as(u8, 0), try rcOf(a, &out, source, &log));
     for ([_][]const u8{ "0.327326835354", "2.333333333333", "ODS_CUM=2", "ODS_TOTAL=3", "ODS_MEDIAN=2", "ODS_BASIC=2" }) |needle| {
         try std.testing.expect(std.mem.indexOf(u8, out.items, needle) != null);
@@ -10189,11 +10261,11 @@ test "unmatched ODS OUTPUT warns and lets CORR and later steps run" {
 }
 
 test "STAT-COMMON-002 VALIDMEMNAME compatible and alias preserve ordinary member access" {
-    try expectRun("options validmemname=compatible; data work.Mixed; x=42; run; options validmemname=compat; data _null_; set WORK.mixed; put x; run;", "42\n");
+    try expectRun("options validmemname=compatible; data work.Mixed; x=42; run; options validmemname=compat; data _null_; file print; set WORK.mixed; put x; run;", "42\n");
 }
 
 test "STAT-COMMON-002 en_US locale retains US numeric formatting" {
-    try expectRun("options locale='en_US'; data _null_; x=1234.5; put x comma10.2; run;", "  1,234.50\n");
+    try expectRun("options locale='en_US'; data _null_; file print; x=1234.5; put x comma10.2; run;", "  1,234.50\n");
 }
 
 test "STAT-COMMON-002 prelude option status distinguishes supported values, gaps and malformed input" {
@@ -10221,7 +10293,7 @@ test "REG CLI executes ordinary models and ADD DELETE REFIT PRINT RUN continuati
     try interpret(a,&out,&d,
         "data sample; input x y z; datalines;\n1 2 1\n2 5 0\n3 5 1\n4 8 0\n5 9 1\n;run;" ++
         "proc reg data=sample; var z; model y=x; run; refit; run; add z; print; run; delete z; refit; print; run; quit;" ++
-        "data _null_; put 'after-reg'; run;",null);
+        "data _null_; file print; put 'after-reg'; run;",null);
     try std.testing.expect(!d.hasErrors());
     try std.testing.expectEqual(@as(usize,3),std.mem.count(u8,out.items,"Analysis of Variance"));
     try std.testing.expect(std.mem.indexOf(u8,out.items,"Model: MODEL1.1")!=null);
@@ -10235,7 +10307,7 @@ test "REG CLI RUN QUIT and new DATA step do not leak interactive state" {
     const a=arena.allocator();
     var d=sas.diag.Diagnostics.init(a);
     var out:std.ArrayList(u8)=.empty;
-    try interpret(a,&out,&d,"data sample;input x y;datalines;\n1 2\n2 3\n3 5\n;run;proc reg noprint;model y=x;run;quit;data _null_;put 'done';run;",null);
+    try interpret(a,&out,&d,"data sample;input x y;datalines;\n1 2\n2 3\n3 5\n;run;proc reg noprint;model y=x;run;quit;data _null_; file print;put 'done';run;",null);
     try std.testing.expect(!d.hasErrors());
     try std.testing.expect(std.mem.indexOf(u8,out.items,"The REG Procedure")==null);
     try std.testing.expect(std.mem.indexOf(u8,out.items,"done")!=null);
@@ -10319,7 +10391,7 @@ test "STAT-TTEST-004 PRINT capital headers preserve cells LABEL and explicit SPL
 
 
 test "GLM005 retained RUN ignores late declarations and QUIT closes without replay" {
-    try expectRun("ods graphics off; data sample; input x y; datalines;\n0 1\n1 2\n2 2\n;\nrun; proc glm data=sample noprint; model y=x; run; absorb absent; weight absent; freq absent; id absent; by absent; run; quit; data _null_; put 'AFTER'; run;", "AFTER\n");
+    try expectRun("ods graphics off; data sample; input x y; datalines;\n0 1\n1 2\n2 2\n;\nrun; proc glm data=sample noprint; model y=x; run; absorb absent; weight absent; freq absent; id absent; by absent; run; quit; data _null_; file print; put 'AFTER'; run;", "AFTER\n");
     var arena=std.heap.ArenaAllocator.init(std.testing.allocator); defer arena.deinit();
     const a=arena.allocator(); var out:std.ArrayList(u8)=.empty; var log:[]const u8="";
     defer resetRcSignals();
@@ -10336,7 +10408,7 @@ test "LOGISTIC018 FILENAME TEMP lifecycle bare INCLUDE and user path preservatio
     var d = sas.diag.Diagnostics.init(a);
     var out: std.ArrayList(u8) = .empty;
     try interpret(a, &out, &d, "filename scratch temp;\n" ++
-        "data _null_; file scratch; put 'data _null_; put 314159; run;'; run;\n" ++
+        "data _null_; file print; file scratch; put 'data _null_; file print; put 314159; run;'; run;\n" ++
         "%include scratch;\n", iov);
     try std.testing.expect(!d.hasErrors());
     try std.testing.expectEqualStrings("314159\n", out.items);
@@ -10347,7 +10419,7 @@ test "LOGISTIC018 FILENAME TEMP lifecycle bare INCLUDE and user path preservatio
     var out2: std.ArrayList(u8) = .empty;
     try interpret(a, &out2, &d2,
         "filename scratch temp;\n" ++
-        "data _null_; file scratch; put 'data _null_; put 271828; run;'; run;\n" ++
+        "data _null_; file print; file scratch; put 'data _null_; file print; put 271828; run;'; run;\n" ++
         "%include scratch;\n" ++
         "filename scratch clear;\n", iov);
     try std.testing.expect(!d2.hasErrors());
@@ -10417,12 +10489,12 @@ test "GH#65 NOCARDIMAGE is inert; CARDIMAGE and ERRORABEND are loud gaps" {
     const a = arena.allocator();
     var out: std.ArrayList(u8) = .empty;
     var log: []const u8 = "";
-    try std.testing.expectEqual(@as(u8, 0), try rcOf(a, &out, "options nocardimage;\ndata _null_; put 'RAN'; run;\n", &log));
+    try std.testing.expectEqual(@as(u8, 0), try rcOf(a, &out, "options nocardimage;\ndata _null_; file print; put 'RAN'; run;\n", &log));
     try std.testing.expect(std.mem.indexOf(u8, out.items, "RAN") != null);
-    try std.testing.expectEqual(@as(u8, 0), try rcOf(a, &out, "options NoCardImage noerrorabend nodate;\ndata _null_; put 'RAN'; run;\n", &log));
+    try std.testing.expectEqual(@as(u8, 0), try rcOf(a, &out, "options NoCardImage noerrorabend nodate;\ndata _null_; file print; put 'RAN'; run;\n", &log));
     try std.testing.expect(std.mem.indexOf(u8, out.items, "RAN") != null);
     for ([_][]const u8{ "cardimage", "errorabend" }) |opt| {
-        const src = try std.fmt.allocPrint(a, "options {s};\ndata _null_; put 'RAN'; run;\n", .{opt});
+        const src = try std.fmt.allocPrint(a, "options {s};\ndata _null_; file print; put 'RAN'; run;\n", .{opt});
         try std.testing.expectEqual(@as(u8, 2), try rcOf(a, &out, src, &log));
         const want = try std.fmt.allocPrint(a, "system option {s} is not implemented", .{opt});
         try std.testing.expect(std.mem.indexOf(u8, log, want) != null);
@@ -10543,8 +10615,8 @@ test "BUG-putfilemore: LINESIZE outside 64-256 and PAGESIZE outside 15-32767 are
         try std.testing.expect(d.hasErrors());
     }
     try std.testing.expectEqual(@as(usize, 0), sas.io.global_linesize);
-    try expectRun("options linesize=64;\ndata _null_; put 'ok'; run;\n", "ok\n");
-    try expectRun("options linesize=256;\ndata _null_; put 'ok'; run;\n", "ok\n");
+    try expectRun("options linesize=64;\ndata _null_; file print; put 'ok'; run;\n", "ok\n");
+    try expectRun("options linesize=256;\ndata _null_; file print; put 'ok'; run;\n", "ok\n");
 }
 
 test "BUG-putfilemore: the _ERROR_=1 dump wraps at LINESIZE between items" {
@@ -10573,5 +10645,5 @@ test "BUG-opencodeinvalid: an invalid open-code statement is reported before a l
     const put_at = std.mem.indexOf(u8, r, "next") orelse return error.TestUnexpectedResult;
     try std.testing.expect(err_at < put_at);
     // A %PUT inside an open DATA step still waits for the step boundary.
-    try expectRun("title 'T';\n%put B;\ndata _null_; x=1; %put mid; put x=; run;\n", "x=1\n");
+    try expectPutLog("title 'T';\n%put B;\ndata _null_; x=1; %put mid; put x=; run;\n", "NOTE: B\nNOTE: mid\nx=1\n");
 }

@@ -88,6 +88,11 @@ pub const Diagnostics = struct {
     syntax_check: bool = true,
     /// How many entries `takePending` has already handed to the log.
     taken: usize = 0,
+    /// The running DATA step's PUT-to-log buffer, and how much of it is already
+    /// in `list`. Finished lines move over before anything else is recorded, so
+    /// PUT text and messages keep the order they happened in.
+    put_log: ?*const std.ArrayList(u8) = null,
+    put_done: usize = 0,
     /// Documented warning conditions can require rc 1 without becoming errors
     /// or stopping subsequent steps. Ordinary warnings retain their old status.
     warning_status: bool = false,
@@ -106,6 +111,7 @@ pub const Diagnostics = struct {
         args: anytype,
     ) error{OutOfMemory}!void {
         if (severity == .note and self.suppress_notes) return; // F7: OPTIONS NONOTES
+        try self.drainPut();
         const message = try std.fmt.allocPrint(self.arena, fmt, args);
         try self.list.append(self.arena, .{
             .severity = severity,
@@ -158,6 +164,7 @@ pub const Diagnostics = struct {
 
     /// Report an error that leaves the step and subsequent processing active.
     pub fn recoverableErr(self: *Diagnostics, line: usize, comptime fmt: []const u8, args: anytype) error{OutOfMemory}!void {
+        try self.drainPut();
         const message = try std.fmt.allocPrint(self.arena, fmt, args);
         try self.list.append(self.arena, .{
             .severity = .err,
@@ -183,12 +190,40 @@ pub const Diagnostics = struct {
 
     /// Macro tracing is plain log text, not a NOTE; NONOTES does not hide it.
     pub fn plainLine(self: *Diagnostics, line: []const u8) error{OutOfMemory}!void {
+        try self.drainPut();
+        try self.appendPlain(line);
+    }
+
+    fn appendPlain(self: *Diagnostics, line: []const u8) error{OutOfMemory}!void {
         try self.list.append(self.arena, .{
             .severity = .note,
             .line = 0,
             .message = try self.arena.dupe(u8, line),
             .plain = true,
         });
+    }
+
+    /// Take `buf` as the log that PUT writes to until `endPut`.
+    pub fn beginPut(self: *Diagnostics, buf: *const std.ArrayList(u8)) void {
+        self.put_log = buf;
+        self.put_done = 0;
+    }
+
+    /// The step is over: record what is left, a line without its newline too.
+    pub fn endPut(self: *Diagnostics) error{OutOfMemory}!void {
+        const buf = self.put_log orelse return;
+        defer self.put_log = null;
+        try self.drainPut();
+        if (buf.items.len > self.put_done) try self.appendPlain(buf.items[self.put_done..]);
+    }
+
+    /// Record the PUT lines finished since the last call.
+    fn drainPut(self: *Diagnostics) error{OutOfMemory}!void {
+        const buf = self.put_log orelse return;
+        const nl = std.mem.lastIndexOfScalar(u8, buf.items, '\n') orelse return;
+        if (nl < self.put_done) return;
+        try self.appendPlain(buf.items[self.put_done..nl]);
+        self.put_done = nl + 1;
     }
 
     pub fn count(self: *const Diagnostics) usize {
@@ -268,6 +303,7 @@ pub const Diagnostics = struct {
     /// and trace lines straight to the log, so what was recorded before such a
     /// line has to go out first; the end of the run takes the rest.
     pub fn takePending(self: *Diagnostics) error{OutOfMemory}![]const u8 {
+        try self.drainPut();
         const text = try self.renderFrom(self.taken);
         self.taken = self.list.items.len;
         return text;

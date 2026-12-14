@@ -96,6 +96,16 @@ to the requested kinds.
 [`tests/programs/dm`](tests/programs/dm) is a complete example: a raw
 demographics dataset mapped to the SDTM DM domain, with the expected output.
 
+### Output
+
+The listing (`PROC PRINT` and other results, and `PUT` under `file print;`) goes
+to stdout. The SAS log (`PUT`, `PUTLOG`, `NOTE`, `WARNING`, `ERROR`) goes to
+stderr, the same split as SAS with `-stdio`:
+
+```sh
+opensas program.sas > program.lst 2> program.log
+```
+
 ### Exit codes
 
 | Code | Meaning |
@@ -127,7 +137,7 @@ python3 -m http.server -d web    # open http://localhost:8000
 
 Three suites run in CI on every push and before every release.
 
-- **Unit tests.** `zig build test` runs 3,399 tests across four Zig test suites.
+- **Unit tests.** `zig build test` runs 3,401 tests across four Zig test suites.
 - **Conformance corpus.** `zig build corpus` runs the 3,806 SAS programs directly under `tests/corpus/`, including 238 statistical cases verified against SAS 9.4 M9. [Corpus fixtures](tests/corpus)
 - **End-to-end programs.** 12 whole programs in [`tests/programs/`](tests/programs), datasets in and datasets out. Every output column and value is diffed against the golden dataset.
 
