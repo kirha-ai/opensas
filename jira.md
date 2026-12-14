@@ -18,12 +18,6 @@ what it changes.
 
 ---
 
-## GitHub issues
-
-- [DOING @dev5] BUG-likepercentname (GH#86, oracle, P1 silent-wrong) — an unresolved `%name` in a double-quoted string is dropped (`like "IG.TR%TARGET%"` also matches IG.TRNT); SAS keeps the text and warns. (likely: src/macro.zig)  (queue dev5)
-
----
-
 ## Follow-ups found during fixes
 
 - [TODO] GAP-defaultgraphs (oracle, P2) — Graphs SAS draws by default under `ods graphics on;` that opensas does not draw. Measured on SAS 9.4 (SAS Studio) with ODS TRACE; the false warnings are fixed. The medium-difficulty graphs have their own tickets (FEAT-graph-*); the rest below waits for the user's go-ahead.
@@ -44,7 +38,7 @@ what it changes.
 - [TODO] BUG-datefnshift (qa, oracle, P3; user-approved) — date fixes landed (D-032; rules in src/functions.zig and the date format code); accepted differences are noted next to the code. PUT wrapping done: explicit OPTIONS LINESIZE=, the 132 default (D-036, user ruling) and external files at LRECL (rules in src/exec.zig). Rest, waiting on the user, all rejected loudly: FILE LINESIZE=/LS=, column PUT output (`put x 60-64`).
 - [TODO] BUG-pointnobsinit (oracle, P3 silent-different) — `set x point=p nobs=n; put _all_;` with p never assigned shows `p=0 n=3` in SAS and `p=. n=.` here (POINT= starts at 0, NOBS= is set at compile time). (likely: src/exec.zig)
 - [TODO] BUG-callscanzero (oracle, P3 silent-wrong) — left from GH#93: CALL SCAN with n=0 sets position and length to 0, SAS sets both missing and _ERROR_=1. Loud: COUNTC/FINDC/COUNT/COMPRESS report unsupported modifiers with exit 1 (SAS probably only warns on invalid ones); FINDW b/m/q/r and extra SCANQ arguments are gaps. (likely: src/functions.zig)
-- [TODO] BUG-emptyoutput (oracle, P2 silent-wrong) — left from GH#88/#90: PROC MEANS/SUMMARY OUTPUT OUT= writes rows for an empty input; `attrc(id,'SORTEDBY')` returns blank; PROC SORT OUT=(rename=/drop=) loses the recorded sort order; PROC EXPORT without DBMS= writes CSV for any extension. (likely: src/proc.zig)
+- [TODO] BUG-emptyoutput (oracle, P2 silent-wrong) — left from GH#88/#90: PROC MEANS/SUMMARY OUTPUT OUT= writes rows for an empty input; `attrc(id,'SORTEDBY')` returns blank; PROC SORT OUT=(rename=/drop=) loses the recorded sort order; PROC EXPORT without DBMS= writes CSV for any extension. Also from GH#86: `options nomerror` still warns on an unresolved call (exit 1); PROC PRINT of an empty data set may print TITLE lines against D-031 (seen once, unconfirmed). Loud: `%syslput`, `%sysrput`, `%copy`, `%sysmacdelete` now end as invalid statement (rc 1) instead of a gap; PROC REPORT `OUT=(...)` rejected. (likely: src/proc.zig, src/macro.zig)
 - [TODO] BUG-searchblanks (oracle, P2 silent-wrong) — left from GH#84: `index("cat","t ")` is 3, SAS 0; non-blank searches do not see variable padding (`find(w,"d ")` on $10 is 0, SAS 5; EPIC-charfixedwidth); `findw("ab cd","ab cd")` is 0, SAS 1; `transtrn(s,trimn(""),"_")` returns s, SAS blank with a note and _ERROR_=1. (likely: src/functions.zig)
 - [TODO] BUG-dsdquotes (oracle, P2 silent-wrong) — left from GH#99: PROC IMPORT keeps leading blanks of a CSV value; DSD single-quoted values keep their quotes; `"ab" x,c` splits into three values (SAS keeps `"ab" x`); an unterminated quote swallows the record. Loud: `informat a $char8.;` then list `input a` fails "informat char was not found". (likely: src/io.zig, src/exec.zig)
 - [TODO] BUG-putcolumnsingle (oracle, P2 silent-wrong) — left from GH#80: `put c= 5` / `put c 5` is read as width 5, SAS writes at column 5. Also loud: literals inside a group format list `(y z) (= :nf. ' ;')` are rejected. (likely: src/parser.zig)
