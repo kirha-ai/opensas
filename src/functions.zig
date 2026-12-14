@@ -85,7 +85,7 @@ pub const unary_math = [_]struct { name: []const u8, op: UnaryFn }{
 
 /// The character classes the ANYxxx/NOTxxx family scans for. `first`/`namechar`
 /// are SAS-variable-name classes (VALIDVARNAME=V7); `graph` is printable-non-blank.
-pub const CharClass = enum { alnum, alpha, digit, space, punct, upper, lower, cntrl, first, graph, namechar, print, xdigit };
+pub const CharClass = enum { alnum, alpha, digit, space, punct, upper, lower, cntrl, first, graph, namechar, print, xdigit, htab };
 pub const class_fns = [_]struct { name: []const u8, cls: CharClass, negate: bool }{
     .{ .name = "anyalnum", .cls = .alnum, .negate = false }, .{ .name = "notalnum", .cls = .alnum, .negate = true },
     .{ .name = "anyalpha", .cls = .alpha, .negate = false }, .{ .name = "notalpha", .cls = .alpha, .negate = true },
@@ -293,6 +293,7 @@ pub fn matchesClass(c: u8, cls: CharClass) bool {
         .namechar => c == '_' or std.ascii.isAlphanumeric(c), // valid char of a SAS name
         .print => std.ascii.isPrint(c),
         .xdigit => std.ascii.isHex(c),
+        .htab => c == '\t',
     };
 }
 
@@ -1371,32 +1372,39 @@ pub const word_delims = " !$%&()*+,-./;<^|";
 
 /// Modifier letter → character class for the class-adder modifiers shared by
 /// SCAN/COUNTW/FINDW/FINDC/COUNTC (a=alpha c=cntrl d=digit f=first-name g=graph
-/// l=lower n=name p=punct s=space u=upper w=print x=xdigit).
+/// h=horizontal-tab l=lower n=name p=punct s=space u=upper w=print x=xdigit).
 pub fn classMod(m: u8) ?CharClass {
     return switch (std.ascii.toLower(m)) {
         'a' => .alpha, 'd' => .digit, 'u' => .upper, 'l' => .lower,
         's' => .space, 'p' => .punct, 'c' => .cntrl, 'f' => .first,
         'g' => .graph, 'n' => .namechar, 'w' => .print, 'x' => .xdigit,
+        'h' => .htab,
         else => null,
     };
 }
 
-/// Effective word-delimiter spec for SCAN / COUNTW / FINDW (BUG-scanmodifiers).
+/// Effective word-delimiter spec for SCAN / SCANQ / COUNTW / FINDW.
 pub const WordSpec = struct {
     set: [256]bool, // final delimiter set (class-add, i-fold, k-invert applied)
     keep_empty: bool = false, // m: consecutive/edge delimiters bound EMPTY words
-    word_number: bool = false, // e (FINDW only — SCAN/COUNTW reject it)
+    word_number: bool = false, // e (FINDW only)
     trim: bool = false, // t: caller trims trailing blanks of the string arg
     ci: bool = false, // i: set is already case-folded; FINDW also folds the word compare
+    quotes: bool = false, // q: no delimiter inside a quoted substring; quotes never delimit
+    backward: bool = false, // b: words are read and counted from the right
+    strip: bool = false, // r: caller trims the word's blanks (SCAN also unquotes it)
 };
 
 /// Build the effective delimiter set from the char-list and SAS modifier
 /// letters: class adders extend the set, k inverts it (only the listed/kept
 /// chars are NON-delimiters), i case-folds, t trims string+list, m keeps empty
-/// words, o is a semantic no-op here. q/r/b/v and unknown letters ERROR + null
-/// (D-002: an unsupported modifier must never be a silent no-op).
+/// words, q protects quoted substrings, b reads backward, r strips the word
+/// (not COUNTW), o is a semantic no-op here. A letter the function does not have
+/// draws SAS's WARNING and is ignored. FINDW's b/m/q/r are not implemented:
+/// they report a gap and return null.
 pub fn wordSpec(ev: *eval.Evaluator, name: []const u8, list: []const u8, mods: []const u8) eval.Error!?WordSpec {
     var spec: WordSpec = .{ .set = undefined };
+    const findw = eqi(name, "findw");
     var k = false;
     var classes: [16]CharClass = undefined;
     var ncls: usize = 0;
@@ -1408,16 +1416,31 @@ pub fn wordSpec(ev: *eval.Evaluator, name: []const u8, list: []const u8, mods: [
             }
             continue;
         }
-        switch (std.ascii.toLower(m)) {
+        const l = std.ascii.toLower(m);
+        if (findw and std.mem.indexOfScalar(u8, "bmqr", l) != null) {
+            diag.markGap();
+            ev.diags.report(.err, 0, "{s}() modifier '{c}' is not supported yet", .{ name, m }) catch {};
+            return null;
+        }
+        switch (l) {
             'k' => k = true,
             'i' => spec.ci = true,
             't' => spec.trim = true,
             'm' => spec.keep_empty = true,
-            'e' => spec.word_number = true,
+            'q' => spec.quotes = true,
+            'b' => spec.backward = true,
             'o', ' ' => {}, // o: process-once hint, no effect here; blanks ignored
             else => {
-                ev.diags.report(.err, 0, "{s}() modifier '{c}' is not supported yet", .{ name, m }) catch {};
-                return null;
+                if (l == 'e' and findw) {
+                    spec.word_number = true;
+                } else if (l == 'r' and !eqi(name, "countw")) {
+                    spec.strip = true;
+                } else {
+                    var buf: [8]u8 = undefined;
+                    ev.diags.warn(0, "In a call to the {s} function or routine, the modifier \"{c}\" not valid.", .{
+                        std.ascii.upperString(&buf, name[0..@min(name.len, buf.len)]), std.ascii.toUpper(m),
+                    }) catch {};
+                }
             },
         }
     }
@@ -1440,14 +1463,26 @@ pub fn wordSpec(ev: *eval.Evaluator, name: []const u8, list: []const u8, mods: [
     return spec;
 }
 
-/// Split `s` into words over `set`: delimiter runs collapse (default) or each
-/// delimiter bounds a field, empties included (`m` / keep_empty).
-pub fn wordTokens(arena: std.mem.Allocator, s: []const u8, set: *const [256]bool, keep_empty: bool) eval.Error!std.ArrayList([]const u8) {
+/// Split `s` into words (slices of `s`, in string order): delimiter runs collapse
+/// (default) or each delimiter bounds a field, empties included (`m`). Under `q`
+/// the quote state runs left to right, or right to left when `backward`, so an
+/// unmatched quote protects a different part of the string in each direction.
+pub fn wordTokens(arena: std.mem.Allocator, s: []const u8, spec: *const WordSpec, backward: bool) eval.Error!std.ArrayList([]const u8) {
+    const cut = try arena.alloc(bool, s.len); // is s[i] a delimiter here?
+    var open: u8 = 0; // the quote character we are inside, 0 outside
+    for (0..s.len) |n| {
+        const i = if (backward) s.len - 1 - n else n;
+        const c = s[i];
+        if (spec.quotes and (c == '"' or c == '\'')) {
+            if (open == 0) open = c else if (open == c) open = 0;
+            cut[i] = false;
+        } else cut[i] = open == 0 and spec.set[c];
+    }
     var toks: std.ArrayList([]const u8) = .empty;
-    if (keep_empty) {
+    if (spec.keep_empty) {
         var start: usize = 0;
-        for (s, 0..) |c, i| {
-            if (set[c]) {
+        for (cut, 0..) |d, i| {
+            if (d) {
                 try toks.append(arena, s[start..i]);
                 start = i + 1;
             }
@@ -1456,56 +1491,91 @@ pub fn wordTokens(arena: std.mem.Allocator, s: []const u8, set: *const [256]bool
     } else {
         var i: usize = 0;
         while (i < s.len) {
-            while (i < s.len and set[s[i]]) i += 1;
+            while (i < s.len and cut[i]) i += 1;
             const start = i;
-            while (i < s.len and !set[s[i]]) i += 1;
+            while (i < s.len and !cut[i]) i += 1;
             if (i > start) try toks.append(arena, s[start..i]);
         }
     }
     return toks;
 }
 
+/// The `n`-th word of `s`, as a slice of it; null when there is none. A negative
+/// `n` counts from the right; `b` counts from the right whatever the sign.
+pub fn nthWord(arena: std.mem.Allocator, s: []const u8, spec: *const WordSpec, n: i64) eval.Error!?[]const u8 {
+    const backward = spec.backward or n < 0;
+    const toks = try wordTokens(arena, s, spec, backward);
+    const k = std.math.cast(usize, @abs(n)) orelse return null; // wasm32: a huge n
+    if (k == 0 or k > toks.items.len) return null;
+    return toks.items[if (backward) toks.items.len - k else k - 1];
+}
+
+/// SCAN's `r`: blanks trimmed. With `q` as well, a word that starts and ends
+/// with the same quote character loses its quoting (a doubled quote inside
+/// gives one).
+fn stripWord(arena: std.mem.Allocator, word: []const u8, unquote: bool) eval.Error![]const u8 {
+    const w = std.mem.trim(u8, word, " ");
+    if (!unquote or w.len == 0) return w;
+    const q = w[0];
+    if ((q != '"' and q != '\'') or w[w.len - 1] != q) return w;
+    var out: std.ArrayList(u8) = .empty;
+    var inside = false;
+    var i: usize = 0;
+    while (i < w.len) : (i += 1) {
+        if (w[i] == q) {
+            if (inside and i + 1 < w.len and w[i + 1] == q) {
+                i += 1;
+            } else {
+                inside = !inside;
+                continue;
+            }
+        }
+        try out.append(arena, w[i]);
+    }
+    return out.items;
+}
+
 /// `scan(str, n [, delims [, mods]])` — the n-th word. Consecutive delimiters
-/// collapse (no empty words) unless `m` keeps them (BUG-scanmmod); `n < 0`
-/// counts from the right; out of range → "". Class adders + k/i/t honored
-/// (BUG-scanmodifiers); q/r/b etc. error loudly (D-002).
+/// collapse (no empty words) unless `m` keeps them; `n < 0` counts from the
+/// right; out of range → "". See wordSpec for the modifiers.
 ///
-/// BUG-scanmissingtype: SCAN is a CHARACTER function (SAS 9.4 Functions and CALL
-/// Routines: Reference, 5th ed., p.1462 — "Returns the nth word from a character
-/// string"), so EVERY exit — including the invalid/missing-count and the
-/// fail-loud modifier arms — must yield a BLANK CHARACTER value, never a numeric
-/// missing. A numeric missing here flips the receiving variable's TYPE, so
-/// `put (x) ($char10.);` errored out (rc 1) where SAS prints ten blanks (rc 0).
-/// SUBSTR (:1087) and CHOOSEC already had this right; scan was the odd one out.
+/// SCAN is a CHARACTER function, so EVERY exit — including the invalid/missing
+/// count arms — yields a blank character value, never a numeric missing (which
+/// would change the receiving variable's type).
 pub fn scan(ev: *eval.Evaluator, name: []const u8, args: []const Value) eval.Error!Value {
     if (args.len < 2 or args.len > 4) return badArity(ev, name, "2 to 4", args.len);
+    return scanWith(ev, name, args, word_delims, "");
+}
+
+/// SCANQ's default delimiters: the white-space characters.
+pub const scanq_delims = " \t\n\r\x0B\x0C";
+
+/// `scanq(str, n [, delims])` — SCAN with `q`, splitting on white space.
+pub fn scanq(ev: *eval.Evaluator, name: []const u8, args: []const Value) eval.Error!Value {
+    // SAS takes a fourth argument here; what it does with it is not implemented.
+    if (args.len == 4) {
+        diag.markGap();
+        ev.diags.report(.err, 0, "{s}() with a fourth argument is not supported yet", .{name}) catch {};
+        return .{ .str = "" };
+    }
+    if (args.len < 2 or args.len > 3) return badArity(ev, name, "2 or 3", args.len);
+    return scanWith(ev, name, args, scanq_delims, "q");
+}
+
+/// `args` is (str, n [, delims [, mods]]); the defaults stand in for the absent ones.
+fn scanWith(ev: *eval.Evaluator, name: []const u8, args: []const Value, default_list: []const u8, default_mods: []const u8) eval.Error!Value {
     var s = try toStr(ev, args[0]);
     const nf = toNum(args[1]);
     if (isMiss(nf)) return .{ .str = "" }; // invalid/missing count — still CHARACTER
     const n: i64 = toInt(nf) orelse return .{ .str = "" }; // huge index → out of range
     if (n == 0) return .{ .str = "" };
-    const list = if (args.len >= 3) try toStr(ev, args[2]) else word_delims;
-    const mods = if (args.len >= 4) try toStr(ev, args[3]) else "";
+    const list = if (args.len >= 3) try toStr(ev, args[2]) else default_list;
+    const mods = if (args.len >= 4) try toStr(ev, args[3]) else default_mods;
     const spec = (try wordSpec(ev, name, list, mods)) orelse return .{ .str = "" };
-    if (spec.word_number) { // `e` is FINDW-only
-        ev.diags.report(.err, 0, "{s}() modifier 'e' is not supported yet", .{name}) catch {};
-        return .{ .str = "" };
-    }
     if (spec.trim) s = std.mem.trimEnd(u8, s, " ");
-
-    // Collect tokens once under the chosen split rule, then index (a negative n
-    // counts from the right).
-    const toks = try wordTokens(ev.arena, s, &spec.set, spec.keep_empty);
-    const count = toks.items.len;
-    if (count == 0) return .{ .str = "" };
-
-    const idx: usize = if (n > 0) @intCast(n - 1) else blk: {
-        const from_end = @as(i64, @intCast(count)) + n; // n < 0 → from the right
-        if (from_end < 0) return .{ .str = "" };
-        break :blk @intCast(from_end);
-    };
-    if (idx >= count) return .{ .str = "" };
-    return .{ .str = try ev.arena.dupe(u8, toks.items[idx]) };
+    var word = (try nthWord(ev.arena, s, &spec, n)) orelse return .{ .str = "" };
+    if (spec.strip) word = try stripWord(ev.arena, word, spec.quotes);
+    return .{ .str = try ev.arena.dupe(u8, word) };
 }
 
 /// `find(str, sub [, mods] [, start])` — 1-based position of `sub` in `str`, 0 if
@@ -4003,7 +4073,8 @@ fn specText(ev: *eval.Evaluator, v: Value) eval.Error![]const u8 {
 pub fn catStr(ev: *eval.Evaluator, v: Value) eval.Error![]const u8 {
     return switch (v) {
         .str => |s| s,
-        .num => |x| try format.bestNum(ev.arena, x),
+        // a missing under MISSING=' ' contributes nothing, like any blank
+        .num => |x| std.mem.trim(u8, try format.bestNum(ev.arena, x), " "),
     };
 }
 
@@ -6729,11 +6800,9 @@ test "string: upcase/lowcase/trim/strip/left/length/substr/index" {
     // BUG-scanmodifiers: `d` adds the digit class, `k` keeps only the listed chars
     try t.expectEqualStrings("cd", (try dispatch(&e, "scan", &.{ strV("ab12cd"), numV(2), strV(" "), strV("d") })).str);
     try t.expectEqualStrings("2", (try dispatch(&e, "scan", &.{ strV("a1b2c3"), numV(2), strV("123"), strV("k") })).str);
-    // unsupported modifier → ERROR diagnostic + BLANK CHARACTER, never a silent
-    // no-op (D-002) and never a numeric missing (BUG-scanmissingtype: the ERROR
-    // is the point, but SCAN still has to hand back a character value).
+    // an invalid modifier → WARNING, the modifier is ignored (never silent)
     const dbase = h.diags.count();
-    try t.expectEqualStrings("", (try dispatch(&e, "scan", &.{ strV("a b"), numV(1), strV(" "), strV("q") })).str);
+    try t.expectEqualStrings("a", (try dispatch(&e, "scan", &.{ strV("a b"), numV(1), strV(" "), strV("z") })).str);
     try t.expectEqual(dbase + 1, h.diags.count());
 
     // find: 1-based position, start arg, 0 when absent, `i` case-insensitive
@@ -6750,6 +6819,26 @@ test "string: upcase/lowcase/trim/strip/left/length/substr/index" {
     // tranwrd: replace every occurrence
     try t.expectEqualStrings("fish dog fish", (try dispatch(&e, "tranwrd", &.{ strV("cat dog cat"), strV("cat"), strV("fish") })).str);
     try t.expectEqualStrings("xyz", (try dispatch(&e, "tranwrd", &.{ strV("xyz"), strV(""), strV("q") })).str); // empty target
+}
+
+test "GAP-scanq: unimplemented word modifiers are a gap, invalid ones a warning" {
+    var h = harness();
+    defer h.deinit();
+    h.prime();
+    var e = h.ev();
+    defer diag.resetGap();
+
+    diag.resetGap();
+    try t.expectEqualStrings("b", (try dispatch(&e, "scan", &.{ strV("a b"), numV(2), strV(" "), strV("z") })).str);
+    try t.expectEqual(@as(f64, 2), (try dispatch(&e, "countw", &.{ strV("a b"), strV(" "), strV("r") })).num); // COUNTW has no r
+    try t.expect(!diag.gapHit() and !h.diags.hasErrors());
+    try t.expect(std.mem.indexOf(u8, h.diags.list.items[1].message, "the COUNTW function or routine, the modifier \"R\" not valid") != null);
+
+    try t.expect((try dispatch(&e, "findw", &.{ strV("a b"), strV("a"), strV(" "), strV("q") })).isMissing());
+    try t.expect(diag.gapHit());
+    diag.resetGap();
+    _ = try dispatch(&e, "scanq", &.{ strV("a b"), numV(1), strV(" "), strV("m") });
+    try t.expect(diag.gapHit());
 }
 
 test "BUG-scanmissingtype: EVERY SCAN exit is a CHARACTER value, never a numeric missing" {
@@ -6778,9 +6867,9 @@ test "BUG-scanmissingtype: EVERY SCAN exit is a CHARACTER value, never a numeric
         try t.expectEqualStrings("", std.mem.trim(u8, v.str, " "));
     }
 
-    // The fail-loud arms still ERROR (D-002) — and still hand back a character.
+    // The reporting arms still report, and still hand back a character value.
     const dbase = h.diags.count();
-    const bad_mod = try dispatch(&e, "scan", &.{ strV("a b"), numV(1), strV(" "), strV("q") });
+    const bad_mod = try dispatch(&e, "scan", &.{ strV("a b"), numV(1), strV(" "), strV("z") });
     try t.expect(bad_mod == .str);
     const e_mod = try dispatch(&e, "scan", &.{ strV("a b"), numV(1), strV(" "), strV("e") }); // FINDW-only
     try t.expect(e_mod == .str);

@@ -1,0 +1,8 @@
+[7       ][x       ][       7  ][y       ]
+[z       ][z       ][   z      ][        ]
+[q       ][q       ][  q       ][r       ]
+[z       ][   z    ]
+a=x b=y
+a=p b=q
+a=r b= 
+a=abc b=gh l=3

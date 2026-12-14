@@ -101,7 +101,7 @@ demographics dataset mapped to the SDTM DM domain, with the expected output.
 | Code | Meaning |
 |:---:|---|
 | `0` | Clean run |
-| `1` | Error in your program: syntax, missing dataset, bad data |
+| `1` | Error in your program or command line: syntax, missing dataset, bad data, unreadable program file, no program, unknown option |
 | `2` | Feature not supported, or an OpenSAS bug. [Open an issue](https://github.com/kirha-ai/opensas/issues/new) with the program. |
 
 A script or an agent can route on the code without parsing the log: 1 is your
@@ -127,8 +127,8 @@ python3 -m http.server -d web    # open http://localhost:8000
 
 Three suites run in CI on every push and before every release.
 
-- **Unit tests.** `zig build test` runs 3,393 tests across four Zig test suites.
-- **Conformance corpus.** `zig build corpus` runs the 3,789 SAS programs directly under `tests/corpus/`, including 238 statistical cases verified against SAS 9.4 M9. [Corpus fixtures](tests/corpus)
+- **Unit tests.** `zig build test` runs 3,399 tests across four Zig test suites.
+- **Conformance corpus.** `zig build corpus` runs the 3,806 SAS programs directly under `tests/corpus/`, including 238 statistical cases verified against SAS 9.4 M9. [Corpus fixtures](tests/corpus)
 - **End-to-end programs.** 12 whole programs in [`tests/programs/`](tests/programs), datasets in and datasets out. Every output column and value is diffed against the golden dataset.
 
 The `.sas7bdat` and `.xpt` readers and writers are round-tripped against files

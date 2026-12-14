@@ -10,8 +10,8 @@ k   lo      hi
 1   alpha   alpha
 2   mike    zulu
 3   bravo   bravo
-4   .       .
-5   .       .
+4
+5
 k   med
 
 1    10

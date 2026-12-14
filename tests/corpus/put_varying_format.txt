@@ -1,0 +1,28 @@
+abc
+[ab]
+[abc]
+[]
+[]
+[abcdefgh]
+[abcdefgh]
+[]
+[abc]
+[abc]
+[abc]
+[abcd]
+[abcdefgh    ]
+[ab    ]
+[ab ]
+[  c]
+[cd ]
+[s=cd ]
+[s=  ]
+xy
+abcabc|
+abc |
+abc      z
+n=3 abcn=3
+n=0 n=0
+abctail
+c=abcdefgh d=abc e=abcd
+[abcde]

@@ -758,8 +758,16 @@ in_test        = [ "NOT" ] "IN" [ ":" ]                            (* opensas *)
                     An ARRAY NAME right operand searches the array's elements
                     (Language Reference: Concepts p.128 numeric / p.130 character, Example Code
                     6.2/6.3) — fixture in_array_operand. A `{*} _numeric_`
-                    array is loud (members known only at run time). *)
-in_value       = expression | expression ":" expression ; (* M:N inclusive range → lhs>=M and lhs<=N *) (* opensas *)
+                    array is loud (members known only at run time). A WHERE
+                    expression has no arrays. *)
+in_value       = constant | constant ":" constant ; (* M:N inclusive range → lhs>=M and lhs<=N *) (* opensas *)
+                 (* `constant` is a number with an optional sign, a quoted
+                    string, a date / time / datetime / hex constant or a missing
+                    value (Language Reference: Concepts p.127-128): a variable,
+                    call or expression is a syntax error, in DATA step, WHERE and
+                    PROC SQL. `1 -2` is two values. A `+` value with no comma
+                    before it, and the `n*value` repetition factor, are loud.
+                    Fixture in_constant_list. *)
 
 concat_expr    = add_expr   { ( "||" | "!!" | "¦¦" ) add_expr } ;  (* Group IV *) (* opensas *)
 add_expr       = mul_expr   { ( "+" | "-" )         mul_expr } ;   (* Group III *) (* opensas *)
@@ -1188,6 +1196,7 @@ sql_statement  = select_query ";"                                (* opensas *)
                | "DELETE" "FROM" dataset [ "WHERE" sql_expr ] ";" (* opensas *)
                | "UPDATE" dataset "SET" { assign } [ "WHERE" sql_expr ] ";" (* opensas *)
                | "DROP" "TABLE" dataset ";"                      (* opensas: accepted, no-op *)
+               | "DESCRIBE" "TABLE" dataset { "," dataset } ";"  (* opensas: the CREATE TABLE text on the log; not views, dictionary tables or constrained tables *)
                | title_stmt | footnote_stmt ;                    (* opensas: GAP-titleinsql — TITLE/FOOTNOTE inside PROC SQL update the shared state, stamped atop/below each SELECT listing *)
 
 select_query   = select_core { set_op select_core } [ order_by_clause ] ; (* opensas *)
@@ -1214,7 +1223,11 @@ sql_expr       = sql_or ;                                          (* opensas *)
 sql_or         = sql_and { "OR"  sql_and } ;                       (* opensas *)
 sql_and        = sql_not { "AND" sql_not } ;                       (* opensas *)
 sql_not        = [ "NOT" ] sql_pred ;                             (* opensas *)
-sql_pred       = sql_val [ ( compare_op ) sql_val                 (* opensas — and
+sql_pred       = sql_val [ ( compare_op ) sql_val                 (* opensas — a
+                          predicate is also a value (1 or 0) wherever an
+                          expression stands: SELECT item, aggregate argument,
+                          CASE result, GROUP BY, ORDER BY, SET; its left
+                          operand is the whole sql_val — and
                           in PROC SQL "<>" is NE, never the DATA-step MAX
                           operator: SQL Procedure ref Table 8.2 (printed
                           p.403-404) Group 7 "¬=, ^=, <>, ne — does not equal".

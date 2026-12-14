@@ -487,7 +487,15 @@ pub fn dispatch(ev: *eval.Evaluator, name: []const u8, args: []const Value) eval
     if (eqi(name, "ksubstr") or eqi(name, "ksubstrb")) return try fns.ksubstr(ev, name, args);
     if (eqi(name, "index")) {
         if (args.len != 2) return badArity(ev, name, "2", args.len);
-        // ponytail: trim BOTH operands (BUG-likepadwidth) — this doubles as the
+        // A blank-only excerpt is searched verbatim: the blanks are the thing
+        // looked for, so neither operand is trimmed (`index("ab cd", " ")` = 3).
+        const raw_s = try toStr(ev, args[0]);
+        const raw_sub = try toStr(ev, args[1]);
+        if (raw_sub.len > 0 and std.mem.trimEnd(u8, raw_sub, " ").len == 0) {
+            const p = std.mem.indexOf(u8, raw_s, raw_sub);
+            return numVal(@floatFromInt(if (p) |i| i + 1 else 0));
+        }
+        // ponytail: otherwise trim BOTH operands (BUG-likepadwidth) — this doubles as the
         // WHERE CONTAINS path (parser desugars `x contains y` → index(x,y)>0),
         // whose needle must not NOMATCH just because it carries trailing
         // blanks (`'cat' contains 't '`). True SAS pads the SOURCE to its
@@ -495,8 +503,8 @@ pub fn dispatch(ev: *eval.Evaluator, name: []const u8, args: []const Value) eval
         // isn't reachable at the functions boundary (EPIC-charfixedwidth).
         // Trim-both gives SAS's 1-based position for any match not spanning
         // into padding, and agrees with SAS on the >0 CONTAINS question.
-        const s = std.mem.trimEnd(u8, try toStr(ev, args[0]), " ");
-        const sub = std.mem.trimEnd(u8, try toStr(ev, args[1]), " ");
+        const s = std.mem.trimEnd(u8, raw_s, " ");
+        const sub = std.mem.trimEnd(u8, raw_sub, " ");
         if (sub.len == 0) return numVal(0);
         const p = std.mem.indexOf(u8, s, sub);
         return numVal(@floatFromInt(if (p) |i| i + 1 else 0)); // 1-based, 0 = not found
@@ -528,11 +536,12 @@ pub fn dispatch(ev: *eval.Evaluator, name: []const u8, args: []const Value) eval
     }
     if (eqi(name, "catx")) {
         // catx(sep, a, b, …): strip each value, join the non-blank ones with sep.
+        // A missing number is its MISSING= character (or special letter), so it
+        // is skipped only when that is blank.
         if (args.len < 1) return badArity(ev, name, "1 or more", args.len);
         const sep = try toStr(ev, args[0]); // separator used verbatim
         var parts: std.ArrayList([]const u8) = .empty;
         for (args[1..]) |arg| {
-            if (arg == .num and isMiss(arg.num)) continue; // missing numeric → skip
             const stripped = std.mem.trim(u8, try catStr(ev, arg), " ");
             if (stripped.len > 0) try parts.append(ev.arena, stripped);
         }
@@ -818,20 +827,16 @@ pub fn dispatch(ev: *eval.Evaluator, name: []const u8, args: []const Value) eval
     }
     if (eqi(name, "countw")) {
         // COUNTW(string <, chars> <, modifiers>): word count over the shared
-        // default delimiter set (BUG-scandelim). Class adders + k/i/t honored
-        // (BUG-scanmodifiers); `m` counts the empty words too.
+        // default delimiter set; see wordSpec for the modifiers.
         if (args.len < 1 or args.len > 3) return badArity(ev, name, "1 to 3", args.len);
         var s = try toStr(ev, args[0]);
         const list = if (args.len >= 2) try toStr(ev, args[1]) else word_delims;
         const mods = if (args.len >= 3) try toStr(ev, args[2]) else "";
         const spec = (try wordSpec(ev, name, list, mods)) orelse return Value.missing;
-        if (spec.word_number) { // `e` is FINDW-only
-            ev.diags.report(.err, 0, "{s}() modifier 'e' is not supported yet", .{name}) catch {};
-            return Value.missing;
-        }
         if (spec.trim) s = std.mem.trimEnd(u8, s, " ");
-        if (s.len == 0) return numVal(0);
-        const toks = try wordTokens(ev.arena, s, &spec.set, spec.keep_empty);
+        // `m` counts the one empty word of an empty string.
+        if (s.len == 0 and !spec.keep_empty) return numVal(0);
+        const toks = try wordTokens(ev.arena, s, &spec, spec.backward);
         return numVal(@floatFromInt(toks.items.len));
     }
     if (eqi(name, "indexc")) {
@@ -918,9 +923,15 @@ pub fn dispatch(ev: *eval.Evaluator, name: []const u8, args: []const Value) eval
         // NOT widen, that blank-only default is INDEXW's documented behavior)
         if (args.len < 2) return badArity(ev, name, "2 or more", args.len);
         const s = try toStr(ev, args[0]);
-        const w = try toStr(ev, args[1]);
+        const excerpt = try toStr(ev, args[1]);
         const delim = if (args.len >= 3) try toStr(ev, args[2]) else " ";
-        if (w.len == 0) return numVal(0);
+        // Leading and trailing delimiters of the excerpt are not part of the
+        // word. Nothing left: 1 only when source and excerpt are both blank.
+        const w = std.mem.trim(u8, excerpt, delim);
+        if (w.len == 0) {
+            const both = std.mem.trim(u8, s, " ").len == 0 and std.mem.trim(u8, excerpt, " ").len == 0;
+            return numVal(if (both) 1 else 0);
+        }
         var i: usize = 0;
         while (i + w.len <= s.len) : (i += 1) {
             const before = i == 0 or std.mem.indexOfScalar(u8, delim, s[i - 1]) != null;
@@ -955,15 +966,24 @@ pub fn dispatch(ev: *eval.Evaluator, name: []const u8, args: []const Value) eval
             },
         };
         const spec = (try wordSpec(ev, name, list, mods)) orelse return Value.missing;
-        if (spec.keep_empty) { // `m` is SCAN/COUNTW-only
-            ev.diags.report(.err, 0, "{s}() modifier 'm' is not supported yet", .{name}) catch {};
-            return Value.missing;
-        }
         if (spec.trim) {
             s = std.mem.trimEnd(u8, s, " ");
             w = std.mem.trimEnd(u8, w, " ");
         }
         if (w.len == 0 or start >= s.len) return numVal(0);
+        // A blank-only word is no token: it is found where it stands with a
+        // delimiter (or the string's edge) on each side. Under `e` it has no
+        // word number.
+        if (std.mem.trimEnd(u8, w, " ").len == 0) {
+            if (spec.word_number) return numVal(0);
+            var p = start;
+            while (p + w.len <= s.len) : (p += 1) {
+                const before = p == 0 or spec.set[s[p - 1]];
+                const after = p + w.len == s.len or spec.set[s[p + w.len]];
+                if (before and after and std.mem.eql(u8, s[p .. p + w.len], w)) return numVal(@floatFromInt(p + 1));
+            }
+            return numVal(0);
+        }
         // ponytail: `e` word numbers are relative to the search window.
         const win = s[start..];
         var i: usize = 0;
@@ -1151,6 +1171,7 @@ pub fn dispatch(ev: *eval.Evaluator, name: []const u8, args: []const Value) eval
         return numVal(1);
     }
     if (eqi(name, "scan")) return try scan(ev, name, args);
+    if (eqi(name, "scanq")) return try fns.scanq(ev, name, args);
     if (eqi(name, "find")) return try find(ev, name, args);
     if (eqi(name, "tranwrd")) return try tranwrd(ev, name, args);
 

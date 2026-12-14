@@ -1,0 +1,9 @@
+s1: nobs=0 vars=x
+s2: nobs=0 vars=z c
+s3: nobs=0 vars=x y
+s4: nobs=0 vars=x c
+d4: nobs=0 vars=c
+ip: nobs=0 vars=x y c
+ip: NAME=c SORTED=1 SORTEDBY=.
+ip: NAME=x SORTED=1 SORTEDBY=2
+ip: NAME=y SORTED=1 SORTEDBY=1

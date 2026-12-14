@@ -451,8 +451,8 @@ pub fn runSort(cx: ProcCtx, toks: []const Token) diag.Error!void {
     // 0-obs input anymore (NOTE-sort0obsvalidation). Exception: a truly SCHEMALESS
     // empty dataset (0 rows AND 0 columns — e.g. a `set` of an absent table
     // produced no rows and no columns) has no columns to check a BY var against,
-    // so it stays tolerant (SORT-emptytol). A 0-obs input WITH a schema falls
-    // through to BY parsing/validation, then returns before the no-op sort.
+    // so it stays tolerant (SORT-emptytol). A 0-obs input WITH a schema goes
+    // through BY parsing/validation like any other.
     if (target.rows.items.len == 0 and target.columns.items.len == 0) return;
 
     // ── the `by` statement:  by [descending] name … ;  — find it past the header,
@@ -548,9 +548,8 @@ pub fn runSort(cx: ProcCtx, toks: []const Token) diag.Error!void {
     }
     target.sortseq_linguistic = linguistic;
 
-    // BY validated. A 0-observation (with-schema) input sorts to itself — nothing
-    // to reorder — so return before the no-op sort/dedup (NOTE-sort0obsvalidation).
-    if (target.rows.items.len == 0) return;
+    // A 0-observation input goes through the rest too: SAS still creates DUPOUT=,
+    // records the sort order and applies the OUT= options.
 
     // every sort key indexes a real column of the target (indexOf guaranteed it);
     // sortRows reads row[key.idx] on each row, so an out-of-range key = wrong sort.
@@ -7873,7 +7872,7 @@ pub fn runStandard(cx: ProcCtx, toks: []const Token) diag.Error!void {
 /// A numeric is stored in 8 bytes. A character's length is its declared length
 /// when a `$w.` character format pins it (the only place the declared length
 /// survives on the dataset — BUG-contentsmeta); otherwise the widest value seen.
-fn contentsLen(ds: *Dataset, ci: usize, is_num: bool) usize {
+pub fn contentsLen(ds: *Dataset, ci: usize, is_num: bool) usize {
     // a declared numeric LENGTH<8 (3..7) reaches the descriptor as col.len (GH#59
     // NUMLEN-meta); no declared len → the full 8-byte double.
     if (is_num) {
@@ -12460,6 +12459,21 @@ pub fn runExport(cx: ProcCtx, toks: []const Token) diag.Error!void {
     }
 }
 
+/// The DBMS= that PROC IMPORT takes from the file's extension when the option
+/// is left out (SAS 9.4 run); null = SAS cannot tell and stops with an error.
+/// The last six are types SAS reads and opensas does not: they keep their own
+/// name, so the DBMS= gap reports them.
+fn importDbms(path: []const u8) ?[]const u8 {
+    const ext = std.fs.path.extension(path);
+    const known = [_][2][]const u8{
+        .{ ".csv", "CSV" },   .{ ".txt", "TAB" },   .{ ".xlsx", "XLSX" }, .{ ".xls", "XLS" },
+        .{ ".xlsm", "XLSX" }, .{ ".xlsb", "XLSX" }, .{ ".dta", "DTA" },   .{ ".sav", "SAV" },
+        .{ ".jmp", "JMP" },   .{ ".dbf", "DBF" },   .{ ".mdb", "MDB" },   .{ ".accdb", "ACCDB" },
+    };
+    for (known) |k| if (eqi(ext, k[0])) return k[1];
+    return null;
+}
+
 /// `PROC IMPORT datafile="path" out=DS [dbms=csv|xlsx] [replace]; [sheet="S";]` —
 /// read a CSV (shared CSV engine) or XLSX (minimal in-memory reader below) file
 /// into a new dataset. The `sheet=` sub-statement rides after the first `;`.
@@ -12469,7 +12483,7 @@ pub fn runImport(cx: ProcCtx, toks: []const Token) diag.Error!void {
     const diags = cx.diags;
     var datafile: ?[]const u8 = null;
     var out_name: ?[]const u8 = null;
-    var dbms: []const u8 = "csv";
+    var dbms_opt: ?[]const u8 = null;
     var replace = false;
     var i: usize = 2;
     while (i < toks.len and toks[i].tag != .semicolon) {
@@ -12480,7 +12494,7 @@ pub fn runImport(cx: ProcCtx, toks: []const Token) diag.Error!void {
             out_name = v;
             i += 3;
         } else if (optAny(toks, i, "dbms")) |v| {
-            dbms = v;
+            dbms_opt = v;
             i += 3;
         } else if (tkKw(toks[i], "replace")) {
             replace = true;
@@ -12569,6 +12583,8 @@ pub fn runImport(cx: ProcCtx, toks: []const Token) diag.Error!void {
         unsupported("PROC IMPORT: OUT= required");
         return;
     };
+    const dbms = dbms_opt orelse importDbms(path) orelse
+        return diags.fail(error.ExecError, toks[0].line, "Unable to determine datasource type.  Please use the DBMS= option.", .{});
     // SAS 9.4: OUT= already existing without REPLACE is an ERROR, never an
     // overwrite — clobbering a kept dataset is the silent-wrong worst case
     // (BUG-importnoreplace). Checked before the file read so a bogus DATAFILE
@@ -22058,4 +22074,13 @@ test "PROC FORMAT: SELECT with EXCLUDE, or an informat entry, fails loud (GAP-sy
         try t.expectError(error.ParseError, runFormat(.{ .arena = a, .lib = &lib, .diags = &diags }, toks));
         try t.expect(lib.find("c") == null);
     }
+}
+
+test "BUG-importnodbms: only the extensions SAS knows stand in for DBMS=" {
+    try t.expectEqualStrings("CSV", importDbms("a/b.Csv").?);
+    try t.expectEqualStrings("TAB", importDbms("b.txt").?);
+    try t.expectEqualStrings("XLSX", importDbms("b.XLSX").?);
+    try t.expectEqualStrings("DTA", importDbms("b.dta").?);
+    for ([_][]const u8{ "b.parquet", "b.tab", "b.tsv", "b.dat", "b.csv.bak", "csv", "dir.csv/b" }) |p|
+        try t.expect(importDbms(p) == null);
 }

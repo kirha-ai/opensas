@@ -75,6 +75,9 @@ pub const Parser = struct {
     // WHERE); silently keeping MAX turned `where x <> 3` into a filter that
     // kept every row (BUG-wherene).
     where_ctx: bool = false,
+    /// Set when an IN list was refused as SAS's own syntax error, so a caller
+    /// that otherwise reports an unparsed predicate as a gap does not.
+    in_list_error: bool = false,
     // GAP-hashinexpr: a hash method/attribute call met inside an expression
     // (`if h.find() = 0 then`) can't be seen by the evaluator, so parsePrimary
     // hoists it here (target = a minted `__hashattr_N` temp); the statement
@@ -562,7 +565,8 @@ pub const Parser = struct {
         const t = self.peek();
         // A subscripted `a{i}` / `a(i)` is an ELEMENT, not the array — not an IN
         // right operand, so leave it to parseInList's loud '(' expectation.
-        if (t.tag == .name and self.tokAt(1).tag != .lbrace and self.tokAt(1).tag != .lparen) {
+        // A WHERE expression has no arrays.
+        if (!self.where_ctx and t.tag == .name and self.tokAt(1).tag != .lbrace and self.tokAt(1).tag != .lparen) {
             if (self.lookupArray(t.text)) |def| return self.parseInArray(lhs, def, negated, truncate);
         }
         return self.parseInList(lhs, negated, truncate);
@@ -617,13 +621,21 @@ pub const Parser = struct {
         const in_line = self.peek().line;
         _ = try self.expect(.lparen, "'(' after IN");
         var acc: ?*const ast.Expr = null;
+        var comma = true; // a comma (or the `(`) stands before the next item
         if (!self.check(.rparen)) {
             while (true) {
                 const elem_line = self.peek().line;
-                const elem = try self.parseExpr();
+                // `1+1` is not a sum here: SAS reads the constants 1 and +1 in
+                // a DATA step and rejects it in WHERE. Without a comma it is
+                // refused rather than guessed at.
+                if (!comma and self.check(.plus)) {
+                    if (!self.where_ctx) diag.markGap();
+                    return self.diags.fail(error.ParseError, elem_line, "a plus sign after an IN list value without a comma is not supported", .{});
+                }
+                const elem = try self.parseInItem();
                 const cmp = if (self.eat(.colon)) blk: {
                     const hi_line = self.peek().line;
-                    const hi = try self.parseExpr();
+                    const hi = try self.parseInItem();
                     // `M:N` enumerates INTEGERS; a prefix-match over a numeric
                     // range is undefined (Language Reference: Concepts documents IN: only as a character
                     // comparison), so refuse rather than invent one.
@@ -649,12 +661,35 @@ pub const Parser = struct {
                 } else acc = cmp;
                 // SAS accepts a SPACE- or comma-separated IN list — the comma is
                 // optional; keep taking elements until the closing ')' (BUG-inspacelist).
-                _ = self.eat(.comma);
+                comma = self.eat(.comma);
                 if (self.check(.rparen)) break;
             }
         }
         _ = try self.expect(.rparen, "')' to close the IN list");
         return acc orelse self.diags.fail(error.ParseError, in_line, "IN operator requires at least one value", .{});
+    }
+
+    /// One value of an IN list: a constant with an optional sign ("value must
+    /// be a constant", Language Reference: Concepts p.127-128). A variable,
+    /// function call or other expression is SAS's syntax error, in DATA step,
+    /// WHERE and PROC SQL alike.
+    fn parseInItem(self: *Parser) Error!*const ast.Expr {
+        const t = self.peek();
+        if (t.tag == .number and self.tokAt(1).tag == .star) {
+            diag.markGap();
+            return self.diags.fail(error.ParseError, t.line, "a repetition factor (n*value) in an IN list is not supported", .{});
+        }
+        const e = try self.parseInitValue();
+        const constant = switch (e.*) {
+            .num, .str, .missing => true,
+            .unary => |u| u.op == .neg and u.operand.* == .num,
+            else => false,
+        };
+        if (!constant) {
+            self.in_list_error = true;
+            return self.diags.fail(error.ParseError, t.line, "syntax error in the IN list, expecting a numeric constant, a quoted string, a date or time constant or a missing value", .{});
+        }
+        return e;
     }
 
     /// Integer-literal value of an IN-range bound (`3`, `-3`), else null — SAS
@@ -871,13 +906,12 @@ pub const Parser = struct {
                 else if (try self.tryInformatSpec()) |spec| {
                     try args.append(self.arena, .{ .str = spec });
                     if (isPut(name_tok.text) and args.items.len == 2) try self.putAlign(&args);
-                } else if (isPut(name_tok.text) and args.items.len == 1 and self.check(.number) and
-                    self.tokAt(1).tag == .minus and alignKey(self.tokAt(2)) != null and self.tokAt(3).tag == .rparen)
-                {
-                    // `put(x, 7.1 -c)`: a bare w.d spec, not the subtraction 7.1 - c
+                } else if (args.items.len == 1 and self.isBareSpec(name_tok.text)) {
+                    // A bare `w.d` in the format/informat slot is a spec, not a
+                    // number: keep its text, so the d of `32.10` stays 10.
                     const num = self.advance();
                     try args.append(self.arena, .{ .str = num.text });
-                    try self.putAlign(&args);
+                    if (isPut(name_tok.text)) try self.putAlign(&args);
                 } else {
                     const arg = try self.parseExpr();
                     try args.append(self.arena, arg.*);
@@ -962,6 +996,20 @@ pub const Parser = struct {
         _ = self.advance();
         _ = self.advance();
         try args.append(self.arena, .{ .str = m });
+    }
+
+    /// Whether the cursor is at a numeric `w.[d]` spec filling the second
+    /// argument of PUT or INPUT: a literal with a decimal point that ends the
+    /// argument, or (PUT only) is followed by the `-L`/`-C`/`-R` modifier, so
+    /// `put(x, 7.1 -c)` is not the subtraction 7.1 - c.
+    fn isBareSpec(self: *Parser, func: []const u8) bool {
+        if (!isPut(func) and !std.ascii.eqlIgnoreCase(func, "input")) return false;
+        if (!self.check(.number) or std.mem.indexOfScalar(u8, self.peek().text, '.') == null) return false;
+        return switch (self.tokAt(1).tag) {
+            .rparen, .comma => true,
+            .minus => isPut(func) and alignKey(self.tokAt(2)) != null and self.tokAt(3).tag == .rparen,
+            else => false,
+        };
     }
 
     /// If the cursor is at an informat spec — `[$] NAME (. | .digits)`, e.g.
@@ -1484,6 +1532,22 @@ test "IN desugars to OR of equalities; NOT IN to AND of inequalities (WHIN)" {
     const e4 = try parseSrc(a, &diags, "a and x in (1, 2)");
     try std.testing.expect(e4.binary.op == .@"and");
     try std.testing.expect(e4.binary.rhs.binary.op == .@"or");
+}
+
+test "IN list values are constants: a variable or expression is refused (BUG-invarlist)" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var diags = diag.Diagnostics.init(a);
+
+    for ([_][]const u8{ "x in (y)", "x in (1, y)", "x in (trim(y))", "x in (-y)", "x in (1*2)", "x in (1+1)", "x in (1:y)" }) |src| {
+        const before = diags.count();
+        try std.testing.expectError(error.ParseError, parseSrc(a, &diags, src));
+        try std.testing.expect(diags.count() > before);
+    }
+    // signed constants, blank-separated: -2 is the second value, not a subtraction
+    const e = try parseSrc(a, &diags, "x in (1 -2)");
+    try std.testing.expectEqual(ast.UnOp.neg, e.binary.rhs.binary.rhs.unary.op);
 }
 
 test "IN M:N range enumerates integers M..N; mixes with singletons (BUG-inrangecontinuous, PG-inrange)" {

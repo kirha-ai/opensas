@@ -2149,7 +2149,22 @@ pub const Parser = struct {
                 _ = self.p.advance(); // '(' of the variable group
                 var names: std.ArrayList([]const u8) = .empty;
                 while (self.p.check(.name)) {
-                    const nm = self.p.advance().text;
+                    const nm_tok = self.p.advance();
+                    const nm = nm_tok.text;
+                    // `a{*}` inside the group names every element of the array.
+                    if ((self.p.check(.lbrace) or self.p.check(.lparen)) and self.p.pos + 1 < self.p.toks.len and self.p.toks[self.p.pos + 1].tag == .star) {
+                        if (self.p.lookupArray(nm)) |def| if (def.special == null) {
+                            const paren = self.p.check(.lparen);
+                            _ = self.p.advance(); // '(', '[' or '{'
+                            _ = self.p.advance(); // '*'
+                            if (paren)
+                                _ = try self.p.expect(.rparen, "')' after array subscript")
+                            else
+                                _ = try self.p.expect(.rbrace, "']' / '}}' after array subscript");
+                            try names.appendSlice(self.p.arena, def.elements);
+                            continue;
+                        };
+                    }
                     if (self.p.check(.minus) and self.peekNext().tag == .name) {
                         _ = self.p.advance(); // '-'
                         try expandVarRangeTok(self.p.arena, self.p.diags, &names, nm, self.p.advance());
@@ -2191,9 +2206,12 @@ pub const Parser = struct {
                         try elems.append(self.p.arena, .{ .col = n });
                     } else if (g.tag == .eq) {
                         _ = self.p.advance(); // '=' → named output, optional following format
-                        try elems.append(self.p.arena, .{ .fmt = .{ .named = true, .spec = try self.tryFormatSpec() } });
+                        const spec = try self.putItemFormat(g, true);
+                        try self.refuseVarying(g, spec);
+                        try elems.append(self.p.arena, .{ .fmt = .{ .named = true, .spec = spec } });
                         has_fmt = true;
-                    } else if (try self.tryFormatSpec()) |spec| {
+                    } else if (try self.putItemFormat(g, false)) |spec| {
+                        try self.refuseVarying(g, spec);
                         try elems.append(self.p.arena, .{ .fmt = .{ .named = false, .spec = spec } });
                         has_fmt = true;
                     } else return self.p.diags.fail(error.ParseError, g.line, "put: unexpected item in group format-list", .{});
@@ -2278,30 +2296,38 @@ pub const Parser = struct {
                                 _ = try self.p.expect(.rparen, "')' after array subscript")
                             else
                                 _ = try self.p.expect(.rbrace, "']' / '}}' after array subscript");
-                            break :blk .{ .array_elem = .{ .name = t.text, .elements = def.elements, .index = null, .special = def.special } };
+                            const named = self.p.eat(.eq);
+                            const fmt = try self.putItemFormat(t, named);
+                            try self.refuseVarying(t, fmt);
+                            break :blk .{ .array_elem = .{ .name = t.text, .elements = def.elements, .index = null, .special = def.special, .named = named, .fmt = fmt } };
                         }
                         // Fold an element's (possibly multidimensional) subscript.
                         const r = try self.p.parseArraySubscript(t);
                         // `put a(i)=;` — named output: a trailing `=` marks it, same
-                        // as a plain `x=` item (FEAT-putarraynamed). `a[*]=` is not
-                        // consumed → stays fail-loud like any stray `=`.
+                        // as a plain `x=` item (FEAT-putarraynamed).
                         const named = self.p.eat(.eq);
                         // An element takes a format like a variable does. It
                         // used to be read as a separate numeric item, so
                         // `put r[i] 8.;` printed `2 8` (SAS: `       2`).
-                        const efmt = try self.tryFormatSpec();
+                        const efmt = try self.putItemFormat(t, named);
+                        try self.refuseVarying(t, efmt);
                         break :blk .{ .array_elem = .{ .name = t.text, .elements = r.def.elements, .index = r.index, .special = r.def.special, .named = named, .fmt = efmt } };
                     };
-                    // NAMED output (`put x= fmt.`) takes NO modifier: the "PUT
-                    // Statement: Named" entry's syntax is `variable=<format.>`
-                    // with no `:`/`~` slot (Statements ref printed p.302), so a
-                    // colon after `x=` stays the rc-1 catch-all below.
+                    // Named output, `put x= fmt.` or `put x= :fmt.`.
                     if (self.p.eat(.eq)) {
                         // SAS 9.4 refuses named output of the I/O buffers
                         // (BUG-pathnamefileref): `put _infile_=;` / `_file_=`.
                         if (std.ascii.eqlIgnoreCase(t.text, "_infile_") or std.ascii.eqlIgnoreCase(t.text, "_file_"))
                             return self.p.diags.fail(error.ParseError, t.line, "The _INFILE_ and _FILE_ variables cannot be referenced when using named I/O.", .{});
-                        break :blk .{ .named = .{ .name = t.text, .fmt = try self.tryFormatSpec() } };
+                        // `x= start-end`: `x=value` starting in that column
+                        // (SAS 9.4: `put x= 10-20 .2;` writes `x=3.14` from
+                        // column 10).
+                        if (try self.putColumnOutput(t)) |col| {
+                            try items.append(self.p.arena, .{ .col = col.start });
+                            after_column = true;
+                            break :blk .{ .named = .{ .name = t.text, .fmt = col.fmt } };
+                        }
+                        break :blk .{ .named = try self.putVarying(t, try self.putItemFormat(t, true)) };
                     }
                     // Column output `var <$> start-end <.decimals>` (Statements
                     // ref, PUT Statement: Column): the value fills columns
@@ -2315,7 +2341,8 @@ pub const Parser = struct {
                         after_column = true;
                         break :blk .{ .variable = .{ .name = t.text, .fmt = col.fmt } };
                     }
-                    break :blk .{ .variable = .{ .name = t.text, .fmt = try self.tryModifiedList(t) } };
+                    const v = try self.putVarying(t, try self.tryModifiedList(t));
+                    break :blk .{ .variable = .{ .name = v.name, .fmt = v.fmt, .len_var = v.len_var } };
                 },
                 // A bare NUMERIC literal is a value operand — SAS formats/writes it
                 // (`put 42 best8.;` → "      42", `put 3.14 5.2;` → " 3.14"). The value
@@ -2483,6 +2510,32 @@ pub const Parser = struct {
         else
             try std.fmt.allocPrint(self.p.arena, "{d}.{s}", .{ w, dec orelse "" });
         return .{ .start = start, .fmt = fmt };
+    }
+
+    /// A PUT variable item: `$VARYINGw.` takes the name of the variable that
+    /// holds the length to write (`put s $varying8. n`).
+    fn putVarying(self: *Parser, t: Token, fmt: ?[]const u8) Error!@FieldType(ast.PutItem, "named") {
+        if (!isVaryingSpec(fmt)) return .{ .name = t.text, .fmt = fmt };
+        const tag = self.tokAt(1).tag;
+        if (!self.p.check(.name) or tag == .lparen or tag == .lbrace)
+            return self.p.diags.fail(error.ParseError, t.line, "Variable name containing length expected after $VARYING.", .{});
+        return .{ .name = t.text, .fmt = fmt, .len_var = self.p.advance().text };
+    }
+
+    /// `$VARYINGw.` on an array reference or in a group format list is not
+    /// implemented.
+    fn refuseVarying(self: *Parser, t: Token, fmt: ?[]const u8) Error!void {
+        if (isVaryingSpec(fmt))
+            return failGap(self.p.diags, t.line, "put: $VARYINGw. is supported only after a variable name", .{});
+    }
+
+    /// The optional `<:> format.` after a PUT variable. Named output (`x=`)
+    /// writes its value with leading and trailing blanks removed whatever the
+    /// modifier, so there `:` is consumed and dropped (SAS 9.4: `put x= :dollar20.;`
+    /// writes the same as `put x= dollar20.;`).
+    fn putItemFormat(self: *Parser, t: Token, named: bool) Error!?[]const u8 {
+        const fmt = try self.tryModifiedList(t) orelse return null;
+        return if (named and fmt[0] == ':') fmt[1..] else fmt;
     }
 
     fn tryModifiedList(self: *Parser, t: Token) Error!?[]const u8 {
@@ -2950,14 +3003,24 @@ fn eqi(a: []const u8, b: []const u8) bool {
     return std.ascii.eqlIgnoreCase(a, b);
 }
 
+/// Is `fmt` (with its optional `:` marker) `$VARYINGw.`?
+fn isVaryingSpec(fmt: ?[]const u8) bool {
+    var f = fmt orelse return false;
+    if (f.len > 0 and f[0] == ':') f = f[1..];
+    if (!std.ascii.startsWithIgnoreCase(f, "$varying")) return false;
+    for (f["$varying".len..]) |c| if (!std.ascii.isDigit(c) and c != '.') return false;
+    return true;
+}
+
 /// Prepend a PUT alignment marker byte ('>' right / '<' left) onto a put item's
 /// format so exec can justify the field within its width (GAP-putalign). Only
 /// value-bearing items (`variable`/`named`) carry a format; alignment on anything
 /// else (a literal, `/`, `@n`) has no field to justify → false (caller fails loud).
 fn attachAlign(arena: std.mem.Allocator, item: *ast.PutItem, marker: u8) Error!bool {
     const slot: *?[]const u8 = switch (item.*) {
-        .variable => |*v| &v.fmt,
-        .named => |*n| &n.fmt,
+        .variable => |*v| if (v.len_var == null) &v.fmt else return false,
+        .named => |*n| if (n.len_var == null) &n.fmt else return false,
+        .array_elem => |*e| &e.fmt,
         else => return false,
     };
     const old = slot.* orelse "";

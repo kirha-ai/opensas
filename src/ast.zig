@@ -196,7 +196,8 @@ pub const PutItem = union(enum) {
     // PUTLOG: always the first item. The line goes to the log even while a
     // FILE statement is active.
     to_log,
-    variable: struct { name: []const u8, fmt: ?[]const u8 = null }, // a value, optional format (`put x 8.2`)
+    // `len_var`: the length variable after `$VARYINGw.` (`put s $varying8. n`)
+    variable: struct { name: []const u8, fmt: ?[]const u8 = null, len_var: ?[]const u8 = null }, // a value, optional format (`put x 8.2`)
     literal: []const u8, // put a quoted string
     rel: isize, // `+n` / `+(-n)` — move the output column pointer relatively
     col: usize, // `@n` — move the output column pointer to column n (1-based)
@@ -208,7 +209,7 @@ pub const PutItem = union(enum) {
     // the SAME clamp `@n`/`@var`/INPUT's `@(expr)` use.
     col_expr: *const Expr,
     newline, // `/`
-    named: struct { name: []const u8, fmt: ?[]const u8 = null }, // `x=` / `x= fmt.` — named output, prints "x=<value>"
+    named: struct { name: []const u8, fmt: ?[]const u8 = null, len_var: ?[]const u8 = null }, // `x=` / `x= fmt.` — named output, prints "x=<value>"
     // `put a[i]` / `put a[*]` — an array element (runtime index) or the whole array
     // (index null → every element) (BUG-putarrayref). `named` = `put a[i]=;` —
     // named output, prints "<element-name>=<value>" (FEAT-putarraynamed).

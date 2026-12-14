@@ -32,21 +32,20 @@ pub fn main(init: std.process.Init) !void {
     const io = init.io;
 
     const args = try init.minimal.args.toSlice(a);
-    // Parse `--sasautos <dir>` (autocall library) anywhere in the args; the first
-    // non-flag arg is the input `.sas`. `$SASAUTOS` is the fallback.
+    // Parse `--sasautos <dir>` (autocall library) anywhere in the args; the one
+    // non-flag arg is the input `.sas`. `$SASAUTOS` is the fallback. A command
+    // line that names no program to run is the user's error: exit 1 (D-009).
     var file: ?[]const u8 = null;
     var graphics_dir: ?[]const u8 = null;
     var sasautos: ?[]const u8 = init.environ_map.get("SASAUTOS");
     var ai: usize = 1;
     while (ai < args.len) : (ai += 1) {
-        if (std.mem.eql(u8, args[ai], "--sasautos") and ai + 1 < args.len) {
-            sasautos = args[ai + 1];
+        if (std.mem.eql(u8, args[ai], "--sasautos")) {
+            if (ai + 1 >= args.len or args[ai + 1].len == 0) usageExit("--sasautos requires a directory", "");
             ai += 1;
+            sasautos = args[ai];
         } else if (std.mem.eql(u8, args[ai], "--graphics-dir")) {
-            if (ai + 1 >= args.len or args[ai + 1].len == 0) {
-                std.debug.print("opensas: --graphics-dir requires a directory\n", .{});
-                std.process.exit(1);
-            }
+            if (ai + 1 >= args.len or args[ai + 1].len == 0) usageExit("--graphics-dir requires a directory", "");
             ai += 1;
             graphics_dir = args[ai];
         } else if (std.mem.eql(u8, args[ai], "--version") or std.mem.eql(u8, args[ai], "-V")) {
@@ -61,19 +60,20 @@ pub fn main(init: std.process.Init) !void {
             vfw.interface.print("opensas {s}\n", .{build_options.version}) catch {};
             vfw.interface.flush() catch {};
             return;
+        } else if (args[ai].len > 1 and args[ai][0] == '-') {
+            usageExit("unknown option ", args[ai]);
         } else if (file == null) {
             file = args[ai];
+        } else {
+            usageExit("only one program file may be given, also got ", args[ai]);
         }
     }
-    if (file == null) {
-        std.debug.print("usage: opensas [--sasautos <dir>] [--graphics-dir <dir>] <file.sas>\n", .{});
-        return;
-    }
+    if (file == null) usageExit("no program file", "");
     sas.macro.setAutocallDir(sasautos);
 
     const src = Io.Dir.cwd().readFileAlloc(io, file.?, a, max_file) catch |e| {
         std.debug.print("sas: cannot read {s} ({t})\n", .{ file.?, e });
-        return;
+        std.process.exit(1);
     };
 
     var diags = sas.diag.Diagnostics.init(a);
@@ -100,6 +100,12 @@ pub fn main(init: std.process.Init) !void {
 
     const rc = processExitCode(&diags);
     if (rc != 0) std.process.exit(rc);
+}
+
+/// A command line opensas cannot act on: say why, show the usage, exit 1.
+fn usageExit(why: []const u8, what: []const u8) noreturn {
+    std.debug.print("opensas: {s}{s}\nusage: opensas [--sasautos <dir>] [--graphics-dir <dir>] <file.sas>\n", .{ why, what });
+    std.process.exit(1);
 }
 
 /// THE exit code for a finished run — D-009, including its ABORT override.
@@ -554,6 +560,11 @@ fn runExpanded(ctx: *StepCtx, text: []const u8) sas.diag.Error!void {
                 try ctx.diags.note(0, step_halt_note, .{});
                 continue;
             };
+            if (unresolvedCall(step_toks)) |t| {
+                try ctx.diags.report(.err, t.line, "Statement is not valid or it is used out of proper order: {s}", .{t.text});
+                try ctx.diags.note(0, step_halt_note, .{});
+                continue;
+            }
             // PROC COPY runs here, not in runProc: it needs the CURRENT libref
             // bindings and Io to write through them eagerly (GAP-proccopy).
             if (step_toks.len > 1 and eqi(step_toks[0].text, "proc") and eqi(step_toks[1].text, "copy")) {
@@ -589,6 +600,22 @@ fn runExpanded(ctx: *StepCtx, text: []const u8) sas.diag.Error!void {
     ctx.line_off = saved_off;
     var mit = ctx.lib.macro_vars.iterator();
     while (mit.next()) |e| try ctx.session.seedVar(e.key_ptr.*, e.value_ptr.*);
+}
+
+/// The first `%word` in a step's own statements: a macro call that did not
+/// resolve, left as text (SAS 9.4: a syntax error). TITLE, FOOTNOTE and the
+/// other global statements are passed over; they keep the text.
+fn unresolvedCall(toks: []const Token) ?Token {
+    var i: usize = 0;
+    var stmt_start = true;
+    while (i < toks.len) : (i += 1) {
+        const t = toks[i];
+        if (stmt_start and t.tag == .name and sas.parser.isMidStepSkippable(t.text)) {
+            while (i + 1 < toks.len and toks[i].tag != .semicolon) i += 1;
+        } else if (t.tag == .name and t.text.len > 1 and t.text[0] == '%') return t;
+        stmt_start = toks[i].tag == .semicolon;
+    }
+    return null;
 }
 
 /// &SYSERR for the step whose diagnostics start at `mark` (SAS 9.4): 0 clean,
@@ -6232,12 +6259,8 @@ fn fmtCell(a: std.mem.Allocator, v: sas.Value, fmt: ?[]const u8) ![]const u8 {
 fn fmtValue(a: std.mem.Allocator, v: sas.Value) ![]const u8 {
     return switch (v) {
         .str => |s| s,
-        // A PLAIN missing prints the OPTIONS MISSING= char (BUG-optmissing);
-        // special missings (.A–.Z/._) keep their letter via bestNum.
-        .num => |x| if (std.math.isNan(x) and sas.Value.missingChar(x) == '.')
-            try std.fmt.allocPrint(a, "{c}", .{sas.io.global_missing})
-        else
-            try sas.format.bestNum(a, x),
+        // bestNum writes a missing as the MISSING= char or its special letter.
+        .num => |x| try sas.format.bestNum(a, x),
     };
 }
 
@@ -7543,17 +7566,17 @@ test "QL-D2: prx/dsfns/hashing globals reset per run — stale handles die, not 
     try std.testing.expect(std.mem.indexOf(u8, out.items, "m=0 f=-1 t=.") != null);
 }
 
-test "BUG-barepctundef: undefined bare %word warns+drops, no LexError halts the pipeline" {
-    // Full pipeline (expand→lex→run), NOT expectExpand: a bare %undefmac must not
-    // leak its % to the lexer. Before the fix this halted with Lex|unexpected '%'.
+test "BUG-likepercentname: an unresolved %word stays text; as a statement it is invalid" {
+    // Full pipeline (expand, lex, run). In a string the text is data; on its own
+    // it is SAS 9.4's ERROR 180-322, never a lexer error.
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const a = arena.allocator();
     var diags = sas.diag.Diagnostics.init(a);
     var out: std.ArrayList(u8) = .empty;
-    try interpret(a, &out, &diags, "%undefmac; data _null_; put \"x\"; run;", null);
-    try std.testing.expectEqualStrings("x\n", out.items); // step ran; % never reached lexer
-    try std.testing.expect(!diags.hasErrors()); // warn-and-drop, not a hard error
+    try interpret(a, &out, &diags, "data _null_; x=\"a%undefmac(1)b\"; put x; run; %undefmac; data _null_; put \"after\"; run;", null);
+    try std.testing.expectEqualStrings("a%undefmac(1)b\n", out.items); // then syntax-check mode
+    try std.testing.expect(std.mem.indexOf(u8, try diags.render(), "used out of proper order: %undefmac (open code)") != null);
 }
 
 test "BUG-errhalt: a DATA-step ERROR poisons downstream steps (syntax-check mode)" {

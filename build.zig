@@ -237,6 +237,28 @@ pub fn build(b: *std.Build) void {
     gate_step.dependOn(corpus_step);
     gate_step.dependOn(programs_step);
 
+    // A command line with no program to run exits 1. These cases have no .sas
+    // file to run, so they cannot be corpus fixtures.
+    const cli_step = b.step("cli", "Check the CLI's command-line exit codes");
+    // Each case names the text its stderr must carry (stdout for rc 0).
+    const cli_cases = [_]struct { args: []const []const u8, rc: u8, says: []const u8 }{
+        .{ .args = &.{}, .rc = 1, .says = "no program file" },
+        .{ .args = &.{"no/such/program.sas"}, .rc = 1, .says = "cannot read no/such/program.sas" },
+        .{ .args = &.{"--no-such-option"}, .rc = 1, .says = "unknown option --no-such-option" },
+        .{ .args = &.{"--sasautos"}, .rc = 1, .says = "--sasautos requires a directory" },
+        .{ .args = &.{"--graphics-dir"}, .rc = 1, .says = "--graphics-dir requires a directory" },
+        .{ .args = &.{ "a.sas", "b.sas" }, .rc = 1, .says = "only one program file" },
+        .{ .args = &.{"--version"}, .rc = 0, .says = "opensas " },
+    };
+    for (cli_cases) |c| {
+        const run_cli = b.addRunArtifact(exe);
+        run_cli.addArgs(c.args);
+        run_cli.expectExitCode(c.rc);
+        if (c.rc == 0) run_cli.expectStdOutMatch(c.says) else run_cli.expectStdErrMatch(c.says);
+        cli_step.dependOn(&run_cli.step);
+    }
+    gate_step.dependOn(cli_step);
+
     // Web demo: `zig build wasm` compiles the interpreter to wasm32-wasi (a
     // reactor — no main; wasm.zig exports alloc/run/outPtr/…) and drops
     // web/opensas.wasm next to web/index.html. Serve `web/` statically to demo.

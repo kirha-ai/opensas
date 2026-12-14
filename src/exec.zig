@@ -88,7 +88,7 @@ fn isCallRoutine(name: []const u8) bool {
         "prxfree",   "prxnext",      "prxposn",       "prxsubstr",           "ranbin",
         "rancau",    "rancomb",      "ranexp",        "rangam",  "rannor",   "ranperk",
         "ranperm",   "ranpoi",       "rantbl",        "rantri",  "ranuni",   "scan",
-        "set",       "sleep",        "softmax",       "sort",    "sortc",    "sortn",
+        "scanq",     "set",       "sleep",        "softmax",       "sort",    "sortc",    "sortn",
         "stdize",    "stream",       "streaminit",    "streamrewind",        "symput",
         "symputx",   "system",       "tanh",          "tso",     "vname",    "vnext",
         "wto",
@@ -2631,7 +2631,7 @@ pub const Executor = struct {
                 return if (l + r <= pdv_mod.max_char_len) l + r else null;
             },
             .call => |c| {
-                inline for (.{ "substr", "substrn", "ksubstr", "ksubstrb", "upcase", "lowcase", "strip", "trim", "left", "compress", "translate", "propcase", "reverse", "compbl", "scan" }) |f|
+                inline for (.{ "substr", "substrn", "ksubstr", "ksubstrb", "upcase", "lowcase", "strip", "trim", "left", "compress", "translate", "propcase", "reverse", "compbl", "scan", "scanq" }) |f|
                     if (eqi(c.name, f)) return if (c.args.len > 0) self.exprDescLen(&c.args[0]) else null;
                 inline for (.{ "cat", "cats", "catt", "catx", "tranwrd", "repeat", "ifc", "coalescec", "quote", "vvalue", "vvaluex" }) |f|
                     if (eqi(c.name, f)) return 200;
@@ -2860,10 +2860,16 @@ pub const Executor = struct {
             // BUG-putpagenote: skip the PUT directive/list pseudo-names
             // (_page_/_all_/_numeric_/_character_) — not PDV reads, no NOTE.
             .put => |items| for (items) |it| switch (it) {
-                .variable => |v| if (specialPutList(v.name) == null and !eqi(v.name, "_page_"))
-                    try self.maybeNoteUninit(v.name, noted),
-                .named => |n| if (specialPutList(n.name) == null and !eqi(n.name, "_page_") and !(n.name.len > 0 and n.name[0] == 3))
-                    try self.maybeNoteUninit(n.name, noted),
+                .variable => |v| {
+                    if (specialPutList(v.name) == null and !eqi(v.name, "_page_"))
+                        try self.maybeNoteUninit(v.name, noted);
+                    if (v.len_var) |len| try self.maybeNoteUninit(len, noted);
+                },
+                .named => |n| {
+                    if (specialPutList(n.name) == null and !eqi(n.name, "_page_") and !(n.name.len > 0 and n.name[0] == 3))
+                        try self.maybeNoteUninit(n.name, noted);
+                    if (n.len_var) |len| try self.maybeNoteUninit(len, noted);
+                },
                 .array_elem => |ae| if (ae.index) |ix| try self.uninitScanExpr(ix, noted),
                 else => {},
             },
@@ -2903,7 +2909,7 @@ pub const Executor = struct {
     /// args[i] is written, not read). Used only by collectCallOutArgs.
     fn callOutArgMask(name: []const u8, argc: usize) u32 {
         if (eqi(name, "missing")) return 0xffff_ffff; // every variable arg is set to missing
-        if (eqi(name, "scan") or eqi(name, "prxposn") or eqi(name, "prxsubstr")) return 0b1100; // position, length
+        if (eqi(name, "scan") or eqi(name, "scanq") or eqi(name, "prxposn") or eqi(name, "prxsubstr")) return 0b1100; // position, length
         if (eqi(name, "prxnext")) return 0b11_0000; // position, length (start/stop are reads)
         if (eqi(name, "prxchange")) return 0b1_1000; // new-string, result-length
         // BUG-calloutuninit: cats/catt result is arg 0; catx/vname result is arg 1
@@ -5405,7 +5411,8 @@ pub const Executor = struct {
         var kept_obs: std.ArrayList(usize) = .empty;
         for (src.rows.items, 0..) |row, ri| {
             for (src.columns.items, 0..) |col, j| {
-                _ = try pdv.define(col.name, col.type);
+                const vi = try pdv.define(col.name, col.type);
+                if (col.len) |l| pdv.vars.items[vi].len = l; // the width a blank search pads to
                 try pdv.set(col.name, row[j]);
             }
             // WHERE-context truthiness (Language Reference: Concepts p.216): a bare char var means
@@ -6589,7 +6596,7 @@ pub const Executor = struct {
         }
         // ── SCL / utility CALL routines that update their argument variables ──
         if (eqi(c.name, "sortn") or eqi(c.name, "sortc")) return self.callSort(c, eqi(c.name, "sortc"));
-        if (eqi(c.name, "scan")) return self.callScan(c);
+        if (eqi(c.name, "scan") or eqi(c.name, "scanq")) return self.callScan(c, eqi(c.name, "scanq"));
         if (eqi(c.name, "cats") or eqi(c.name, "catt")) return self.callCats(c, eqi(c.name, "cats"));
         if (eqi(c.name, "catx")) return self.callCatx(c);
         if (eqi(c.name, "label")) { // CALL LABEL(dsid, var-num, out) → out = the variable's label
@@ -7105,37 +7112,39 @@ pub const Executor = struct {
         }
     }
 
-    /// CALL SCAN(string, n, position, length [, delims [, modifiers]]): set
-    /// `position` (1-based) and `length` of the n-th word (0/0 if none).
-    /// Routes through the SAME word machinery as the SCAN function (BUG-callscanstale)
-    /// so CALL SCAN and SCAN() agree on the default delimiter set and honor the
-    /// m/k/i/t modifiers; unsupported modifiers (q/r/…) fail loud via wordSpec.
-    fn callScan(self: *Executor, c: ast.Call) Error!void {
+    /// CALL SCAN(string, n, position, length [, delims [, modifiers]]) and CALL
+    /// SCANQ(string, n, position, length [, delims]): set `position` (1-based)
+    /// and `length` of the n-th word (0/0 if none). Same word machinery as the
+    /// SCAN function; `r` moves past blanks but keeps quotation marks.
+    fn callScan(self: *Executor, c: ast.Call, scanq: bool) Error!void {
         if (c.args.len < 4) return;
+        if (scanq and c.args.len > 5) {
+            diag.markGap();
+            try self.diags.report(.err, 0, "CALL SCANQ with a sixth argument is not supported yet", .{});
+            return;
+        }
         const s0 = try self.callArgStr(c.args[0]);
         const nf = toF64(try self.ev.eval(&c.args[1]));
         var pos: f64 = 0;
         var len: f64 = 0;
-        if (!std.math.isNan(nf)) {
-            const list = if (c.args.len >= 5) try self.callArgStr(c.args[4]) else fns.word_delims;
-            const mods = if (c.args.len >= 6) try self.callArgStr(c.args[5]) else "";
-            if (try fns.wordSpec(self.ev, "SCAN", list, mods)) |spec| {
+        if (!std.math.isNan(nf) and @abs(nf) < 1e15) {
+            const default: []const u8 = if (scanq) fns.scanq_delims else fns.word_delims;
+            const list = if (c.args.len >= 5) try self.callArgStr(c.args[4]) else default;
+            const mods = if (scanq) "q" else if (c.args.len >= 6) try self.callArgStr(c.args[5]) else "";
+            // null → a gap, already reported; leave 0/0
+            if (try fns.wordSpec(self.ev, if (scanq) "SCANQ" else "SCAN", list, mods)) |spec| {
                 const s = if (spec.trim) std.mem.trimEnd(u8, s0, " ") else s0;
-                const toks = try fns.wordTokens(self.arena, s, &spec.set, spec.keep_empty);
-                const count = toks.items.len;
                 const n: i64 = @intFromFloat(@trunc(nf));
-                if (count > 0 and n != 0) {
-                    const idx: ?usize = if (n > 0) @intCast(n - 1) else blk: {
-                        const fe = @as(i64, @intCast(count)) + n; // n<0 counts from the right
-                        break :blk if (fe < 0) null else @as(usize, @intCast(fe));
-                    };
-                    if (idx) |ix| if (ix < count) {
-                        const w = toks.items[ix];
-                        pos = @floatFromInt(@intFromPtr(w.ptr) - @intFromPtr(s.ptr) + 1);
-                        len = @floatFromInt(w.len);
-                    };
+                if (try fns.nthWord(self.arena, s, &spec, n)) |word| {
+                    var w = word;
+                    if (spec.strip) {
+                        const t2 = std.mem.trim(u8, w, " ");
+                        w = if (t2.len == 0) w[0..0] else t2;
+                    }
+                    pos = @floatFromInt(@intFromPtr(w.ptr) - @intFromPtr(s.ptr) + 1);
+                    len = @floatFromInt(w.len);
                 }
-            } // wordSpec null → unsupported modifier already reported (D-002); leave 0/0
+            }
         }
         if (c.args[2] == .variable) try self.pdv.set(c.args[2].variable, .{ .num = pos });
         if (c.args[3] == .variable) try self.pdv.set(c.args[3].variable, .{ .num = len });
@@ -8608,48 +8617,56 @@ pub const Executor = struct {
                 .array_elem => |ae| {
                     // special-list array members come from the live PDV (GH#48)
                     const elements = if (ae.special) |k| try eval.specialArrayMembers(self.arena, self.pdv, ae.name, k) else ae.elements;
+                    // one element for `a[i]`, every element for `a[*]`
+                    var first: usize = 0;
+                    var end: usize = elements.len;
                     if (ae.index) |ix| {
                         const xf = @floor(toF64(try self.ev.eval(ix)));
-                        if (xf >= 1 and xf <= @as(f64, @floatFromInt(elements.len))) {
-                            const nm = elements[@as(usize, @intFromFloat(xf)) - 1];
-                            if (if (dlm_on) need_space else owe_blank) self.put_sep = sep;
-                            // `put a[i]=;` — named output: the label is the RESOLVED
-                            // element's own name (a[2] → a2=; array a[3] x y z → y=).
-                            const ev_ = self.pdv.get(nm) orelse Value.missing;
-                            if (ae.named) {
-                                var unit: std.ArrayList(u8) = .empty;
-                                {
-                                    self.put_unit = &unit;
-                                    defer self.put_unit = null;
-                                    // NOTE-temparraylabel: a _TEMPORARY_ element's PDV name
-                                    // is synthesized (`_temp_x_6`) — echoing it leaks an
-                                    // internal name. Label with the array-ref form instead
-                                    // (x[6]=). ponytail: flat subscript even for multidim
-                                    // (x[2,3] → x[6]=); the folded bounds aren't on the item.
-                                    if (std.ascii.startsWithIgnoreCase(nm, "_temp_")) {
-                                        try self.putWriteSlice(ae.name);
-                                        try self.putWriteByte('[');
-                                        try self.putWriteSlice(try std.fmt.allocPrint(self.arena, "{d}", .{@as(u64, @intFromFloat(xf))}));
-                                        try self.putWriteByte(']');
-                                    } else {
-                                        try self.putWriteSlice(nm);
-                                    }
-                                    try self.putWriteByte('=');
-                                    try self.emitNamedValue(ev_, nm, ae.fmt);
-                                }
-                                try self.putWriteSlice(unit.items);
-                            } else if (ae.fmt) |f| {
-                                const pa = peelAlign(f);
-                                try self.emitPutValue(ev_, pa.fmt, pa.al);
-                            } else try self.emitListVariable(ev_, nm, null, .none);
-                            need_space = true;
-                            owe_blank = ae.named or ae.fmt == null;
-                        } // out of range → SAS notes + missing; emit nothing
-                    } else for (elements) |nm| {
+                        // out of range → SAS notes + missing; emit nothing
+                        if (!(xf >= 1 and xf <= @as(f64, @floatFromInt(elements.len)))) continue;
+                        first = @as(usize, @intFromFloat(xf)) - 1;
+                        end = first + 1;
+                    }
+                    for (elements[first..end], first + 1..) |nm, pos| {
                         if (if (dlm_on) need_space else owe_blank) self.put_sep = sep;
-                        try self.emitListVariable(self.pdv.get(nm) orelse Value.missing, nm, null, .none);
+                        const ev_ = self.pdv.get(nm) orelse Value.missing;
                         need_space = true;
                         owe_blank = true;
+                        if (ae.named) {
+                            // `put a[i]=;` — named output: the label is the RESOLVED
+                            // element's own name (a[2] → a2=; array a[3] x y z → y=).
+                            var unit: std.ArrayList(u8) = .empty;
+                            {
+                                self.put_unit = &unit;
+                                defer self.put_unit = null;
+                                // NOTE-temparraylabel: a _TEMPORARY_ element's PDV name
+                                // is synthesized (`_temp_x_6`) — echoing it leaks an
+                                // internal name. Label with the array-ref form instead
+                                // (x[6]=). ponytail: flat subscript even for multidim
+                                // (x[2,3] → x[6]=); the folded bounds aren't on the item.
+                                if (std.ascii.startsWithIgnoreCase(nm, "_temp_")) {
+                                    try self.putWriteSlice(ae.name);
+                                    try self.putWriteByte('[');
+                                    try self.putWriteSlice(try std.fmt.allocPrint(self.arena, "{d}", .{pos}));
+                                    try self.putWriteByte(']');
+                                } else {
+                                    try self.putWriteSlice(nm);
+                                }
+                                try self.putWriteByte('=');
+                                try self.emitNamedValue(ev_, nm, peelAlign(ae.fmt).fmt);
+                            }
+                            try self.putWriteSlice(unit.items);
+                        } else if (ae.fmt) |f| {
+                            const pa = peelAlign(f);
+                            const ml = peelColon(pa.fmt);
+                            if (ml.colon) {
+                                const txt = try format.apply(self.arena, ev_, ml.fmt.?);
+                                try self.emitPutValue(.{ .str = std.mem.trim(u8, txt, " ") }, null, .none);
+                            } else {
+                                try self.emitPutValue(ev_, ml.fmt, pa.al);
+                                owe_blank = false;
+                            }
+                        } else try self.emitListVariable(ev_, nm, null, .none);
                     }
                 },
                 .variable => |v| {
@@ -8694,7 +8711,13 @@ pub const Executor = struct {
                         // rendered a fabricated `.` at exit 0.
                         try self.ev.rejectObjectName(v.name);
                         const val = self.pdv.get(v.name) orelse Value.missing;
-                        if (ml.colon) {
+                        if (v.len_var != null and val == .str) {
+                            const text = try self.varyingText(v.name, val.str, ml.fmt.?, v.len_var.?);
+                            if (ml.colon) {
+                                const txt = std.mem.trim(u8, text, " ");
+                                try self.emitPutValue(.{ .str = if (txt.len == 0) " " else txt }, null, .none);
+                            } else if (text.len > 0) try self.emitPutValue(.{ .str = text }, null, .none);
+                        } else if (ml.colon) {
                             // Apply the format, then "All leading and trailing
                             // blanks are deleted" (printed p.298). Emitted as the
                             // resulting TEXT with no further format, so DSD
@@ -8743,6 +8766,7 @@ pub const Executor = struct {
                             // explicit `put x= fmt.` wins; else the variable's attached
                             // FORMAT/ATTRIB format; else default (BUG-putnamedfmt).
                             const pa = peelAlign(n.fmt);
+                            const cut = if (n.len_var != null and val == .str) try self.varyingText(n.name, val.str, pa.fmt.?, n.len_var.?) else null;
                             // BUG-leadingblanks: named output writes the formatted
                             // value with leading and trailing blanks removed. SAS
                             // 9.4, y='   2' in $10: `put y= $char10.;`
@@ -8752,7 +8776,10 @@ pub const Executor = struct {
                             // `-L`/`-R`/`-C` change nothing (`put x= 8. -r '|';`
                             // is `x=5 |`), and a blank value is one blank
                             // (`put e= '|';` is `e=  |`).
-                            try self.emitNamedValue(val, n.name, pa.fmt);
+                            if (cut) |text| {
+                                const txt = std.mem.trim(u8, text, " ");
+                                try self.emitPutValue(.{ .str = if (txt.len == 0) " " else txt }, null, .none);
+                            } else try self.emitNamedValue(val, n.name, pa.fmt);
                         }
                         try self.putWriteSlice(unit.items);
                         need_space = true;
@@ -8762,6 +8789,25 @@ pub const Executor = struct {
             }
         }
         try self.putNewline();
+    }
+
+    /// What `$VARYINGw.` writes for `name`: as many characters as the length
+    /// variable says (truncated to an integer; none when missing or negative),
+    /// blank-padded past the end of the value, and never more than w, which
+    /// defaults to the variable's length.
+    fn varyingText(self: *Executor, name: []const u8, value: []const u8, spec: []const u8, len_var: []const u8) Error![]const u8 {
+        var w = format.parseSpec(spec).w;
+        if (w == 0) {
+            if (self.pdv.indexOf(name)) |vi| w = self.pdv.vars.items[vi].len;
+            if (w == 0) w = value.len;
+        }
+        const n = toF64(self.pdv.get(len_var) orelse Value.missing);
+        const take: usize = if (!(n >= 1)) 0 else if (n >= @as(f64, @floatFromInt(w))) w else @intFromFloat(n);
+        const out = try self.arena.alloc(u8, take);
+        @memset(out, ' ');
+        const copy = @min(take, value.len);
+        @memcpy(out[0..copy], value[0..copy]);
+        return out;
     }
 
     const PutAllKind = enum { all, numeric, character };
@@ -8868,7 +8914,11 @@ pub const Executor = struct {
             if (self.resolveFormat(v.name)) |f| {
                 const text = std.mem.trim(u8, try format.apply(self.arena, v.value, peelAlign(f).fmt orelse f), " ");
                 try self.putWriteSlice(if (text.len == 0) " " else text);
-            } else if (v.value == .str and v.value.str.len == 0) try self.putWriteByte(' ') else try self.appendValue(v.value);
+            } else if (v.value == .str) {
+                // a character value too, as `put s=;` writes it (SAS 9.4: `s=pad`)
+                const text = std.mem.trim(u8, v.value.str, " ");
+                try self.putWriteSlice(if (text.len == 0) " " else text);
+            } else try self.appendValue(v.value);
         }
         try self.putWriteSlice(unit.items);
         need_space.* = true;
@@ -9041,13 +9091,9 @@ pub const Executor = struct {
             // blanks here (e.g. `put x $char5.` → "ABC  "). So a GH#60 `''` blank
             // prints as a space; only CSV export drops an all-blank value (io.zig).
             .str => |s| s,
-            // SAS default numeric format (BEST12.) — trims f64 noise. A PLAIN
-            // missing prints the OPTIONS MISSING= char (BUG-optmissing); special
-            // missings (.A–.Z/._) keep their letter via bestNum.
-            .num => |x| if (std.math.isNan(x) and Value.missingChar(x) == '.')
-                try std.fmt.allocPrint(self.arena, "{c}", .{io.global_missing})
-            else
-                try format.bestNum(self.arena, x),
+            // SAS default numeric format (BEST12.) — trims f64 noise; a
+            // missing writes the MISSING= char or its special letter.
+            .num => |x| try format.bestNum(self.arena, x),
         };
     }
 
@@ -10375,7 +10421,7 @@ const char_fns = [_][]const u8{
     "ksubstr",   "ksubstrb",
     "right",     "strip",     "upcase",  "lowcase",  "propcase",  "compress",
     "compbl",    "cat",       "cats",    "catt",     "catx",      "catq",
-    "scan",      "translate", "tranwrd", "transtrn", "repeat",    "reverse",
+    "scan",      "scanq",     "translate", "tranwrd", "transtrn", "repeat",    "reverse",
     "quote",     "dequote",   "byte",    "char",     "coalescec", "ifc",
     "choosec",   "symget",    "resolve", "vname",    "vtype",     "vformat",
     "vinformat", "vlabel",
@@ -12150,10 +12196,12 @@ test "BUG-callscanstale: CALL SCAN routes through the SCAN machinery — modifie
     try t.expectEqual(@as(f64, 3), f.pdv.get("pos").?.num);
     try t.expectEqual(@as(f64, 1), f.pdv.get("len").?.num);
 
-    // unsupported modifier (q) fails LOUD via wordSpec (D-002), not silent.
-    const qm = [_]ast.Expr{ .{ .str = "a b c" }, .{ .num = 1 }, .{ .variable = "pos" }, .{ .variable = "len" }, .{ .str = " " }, .{ .str = "q" } };
+    // q: the delimiter inside the quotes does not split, and the quotes count.
+    const qm = [_]ast.Expr{ .{ .str = "a,\"b,c\",d" }, .{ .num = 2 }, .{ .variable = "pos" }, .{ .variable = "len" }, .{ .str = "," }, .{ .str = "qr" } };
     _ = try x.runStmt(&.{ .call_ = .{ .name = "scan", .args = &qm } });
-    try t.expect(f.diags.hasErrors());
+    try t.expectEqual(@as(f64, 3), f.pdv.get("pos").?.num);
+    try t.expectEqual(@as(f64, 5), f.pdv.get("len").?.num);
+    try t.expect(!f.diags.hasErrors());
 }
 
 test "BUG-callstdizemethod: CALL STDIZE honors METHOD=RANGE and fails LOUD on any unimplemented method" {

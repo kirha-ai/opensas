@@ -350,6 +350,9 @@ const State = struct {
     /// Names already tried via autocall (SASAUTOS) this run — load each file at
     /// most once, matching SAS, and avoid re-reading on every unresolved call.
     autoload_attempted: std.StringHashMapUnmanaged(void) = .empty,
+    /// Names (lowercased) of `%word` references warned as unresolved and left in
+    /// the text, so `residualTrigger` does not take them for deferred ones.
+    unresolved_calls: std.StringHashMapUnmanaged(void) = .empty,
     /// Active `%goto LABEL` target (lowercased): while set, process() drops all
     /// output until it reaches `%LABEL:`, implementing macro-label early-return
     /// (a real date-conversion macro's `%GOTO EXIT` / `%EXIT:`). Cleared at the
@@ -1035,10 +1038,18 @@ pub fn residualTrigger(text: []const u8) ?[]const u8 {
         } else if (text[i] == '%' and i + 1 < text.len and isNameStart(text[i + 1])) {
             var e = i + 1;
             while (e < text.len and isNameChar(text[e])) e += 1;
-            return text[i..e];
+            if (!wasUnresolvedCall(text[i + 1 .. e])) return text[i..e];
+            i = e;
         } else i += 1;
     }
     return null;
+}
+
+fn wasUnresolvedCall(word: []const u8) bool {
+    const sess = g_session orelse return false;
+    var buf: [256]u8 = undefined; // SAS names are at most 32 bytes
+    if (word.len > buf.len) return false;
+    return sess.st.unresolved_calls.contains(std.ascii.lowerString(&buf, word));
 }
 
 /// CLIN-macrounresolvedsilent — macro-trigger names the scanner could NOT
@@ -2297,6 +2308,9 @@ fn applySasautosRaw(st: *State, stmt: []const u8, from: usize, end: *usize) Erro
         n = 1;
     }
     if (!clean or n == 0 or n > max_autocall_dirs) return;
+    // The list outlives `stmt`, which may be a slice of an output buffer that
+    // is freed when it next grows.
+    for (specs[0..n]) |*spec| spec.text = try st.a.dupe(u8, spec.text);
     setAutocallSpecs(specs[0..n]);
 }
 
@@ -2414,8 +2428,9 @@ fn handlePercent(st: *State, src: []const u8, at: usize, out: *std.ArrayList(u8)
 
     // Macro label `%NAME:` (a %goto target, e.g. a date macro's `%EXIT:`) — consume
     // it, emit nothing. On fall-through it is inert; the %goto skip loop in
-    // process() handles the jump target itself.
-    if (word.len > 0 and j < src.len and src[j] == ':') return j + 1;
+    // process() handles the jump target itself. Outside a macro there are no
+    // labels, so `"see %abc: now"` is an unresolved call like any other.
+    if (st.macro_call_depth > 0 and word.len > 0 and j < src.len and src[j] == ':') return j + 1;
     if (eqi(word, "goto")) return handleGoto(st, src, j);
     // A `%mend` inside a "…" literal of a macro body did not end the
     // definition (findBalancedMend skips quotes); run, it is plain text.
@@ -2555,23 +2570,21 @@ fn handlePercent(st: *State, src: []const u8, at: usize, out: *std.ArrayList(u8)
     // `options sasautos=…`), and MAUTOSOURCE must be on (Macro Ref ch.20 p.453
     // search order: session-compiled first, then autocall). Load+compile it,
     // then retry as a normal call. If it stays undefined (no file / bad file),
-    // fall through to the warn-and-skip below.
+    // fall through to the unresolved-call warning below.
     if (g_mautosource and g_sasautos_count > 0 and try tryAutocall(st, word)) {
         return handleCall(st, src, j, word, out);
     }
 
     // Unknown `%word` — an apparent macro invocation with no matching definition.
-    // SAS emits `WARNING: Apparent invocation of macro X not resolved.` and drops
-    // the call so execution continues; emitting the raw `%X` text would instead
-    // hit the lexer as a stray `%` and HALT the program (BUG-undefmacro for the
-    // `(...)` form, BUG-barepctundef for the bare form). Warn and DROP either way
-    // — swallowing a balanced arg list when present. Keyword statements/functions
-    // (%put/%if/%str/…) were all handled above, so this only fires for a real
-    // unresolved macro name.
+    // SAS 9.4 warns and leaves the text where it is: a string, a %LET value or a
+    // %PUT line keeps `%word`, and a `(...)` after it is ordinary text that is
+    // scanned as usual. In program code the compiler then rejects it (the lexer
+    // hands `%word` on as a name). Keyword statements and functions
+    // (%put/%if/%str/…) were all handled above.
     try st.diags.warn(0, "Apparent invocation of macro {s} not resolved.", .{try upperDup(st.a, word)});
-    const ap = skipWs(src, j);
-    if (ap < src.len and src[ap] == '(') return skipBalancedParen(src, ap);
-    return j; // bare %word: drop the token, emit nothing
+    try st.unresolved_calls.put(st.a, try lowerDup(st.a, word), {});
+    try out.appendSlice(st.a, src[at..j]);
+    return j;
 }
 
 /// SASAUTOS autocall: find `<word>.sas` (case-insensitive) in each autocall
@@ -3530,7 +3543,11 @@ fn macroFn(st: *State, src: []const u8, from: usize, out: *std.ArrayList(u8), ki
         if (ni < args.items.len and args.items[ni].len > 0)
             args.items[ni] = std.fmt.allocPrint(st.a, "{d}", .{evalInt(st, args.items[ni]) catch continue}) catch continue;
     }
-    const res = try computeMacroFn(st.a, kind, args.items);
+    // %SCAN with a modifier argument follows the SCAN function's rules.
+    const res = if (kind == .scan and args.items.len >= 4)
+        try sysfuncDispatch(st.a, "scan", args.items, st.diags)
+    else
+        try computeMacroFn(st.a, kind, args.items);
     // The Q-form quotes its RESULT — mask every &/% AND comma, the same rule
     // %QSYSFUNC uses (maskTriggers, not the old maskAmps): now that the args are
     // unmasked above, re-masking only '&' would let a quoted comma escape the Q
@@ -4524,7 +4541,10 @@ fn computeSysfunc(a: std.mem.Allocator, fname: []const u8, args: []const []const
     if (eqi(fname, "lowcase")) return computeMacroFn(a, .lowcase, args);
     if (eqi(fname, "substr")) return computeMacroFn(a, .substr, args);
     if (eqi(fname, "index")) return computeMacroFn(a, .index, args);
-    if (eqi(fname, "scan")) return computeMacroFn(a, .scan, args);
+    if (eqi(fname, "scan")) return if (args.len >= 4)
+        sysfuncDispatch(a, fname, args, diags)
+    else
+        computeMacroFn(a, .scan, args);
     // The argument arrives without its unquoted blanks; a %str-quoted blank
     // counts (SAS: length(%str( ab )) is 4, length(%str( )) of a blank is 1).
     if (eqi(fname, "length")) return std.fmt.allocPrint(a, "{d}", .{@max(s.len, 1)});
@@ -6241,17 +6261,15 @@ test "BUG-parmbuffkeyword: /parmbuff with NO parameter list never validates keyw
     );
 }
 
-test "BUG-undefmacro: unresolved %FOO(args) warns + drops instead of LexError" {
+test "BUG-undefmacro: unresolved %FOO(args) warns and stays as text" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const a = arena.allocator();
     var diags = diag.Diagnostics.init(a);
-    // The undefined call is swallowed (parens balanced) so no stray `%` reaches
-    // the lexer; a defined macro next to it still runs. The name is arbitrary —
-    // what matters is a POSITIONAL + KEYWORD arg list on an UNDEFINED macro,
-    // which is where the parens-balancing swallow used to give up.
+    // SAS 9.4 leaves the undefined call in the text, argument list included; a
+    // defined macro next to it still runs.
     const out = try expand(a, "%macro ok;Z%mend;a %MAKE_TABLE(dm, keep=x) %ok b", &diags);
-    try std.testing.expectEqualStrings("a  Z b", out);
+    try std.testing.expectEqualStrings("a %MAKE_TABLE(dm, keep=x) Z b", out);
     try std.testing.expectEqualStrings(
         "WARNING: Apparent invocation of macro MAKE_TABLE not resolved.\n",
         try diags.render(),
@@ -6266,10 +6284,10 @@ test "MACRO-autocall: unresolved %m(args) loads <name>.sas from SASAUTOS, case-i
     const a = arena.allocator();
     var diags = diag.Diagnostics.init(a);
     // greet.sas (exact case) and SHOUT.sas (macro `shout` in file `SHOUT`) both
-    // resolve via autocall with no %include; an unknown name still warn-skips.
+    // resolve via autocall with no %include; an unknown name still warns.
     const out = try expand(a, "%greet(World) %shout(hi) %NOPE(x)", &diags);
     try std.testing.expectEqualStrings(
-        "data _null_;put \"Hello World\";run; data _null_;put \"[HI]\";run; ",
+        "data _null_;put \"Hello World\";run; data _null_;put \"[HI]\";run; %NOPE(x)",
         out,
     );
     try std.testing.expectEqualStrings(
@@ -6319,10 +6337,10 @@ test "GAP-macrooptfamily: OPTIONS NOMAUTOSOURCE skips the autocall search; MAUTO
     // name can observe the suspension.)
     const out = try session.expand(
         "options sasautos=('tests/autocall') mautosource;" ++
-        "%greet(one) options nomautosource; %shout(two) options mautosource; %shout(three)",
+        "%greet(one) options nomautosource; %shout(two); options mautosource; %shout(three)",
     );
     try std.testing.expect(std.mem.indexOf(u8, out, "Hello one") != null);
-    try std.testing.expect(std.mem.indexOf(u8, out, "[TWO]") == null); // dropped
+    try std.testing.expect(std.mem.indexOf(u8, out, "%shout(two);") != null); // left as text
     try std.testing.expect(std.mem.indexOf(u8, out, "[THREE]") != null);
     try std.testing.expectEqualStrings(
         "WARNING: Apparent invocation of macro SHOUT not resolved.\n",
@@ -6574,7 +6592,7 @@ test "G-ebnf-sweep: macro header /options chain — honoured, inert, loud (GAP-m
     defer arena.deinit();
     const a = arena.allocator();
     var d1 = diag.Diagnostics.init(a);
-    try std.testing.expectEqualStrings("", try expand(a, "%macro m(a) / store des=\"x\";B&a.E%mend;%m(hi)", &d1));
+    try std.testing.expectEqualStrings("%m(hi)", try expand(a, "%macro m(a) / store des=\"x\";B&a.E%mend;%m(hi)", &d1));
     try std.testing.expectEqualStrings("ERROR: The %MACRO option STORE is not supported (opensas keeps macros for the session only — no stored-macro catalog)\n" ++
         "WARNING: Apparent invocation of macro M not resolved.\n", try d1.render());
     var d2 = diag.Diagnostics.init(a);
@@ -6635,9 +6653,8 @@ test "BUG-barepct: %* macro comment skipped; bare %name invokes; undefined bare 
     // A bare %name (no parens) invokes a DEFINED macro with empty/default args.
     try expectExpand("%macro g;GG%mend;a%g;b", "aGG;b");
     try expectExpand("%macro k(x=Z);[&x]%mend;%k;", "[Z];");
-    // An UNDEFINED bare %word warns + DROPS (BUG-barepctundef) — the % must never
-    // reach the lexer. (Was pass-through; that leaked in the full pipeline.)
-    try expectExpand("pre %nope post", "pre  post");
+    // An UNDEFINED bare %word warns and stays as text (SAS 9.4).
+    try expectExpand("pre %nope post", "pre %nope post");
     // An apostrophe inside a "double-quoted" string is a literal char, NOT a
     // single-quote delimiter — it must not desync the scanner and leak a later
     // %if to the lexer (a real log-scanning macro tripped this).

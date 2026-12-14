@@ -1,0 +1,28 @@
+/* A w.d spec keeps d as written: 32.10 has ten decimals, not one. */
+data _null_;
+  x = 175 * 0.45359237;
+  a = strip(put(x, 32.10));
+  b = strip(putn(x, '32.10'));
+  c = strip(put(x, 32.9));
+  d = strip(put(1.5, 12.10));
+  e = put(1.5, 14.10 -l);
+  f = input('1234567890123', 20.10);
+  g = inputn('1234567890123', '20.10');
+  put a= / b= / c= / d=;
+  put e= $quote20. / f= best20. / g= best20.;
+  put x 14.10;
+  put x=14.10;
+run;
+data t;
+  x = 1.5;
+  attrib y format=14.10;
+  y = 2.5;
+  format x 12.10;
+run;
+data _null_;
+  set t;
+  put x= / y=;
+run;
+proc sql;
+  select x format=12.10, put(y, 14.10) as p from t;
+quit;
