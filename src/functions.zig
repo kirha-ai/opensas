@@ -604,7 +604,9 @@ pub fn dispatch(ev: *eval.Evaluator, name: []const u8, args: []const Value) eval
     }
     if (eqi(name, "close")) {
         if (args.len != 1) return badArity(ev, name, "1", args.len);
-        return .{ .num = dsfns.close(toNum(args[0])) };
+        const id = toNum(args[0]);
+        _ = ev.set_links.remove(@bitCast(id));
+        return .{ .num = dsfns.close(id) };
     }
     if (eqi(name, "attrn")) {
         if (args.len != 2) return badArity(ev, name, "2", args.len);
@@ -618,13 +620,16 @@ pub fn dispatch(ev: *eval.Evaluator, name: []const u8, args: []const Value) eval
         if (args.len != 2) return badArity(ev, name, "2", args.len);
         return .{ .num = dsfns.varnum(toNum(args[0]), try toStr(ev, args[1])) };
     }
-    if (eqi(name, "fetch")) {
-        if (args.len < 1) return badArity(ev, name, "1", args.len);
-        return .{ .num = dsfns.fetch(toNum(args[0])) };
-    }
-    if (eqi(name, "fetchobs")) {
-        if (args.len < 2) return badArity(ev, name, "2", args.len);
-        return .{ .num = dsfns.fetchobs(toNum(args[0]), toNum(args[1])) };
+    if (eqi(name, "fetch") or eqi(name, "fetchobs")) {
+        const positional = eqi(name, "fetchobs");
+        if (args.len < 1 or (positional and args.len < 2))
+            return badArity(ev, name, if (positional) "2" else "1", args.len);
+        const id = toNum(args[0]);
+        const rc = if (positional) dsfns.fetchobs(id, toNum(args[1])) else dsfns.fetch(id);
+        if (rc == 0) {
+            if (ev.set_links.get(@bitCast(id))) |links| try dsfns.copyLinked(id, ev.pdv, links);
+        }
+        return .{ .num = rc };
     }
     if (eqi(name, "curobs")) {
         if (args.len != 1) return badArity(ev, name, "1", args.len);

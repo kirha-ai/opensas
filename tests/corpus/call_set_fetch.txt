@@ -1,0 +1,5 @@
+item=Pear units=9
+item=Apple units=7
+item=Pear units=9
+rc=-1 item=Pear
+ITEM=App units=kept

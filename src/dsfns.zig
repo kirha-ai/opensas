@@ -306,6 +306,31 @@ pub fn varnum(dsid: f64, name: []const u8) f64 {
     return if (o.ds.indexOf(name)) |ix| @floatFromInt(ix + 1) else 0;
 }
 
+const Pdv = @import("pdv.zig").Pdv;
+pub const SetLink = struct { col_idx: usize, slot: usize };
+
+/// CALL SET only binds existing DATA step variables of the same name and type.
+/// PDV slots survive growth of the variables array. Do not retain pointers.
+pub fn setLinks(a: std.mem.Allocator, dsid: f64, pdv: *const Pdv) !?[]const SetLink {
+    const o = entry(dsid) orelse return null;
+    var links: std.ArrayList(SetLink) = .empty;
+    for (o.ds.columns.items, 0..) |c, i| {
+        const slot = pdv.indexOf(c.name) orelse continue;
+        const v = pdv.vars.items[slot];
+        if (!v.reserved and v.type == c.type)
+            try links.append(a, .{ .col_idx = i, .slot = slot });
+    }
+    return try links.toOwnedSlice(a);
+}
+
+/// The source dataset outlives the step. Like a SET read, let the PDV
+/// handle character truncation and numeric precision on each store.
+pub fn copyLinked(dsid: f64, pdv: *Pdv, links: []const SetLink) !void {
+    const o = entry(dsid) orelse return;
+    const row = o.row orelse return;
+    for (links) |link| try pdv.setAt(link.slot, row[link.col_idx]);
+}
+
 /// FETCH(dsid): read the next observation into the current row. 0 on success,
 /// -1 at end of file.
 pub fn fetch(dsid: f64) f64 {

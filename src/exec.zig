@@ -6397,6 +6397,18 @@ pub const Executor = struct {
             };
             c.args = resolved;
         }
+        if (eqi(c.name, "set")) {
+            if (c.args.len != 1) return self.diags.fail(error.ExecError, 0, "CALL SET requires one data set id.", .{});
+            const id = toF64(try self.ev.eval(&c.args[0]));
+            const key: u64 = @bitCast(id);
+            const alloc = self.ev.state_arena orelse self.ev.arena;
+            if (!self.ev.set_links.contains(key)) {
+                const links = try dsfns.setLinks(alloc, id, self.pdv) orelse
+                    return self.diags.fail(error.ExecError, 0, "CALL SET requires an open data set.", .{});
+                try self.ev.set_links.put(alloc, key, links);
+            }
+            return;
+        }
         if (std.ascii.eqlIgnoreCase(c.name, "missing")) {
             for (c.args) |*argp| switch (argp.*) {
                 // STAT-NAMERANGE-001: `call missing(of x--y);` (SAS 9.4: x a y
