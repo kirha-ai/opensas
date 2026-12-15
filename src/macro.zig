@@ -5093,6 +5093,12 @@ fn branchUnit(src: []const u8, start: usize) Branch {
             while (after < src.len and src[after] != ';') after += 1;
             if (after < src.len) after += 1;
         }
+        // GH#102: only a plain %do; is a wrapper. Pass an entire loop to
+        // handleDo, including its header and matching %end; otherwise a
+        // taken %THEN or %ELSE executes its body unconditionally once.
+        const header = skipWs(src, start + "%do".len);
+        if (header < src.len and src[header] != ';')
+            return .{ .cs = start, .ce = after, .after = after };
         return .{ .cs = k, .ce = end_at, .after = after };
     }
     // BUG-macroelseifchain: an `%if`-headed branch is itself a full conditional
@@ -8895,4 +8901,15 @@ test "GAP-sysccmacro: &SYSCC is 1012 after a macro ERROR, 4 after a WARNING, nev
     try std.testing.expectEqualStrings("A0;B4;C1012;D0;E5;", try expand(a,
         "A&syscc;%put &nosuch;B&syscc;%let x=%eval(a+1);C&syscc;%let syscc=0;D&syscc;" ++
         "%let syscc=5;%put &nosuch2;E&syscc;", &d1));
+}
+
+test "GH#102: conditional branches preserve loop headers and skip untaken loops" {
+    const before = "%macro demo;%local i j;%let i=0;";
+    const after = "%let i=%eval(&i+1);%end;[&i]%mend;%demo";
+    try expectExpand(before ++ "%if 1 %then %do %while(&i < 3);" ++ after, "[3]");
+    try expectExpand(before ++ "%if 1 %then %do %while(&i < 0);" ++ after, "[0]");
+    try expectExpand(before ++ "%if 0 %then %do %while(&i < 3);" ++ after, "[0]");
+    try expectExpand(before ++ "%if 0 %then %let i=9;%else %do %until(&i=3);" ++ after, "[3]");
+    try expectExpand(before ++ "%if 1 %then %do j=1 %to 3;" ++ after, "[3]");
+    try expectExpand(before ++ "%if 1 %then %do %while(&i < 2);%let i=%eval(&i+1);%end;%else %let i=9;[&i]%mend;%demo", "[2]");
 }
