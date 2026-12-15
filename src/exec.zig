@@ -2268,7 +2268,10 @@ pub const Executor = struct {
                 if (decl.type == .char and decl.special == null) {
                     try self.defineCharArrayMembers(decl);
                 } else for (decl.elements) |e| {
-                    _ = try self.pdv.declare(e, decl.type);
+                    const existing = if (self.pdv.indexOf(e)) |id| !self.pdv.vars.items[id].reserved else false;
+                    const id = try self.pdv.declare(e, decl.type);
+                    if (!existing and decl.num_len >= 3 and decl.num_len < 8)
+                        self.pdv.vars.items[id].numlen = decl.num_len;
                 }
             },
             // QA tick377 F2: a POINT= lookup's columns are first-mentioned at the

@@ -1902,12 +1902,11 @@ pub const Parser = struct {
             dim *= d.size;
         };
 
-        // optional `$ [len]` — a character array (its members are char, optionally
-        // of a declared length).
+        // GH#103: both numeric and character arrays allow an element
+        // length before the member list. Use LENGTH's validation rules.
         const is_char = self.p.eat(.dollar);
-        var char_len: usize = 0;
-        if (is_char and self.p.check(.number))
-            char_len = std.fmt.parseInt(usize, self.p.advance().text, 10) catch 0;
+        const width = self.lengthNumber();
+        try self.checkDeclLen(is_char, width, name, dim_line);
 
         var elems: std.ArrayList([]const u8) = .empty;
         var temporary = false;
@@ -2019,7 +2018,7 @@ pub const Parser = struct {
             if (k >= elements.len) break;
             try self.explicit_init_vars.append(self.p.arena, elements[k]);
         }
-        return .{ .array = .{ .name = name, .elements = elements, .inits = inits_ow, .temporary = temporary, .type = if (is_char) .char else .num, .char_len = char_len, .special = special, .range = range_spec } };
+        return .{ .array = .{ .name = name, .elements = elements, .inits = inits_ow, .temporary = temporary, .type = if (is_char) .char else .num, .char_len = if (is_char) width orelse 0 else 0, .num_len = if (is_char) 0 else width orelse 0, .special = special, .range = range_spec } };
     }
 
     fn parsePut(self: *Parser) Error!ast.Stmt {
@@ -3744,12 +3743,13 @@ fn scanStarDims(a: std.mem.Allocator, toks: []const Token, brace: usize) Error!?
     return .{ .dims = list.items, .after = j + 1 };
 }
 
-/// Skip an optional `$ [len]` after an array dimension to reach the member list.
+/// Mirror parseArray's optional type marker and length in the array pre-scan.
 fn memberStart(toks: []const Token, at: usize) usize {
     var j = at;
-    if (j < toks.len and toks[j].tag == .dollar) {
+    if (j < toks.len and toks[j].tag == .dollar) j += 1;
+    if (j < toks.len and toks[j].tag == .number) {
         j += 1;
-        if (j < toks.len and toks[j].tag == .number) j += 1;
+        while (j < toks.len and toks[j].tag == .dot) j += 1;
     }
     return j;
 }
@@ -6002,4 +6002,17 @@ test "STAT-NAMERANGE-001: name range lists outside OF/KEEP/DROP fail loud; arith
     const k = try prog(a, &d, "keep a--y q;");
     try testing.expectEqualStrings("\x03a\x00y\x00all", k[0].keep[0]);
     try testing.expectEqualStrings("q", k[0].keep[1]);
+}
+
+test "GH#103: numeric array widths accept named and generated members, reject bad lengths" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var diags = diag.Diagnostics.init(a);
+    _ = try prog(a, &diags, "array a{2} 8 x y; a{2}=42; array b{2,2} 4 b1-b4; array c{2} 3; array d{2} $ 8 u v;");
+    try testing.expect(!diags.hasErrors());
+    for ([_][]const u8{ "array a{2} 9 x y;", "array a{2} 1 x y;" }) |source| {
+        var bad = diag.Diagnostics.init(a);
+        try testing.expectError(error.ParseError, prog(a, &bad, source));
+    }
 }
