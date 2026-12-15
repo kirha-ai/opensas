@@ -10744,6 +10744,7 @@ pub fn runTabulate(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) di
     if (atTag(toks, i, .semicolon)) i += 1;
 
     var classes: std.ArrayList([]const u8) = .empty; // CLASS vars — tell a class column from an analysis one
+    var analysis_vars: std.ArrayList([]const u8) = .empty;
     var miss_classes: std.ArrayList([]const u8) = .empty; // class vars with `/ missing` — keep their missing level (BUG-tabulatemed)
     var class_orders: std.ArrayList(ClassOrder) = .empty; // per-class `/ order=` overrides (BUG-tabulatemed)
     var specs: std.ArrayList(TabSpec) = .empty; // one spec per TABLE statement — each renders its own table (BUG-tabulatemed)
@@ -10828,7 +10829,12 @@ pub fn runTabulate(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) di
             while (i < toks.len and toks[i].tag != .semicolon) : (i += 1) {
                 if (toks[i].tag == .name) freq_var = toks[i].text;
             }
-        } else i += 1; // var list informs nothing the TABLE stmt doesn't
+        } else if (tkKw(toks[i], "var")) {
+            i += 1;
+            while (i < toks.len and toks[i].tag != .semicolon) : (i += 1) {
+                if (toks[i].tag == .name) try appendVarListName(arena, toks, &i, &analysis_vars);
+            }
+        } else i += 1;
         if (atTag(toks, i, .semicolon)) i += 1;
     }
 
@@ -10872,6 +10878,28 @@ pub fn runTabulate(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) di
     // Validate every TABLE's row var up front — the same errors, in the same
     // order, as the old single-table path, never after a printed BY line.
     for (specs.items) |*spec| {
+        // y*pctsum<x> divides by the sum of x over the same cell. Resolve
+        // VAR names once, leaving CLASS and ALL subtotal clauses alone.
+        for (spec.blocks.items) |*b| {
+            var ids: ?[]?usize = null;
+            for (b.denoms.items, 0..) |dn, si| {
+                const d = dn orelse continue;
+                if (eqi(d, "all") or eqi(d, spec.row_var orelse "") or eqi(d, spec.col_class orelse "")) continue;
+                // Reject invalid denominators before allocating a value grid.
+                // A failed cell must never leave uninitialized values to print.
+                if (b.variable == null or !eqi(b.stats.items[si], "pctsum") or
+                    nameOrPrefixListed(classes.items, d) or !nameOrPrefixListed(analysis_vars.items, d))
+                    return unsupported(try std.fmt.allocPrint(arena, "PROC TABULATE: PCTN/PCTSUM denominator '{s}' is not a class in this crossing or a valid analysis variable", .{d}));
+                const col = ds.indexOf(d) orelse return unsupported("PROC TABULATE: PCTSUM analysis variable not found");
+                if (ds.columns.items[col].type != .num) return unsupported("PROC TABULATE: PCTSUM denominator must be numeric");
+                if (ids == null) {
+                    ids = try arena.alloc(?usize, b.denoms.items.len);
+                    @memset(ids.?, null);
+                }
+                ids.?[si] = col;
+            }
+            if (ids) |indices| b.analysis_denoms = indices;
+        }
         // GAP-tabulateforms #8: an ALL-only row dimension (`table all, v*sum`)
         // is documented (p.2547: two dimensions → rows, columns; ALL is a
         // dimension element) — one grand-total row. Anything else row-less
@@ -11007,7 +11035,7 @@ fn runTabulateSingle(arena: std.mem.Allocator, out: *std.ArrayList(u8), ds: *Dat
     var vals: std.ArrayList([]f64) = .empty;
     for (groups.items) |g| {
         const rowv = try arena.alloc(f64, ncols);
-        try tabSingleVals(arena, blocks, bidx, grands, rname, g.items, ds.rows.items.len, rowv);
+        try tabSingleVals(blocks, bidx, grands, rname, g.items, ds.rows.items.len, rowv);
         try vals.append(arena, rowv);
     }
 
@@ -11046,7 +11074,7 @@ fn runTabulateSingle(arena: std.mem.Allocator, out: *std.ArrayList(u8), ds: *Dat
     if (row_all and ridx != null) {
         try keys.append(arena, all_text);
         const rowv = try arena.alloc(f64, ncols);
-        try tabSingleVals(arena, blocks, bidx, grands, rname, ds.rows.items, ds.rows.items.len, rowv);
+        try tabSingleVals(blocks, bidx, grands, rname, ds.rows.items, ds.rows.items.len, rowv);
         try vals.append(arena, rowv);
     }
 
@@ -11135,17 +11163,19 @@ fn runTabulateSingle(arena: std.mem.Allocator, out: *std.ArrayList(u8), ds: *Dat
 /// Stats, the default pctn/pctsum denominator. A var-less block (a bare `all`
 /// subtotal — default N, p.2547) takes the frequency path and never reads an
 /// analysis column.
-fn tabSingleVals(arena: std.mem.Allocator, blocks: []const TabBlock, bidx: []const ?usize, grands: []const Stats, rname: ?[]const u8, rows: []const []const Value, total_rows: usize, rowv: []f64) diag.Error!void {
+fn tabSingleVals(blocks: []const TabBlock, bidx: []const ?usize, grands: []const Stats, rname: ?[]const u8, rows: []const []const Value, total_rows: usize, rowv: []f64) diag.Error!void {
     var f: usize = 0;
     for (blocks, 0..) |b, bi| {
         if (bidx[bi]) |ai| {
             const s = computeStats(rows, ai, null);
             for (b.stats.items, 0..) |kw, si| {
                 const dn: ?[]const u8 = if (si < b.denoms.items.len) b.denoms.items[si] else null;
-                // an ALL-only row dimension (#8) has no row var a `<rowvar>`
-                // clause could name — tabBasis1's "" never matches, so such a
-                // clause hits its loud arm, exactly like a bogus denominator.
-                const basis = (try tabBasis1(arena, dn, rname orelse "", s, grands[bi])) orelse return;
+                const basis = if (b.analysisDenom(si)) |di|
+                    computeStats(rows, di, null)
+                else if (dn != null and eqi(dn.?, rname orelse ""))
+                    s
+                else
+                    grands[bi];
                 rowv[f] = tabCellValue(kw, s, basis, rows.len) orelse return unsupported("PROC TABULATE: unknown statistic");
                 f += 1;
             }
@@ -11326,12 +11356,10 @@ fn runTabulateCross(arena: std.mem.Allocator, out: *std.ArrayList(u8), ds: *Data
     var col_lists: ?[]std.ArrayList([]const Value) = null;
     var row_basis: ?[]?Stats = null;
     var col_basis: ?[]?Stats = null;
-    for (blocks) |b| for (b.denoms.items) |dn| {
+    for (blocks) |b| for (b.denoms.items, 0..) |dn, si| {
+        if (b.analysisDenom(si) != null) continue;
         const d = dn orelse continue;
-        if (!eqi(d, "all") and !eqi(d, rname_s) and !eqi(d, ccname)) {
-            unsupported(try std.fmt.allocPrint(arena, "PROC TABULATE: PCTN/PCTSUM denominator '{s}' is not a class variable in this TABLE's crossing", .{d}));
-            return;
-        }
+        if (eqi(d, "all")) continue;
         if (row_lists == null) {
             row_lists = try arena.alloc(std.ArrayList([]const Value), nr);
             col_lists = try arena.alloc(std.ArrayList([]const Value), nc);
@@ -11360,7 +11388,9 @@ fn runTabulateCross(arena: std.mem.Allocator, out: *std.ArrayList(u8), ds: *Data
                 const s = computeStats(match, ai, null);
                 for (stat_kws, 0..) |kw, si| {
                     var basis = grand; // no clause / `<all>` → grand-total denominator
-                    if ((if (si < xb.denoms.items.len) xb.denoms.items[si] else null)) |d| {
+                    if (xb.analysisDenom(si)) |di| {
+                        basis = computeStats(match, di, null);
+                    } else if ((if (si < xb.denoms.items.len) xb.denoms.items[si] else null)) |d| {
                         if (eqi(d, rname_s)) {
                             if (row_basis.?[ri] == null) row_basis.?[ri] = computeStats(row_lists.?[ri].items, ai, null);
                             basis = row_basis.?[ri].?;
@@ -11388,7 +11418,9 @@ fn runTabulateCross(arena: std.mem.Allocator, out: *std.ArrayList(u8), ds: *Data
                 const s = computeStats(match, ai, null);
                 for (ab.stats.items, 0..) |kw, si| {
                     var basis = grand_all;
-                    if ((if (si < ab.denoms.items.len) ab.denoms.items[si] else null)) |d| {
+                    if (ab.analysisDenom(si)) |di| {
+                        basis = computeStats(match, di, null);
+                    } else if ((if (si < ab.denoms.items.len) ab.denoms.items[si] else null)) |d| {
                         if (eqi(d, rname_s)) {
                             basis = computeStats(row_lists.?[ri].items, ai, null); // one column: no basis cache needed
                         } else if (eqi(d, ccname)) {
@@ -11546,7 +11578,12 @@ const TabBlock = struct {
     variable: ?[]const u8 = null,
     stats: std.ArrayList([]const u8) = .empty,
     denoms: std.ArrayList(?[]const u8) = .empty, // parallel to stats
+    analysis_denoms: []const ?usize = &.{},
     is_all: bool = false,
+
+    fn analysisDenom(self: TabBlock, si: usize) ?usize {
+        return if (si < self.analysis_denoms.len) self.analysis_denoms[si] else null;
+    }
 };
 
 /// One parsed TABLE statement: row var (+ALL), optional column class (2-way
@@ -11979,20 +12016,7 @@ fn tabCellValue(kw: []const u8, s: Stats, grand: Stats, obs: usize) ?f64 {
         return statValue(sk, s);
     }
     if (eqi(kw, "pctn")) return 100.0 * @as(f64, @floatFromInt(s.n)) / @as(f64, @floatFromInt(grand.n));
-    if (eqi(kw, "pctsum")) return 100.0 * s.sum / grand.sum;
-    return null;
-}
-
-/// GAP-tabdenom denominator basis for a PCTN/PCTSUM `<dim>` cell in the 1-way
-/// table: no clause or `<all>` = the grand total (default); `<rowvar>` holds the
-/// row class fixed, i.e. the cell's own group (SAS: the percent is then 100).
-/// Any other name is not a dimension of this TABLE's crossing → fail loud,
-/// null (never the old "unknown statistic 'grp'").
-fn tabBasis1(arena: std.mem.Allocator, dn: ?[]const u8, rname: []const u8, s: Stats, grand: Stats) !?Stats {
-    const d = dn orelse return grand;
-    if (eqi(d, "all")) return grand;
-    if (eqi(d, rname)) return s;
-    unsupported(try std.fmt.allocPrint(arena, "PROC TABULATE: PCTN/PCTSUM denominator '{s}' is not a class variable in this TABLE's crossing", .{d}));
+    if (eqi(kw, "pctsum")) return if (grand.sum == 0) std.math.nan(f64) else 100.0 * s.sum / grand.sum;
     return null;
 }
 
@@ -17975,15 +17999,22 @@ test "proc tabulate: PCTN/PCTSUM <denominator> definitions (GAP-tabdenom)" {
         try runTabulate(.{ .arena = a, .lib = &lib, .diags = &diags }, &out, toks);
         try t.expect(std.mem.indexOf(u8, out.items, "100") != null);
     }
-    // a denominator outside the TABLE crossing fails loud, NAMING the
+    // An analysis variable can serve as its own denominator.
+    {
+        var out: std.ArrayList(u8) = .empty;
+        const toks = try lex.tokenize(a, "proc tabulate data=d; class reg prod; var amt; table reg, prod*amt*pctsum<amt>; run;", &diags);
+        try runTabulate(.{ .arena = a, .lib = &lib, .diags = &diags }, &out, toks);
+        try t.expectEqual(@as(usize, 4), std.mem.count(u8, out.items, "100"));
+    }
+    // An undeclared denominator fails loud, NAMING the
     // PCTN/PCTSUM denominator — never the old bogus "unknown statistic 'grp'".
     {
         g_test_last_unsup = "";
         defer diag.resetGap();
         var out: std.ArrayList(u8) = .empty;
-        const toks = try lex.tokenize(a, "proc tabulate data=d; class reg prod; var amt; table reg, prod*amt*pctsum<amt>; run;", &diags);
+        const toks = try lex.tokenize(a, "proc tabulate data=d; class reg prod; var amt; table reg, prod*amt*pctsum<unknownvar>; run;", &diags);
         try runTabulate(.{ .arena = a, .lib = &lib, .diags = &diags }, &out, toks);
-        try t.expect(std.mem.indexOf(u8, g_test_last_unsup, "PCTN/PCTSUM denominator 'amt'") != null);
+        try t.expect(std.mem.indexOf(u8, g_test_last_unsup, "PCTN/PCTSUM denominator 'unknownvar'") != null);
         try t.expect(std.mem.indexOf(u8, g_test_last_unsup, "unknown statistic") == null);
         try t.expectEqual(@as(usize, 0), out.items.len); // nothing rendered past the gap
     }
