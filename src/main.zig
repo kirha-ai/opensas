@@ -237,7 +237,15 @@ pub fn interpret(a: std.mem.Allocator, out: *std.ArrayList(u8), diags: *sas.diag
     // on runtime macro timing, so this side-effect-free pass is safe and avoids
     // double-loading per chunk.
     var junk = sas.diag.Diagnostics.init(a);
-    const setup_expanded = sas.macro.expand(a, src, &junk) catch "";
+    // GH#104: this speculative expansion precedes PROC FORMAT. Its format
+    // lookups must not print to stderr or set the run's format error flag.
+    // Restore error handling before any real step or macro is evaluated.
+    const setup_expanded = setup: {
+        const saved = sas.format.nofmterr();
+        sas.format.setNoFmtErr(true);
+        defer sas.format.setNoFmtErr(saved);
+        break :setup sas.macro.expand(a, src, &junk) catch "";
+    };
     // GH#17 ISS-macrolinemap: if the macro processor transformed the source at all,
     // every line the run reports is a POST-EXPANSION offset (macro bodies/%do add
     // newlines the source never had), so diag marks those positions `(expanded Lnn)`
@@ -10574,4 +10582,21 @@ test "BUG-opencodeinvalid: an invalid open-code statement is reported before a l
     try std.testing.expect(err_at < put_at);
     // A %PUT inside an open DATA step still waits for the step boundary.
     try expectRun("title 'T';\n%put B;\ndata _null_; x=1; %put mid; put x=; run;\n", "x=1\n");
+}
+
+test "GH#104: speculative macro expansion cannot report missing user formats" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    defer resetRcSignals();
+    var out: std.ArrayList(u8) = .empty;
+    var log: []const u8 = "";
+    const source =
+        \\proc format; value $fruit 'A'='Apple'; value numfruit 1='Pear'; run;
+        \\%put LABEL=%sysfunc(putc(A,$fruit.));
+        \\%put NUMBER=%sysfunc(putn(1,numfruit.));
+    ;
+    try std.testing.expectEqual(@as(u8, 0), try rcOf(arena.allocator(), &out, source, &log));
+    try std.testing.expect(std.mem.indexOf(u8, log, "LABEL=Apple") != null);
+    try std.testing.expect(std.mem.indexOf(u8, log, "NUMBER=Pear") != null);
+    try std.testing.expectEqual(@as(u8, 1), try rcOf(arena.allocator(), &out, "%put %sysfunc(putc(A,$unknownfruit.));", &log));
 }
