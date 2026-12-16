@@ -10600,3 +10600,41 @@ test "GH#104: speculative macro expansion cannot report missing user formats" {
     try std.testing.expect(std.mem.indexOf(u8, log, "NUMBER=Pear") != null);
     try std.testing.expectEqual(@as(u8, 1), try rcOf(arena.allocator(), &out, "%put %sysfunc(putc(A,$unknownfruit.));", &log));
 }
+
+test "GH#102: comments after %do preserve branch boundaries and loop headers" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    defer resetRcSignals();
+    var out: std.ArrayList(u8) = .empty;
+    var log: []const u8 = "";
+    const source =
+        \\%macro demo;
+        \\  %local i; %let i=0;
+        \\  %if 1 %then %do /* note */ ; %let i=5; %end; %else %let i=7;
+        \\  %put THEN=&i;
+        \\  %if 0 %then %do /* skip; */ ; %let i=9; %end;
+        \\  %else %do /* one; */ /* two */ ; %let i=2; %end;
+        \\  %put ELSE=&i;
+        \\  %if 1 %then %do /* loop */ %while(&i<5); %let i=%eval(&i+1); %end;
+        \\  %put LOOP=&i;
+        \\  %if 1 %then %do;
+        \\    %if 1 %then %do /* avoid %end; */ ; %put INNER; %end;
+        \\    /* %do; */ %put OUTER;
+        \\  %end;
+        \\  %if 1 %then %do;
+        \\    %* Avoid %end here;
+        \\    %* Ignore "quoted ;" and %do here;
+        \\    %put TAKEN;
+        \\  %end;
+        \\  %else %put WRONG;
+        \\  %put FINISHED;
+        \\%mend;
+        \\%demo
+    ;
+    // The regression printed the right first value AND leaked a stray %END.
+    try std.testing.expectEqual(@as(u8, 0), try rcOf(arena.allocator(), &out, source, &log));
+    for ([_][]const u8{ "THEN=5", "ELSE=2", "LOOP=5", "INNER", "OUTER", "TAKEN", "FINISHED" }) |line|
+        try std.testing.expect(std.mem.indexOf(u8, log, line) != null);
+    try std.testing.expect(std.mem.indexOf(u8, log, "WRONG") == null);
+    try std.testing.expect(std.mem.indexOf(u8, log, "WARNING:") == null);
+}
