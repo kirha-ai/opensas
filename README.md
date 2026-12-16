@@ -2,7 +2,7 @@
 
 # OpenSAS
 
-**An open-source interpreter for the SAS® 9.4 language.**<br>
+**Open-source interpreter for the SAS® 9.4 language**<br>
 A standalone binary that runs SAS everywhere for you or your coding agents.
 
 
@@ -21,15 +21,13 @@ A standalone binary that runs SAS everywhere for you or your coding agents.
 
 <br>
 
- The OpenSAS community, although currently focused on the mandatory subset of SAS used in clinical trials, is always keeping an eye on expanding its feature support to achieve full compatibility with other industry use cases.
+The OpenSAS community, although currently focused on the subset of SAS functionality used to produce regulatory submissions for clinical trials, aims to progressively expand its SAS 9.4 compatibility to support a broader range of industry use cases.
 
-It reads and writes `.sas7bdat` and `.xpt` files and runs the DATA
-step, the macro language, PROC SQL and the reporting and data-management PROCs.
-Built on production clinical-trial (CDISC) pipelines.
+OpenSAS is built on production clinical-trial CDISC pipelines with the following goals:
 
-- **Audit compliant.** Zero-dependency static binary that runs ubiquitously across Linux, macOS, Windows, WebAssembly.
-- **Checked against SAS® 9.4.** OpenSAS output datasets have been diffed against official runtime output. For what it supports, the bytes match.
-- **Fails loud.** Unsupported language feature stops with a dedicated error code (2) and line number so you or your agent can differentiate from programming error (1). Zero false positives.
+- **Audit compliant.** Zero-dependency static binary that runs ubiquitously across Linux, macOS, Windows, and your web browser.
+- **Byte-for-byte equivalence with SAS® 9.4.** OpenSAS is continuously diffed against SAS 9.4 by the community.
+- **Zero false positives.** Unsupported language feature stops with a dedicated error code (2) to differentiate from programming error (1).
 
 ## Quick start
 
@@ -37,7 +35,7 @@ Grab a binary from the [releases page](https://github.com/kirha-ai/opensas/relea
 (Linux arm64 and x86_64, Windows x86_64, macOS arm64), or build it with Zig 0.16.0:
 
 ```sh
-git clone https://github.com/kirha-ai/opensas && cd OpenSAS
+git clone https://github.com/kirha-ai/opensas && cd opensas
 zig build -Doptimize=ReleaseFast        # binary at zig-out/bin/opensas
 ```
 
@@ -72,29 +70,51 @@ S002      WEEK4        135      88   103.7
 S002      BASELINE     142      91     108
 ```
 
-`opensas --sasautos ./macros program.sas` adds an autocall macro library. A
-`libname` points to a directory; members resolve as `.sas7bdat`, `.xpt` or
-`.csv`, and datasets the program writes land there in the same formats.
-For native UNIVARIATE distribution plots, `opensas --graphics-dir figures program.sas`
-writes numbered SVG files and reports their paths in the log. HISTOGRAM, CDF
-(CDFPLOT), PPPLOT, QQPLOT and PROBPLOT support this output. Histograms show
-observed bins, requested fitted densities and kernel estimates. QQPLOT supports
-an opposite percentile axis with PCTLAXIS and grid lines. HREF/VREF accepts
-values and TO/BY ranges on distribution plot axes, including percentiles on
-probability plots. INSET displays
-sample summaries and fitted parameters. CLASS levels share axes in a single
-figure for each BY group, variable and requested curve. ODS GRAPHICS OFF
-suppresses new figures. With ODS GRAPHICS ON, LISTING GPATH supplies the
-directory and defaults to the current directory. A CLI directory takes precedence.
-Existing files are preserved. PROC CORR produces scatter plots, confidence or
-prediction ellipses, partial residual plots and scatter matrices through the same
-directory. PLOTS=NONE and the PLOTS(MAXPOINTS=) cutoff suppress CORR output.
-PROC FREQ draws frequency, cumulative frequency, relative deviation, mosaic and
-agreement plots from its ordered, weighted tables. PLOTS(ONLY)= limits the graphs
-to the requested kinds.
+### Macros and libraries
+
+`opensas --sasautos ./macros program.sas` adds an
+autocall macro library. A `libname` points to a directory: members are read
+from `.sas7bdat`, `.xpt` or `.csv` files, and datasets the program writes are
+saved there in the same formats.
 
 [`tests/programs/dm`](tests/programs/dm) is a complete example: a raw
 demographics dataset mapped to the SDTM DM domain, with the expected output.
+
+### Graphics
+
+`opensas --graphics-dir figures program.sas` writes each plot as a numbered SVG
+file and logs its path.
+
+- **Where files go.** `--graphics-dir` wins. Otherwise, under `ODS GRAPHICS ON`,
+  `ODS LISTING GPATH=` sets the directory, and the default is the current one.
+  Existing files are never overwritten.
+- **Turning plots off.** `ODS GRAPHICS OFF` stops new figures from
+  UNIVARIATE, CORR and FREQ. SGSCATTER always draws, as in SAS.
+
+| Procedure | Plots |
+|---|---|
+| UNIVARIATE | HISTOGRAM (bins, fitted densities, kernel estimates), CDFPLOT, PPPLOT, QQPLOT, PROBPLOT |
+| CORR | Scatter plots, confidence and prediction ellipses, partial residual plots, scatter matrices |
+| FREQ | Frequency, cumulative frequency, relative deviation, mosaic and agreement plots |
+| SGSCATTER | One scatter plot per `PLOT y*x` request |
+
+UNIVARIATE plots also support `HREF=`/`VREF=` reference lines (values or
+`TO`/`BY` ranges, percentiles on probability plots), `INSET` boxes with sample
+statistics and fitted parameters, and QQPLOT's `PCTLAXIS` percentile axis and
+grid lines. `CLASS` levels share one figure with common axes for each BY group,
+variable and curve. In CORR, `PLOTS=NONE` and `PLOTS(MAXPOINTS=)` suppress
+output; in FREQ, `PLOTS(ONLY)=` keeps only the requested plots.
+
+For example, this program produces the plot below:
+
+```sas
+title 'Fisher Iris: Petal Length vs. Petal Width';
+proc sgscatter data=sashelp.iris;
+  plot PetalLength*PetalWidth;
+run;
+```
+
+<img src="docs/sgscatter.svg" alt="PROC SGSCATTER scatter plot of petal length against petal width, rendered by OpenSAS" width="720">
 
 ### Exit codes
 
@@ -123,9 +143,9 @@ make wasm                        # builds web/opensas.wasm
 python3 -m http.server -d web    # open http://localhost:8000
 ```
 
-## How it is verified
+## Don't Trust, Verify
 
-Three suites run in CI on every push and before every release.
+Three test suites run in CI on every push and before every release.
 
 - **Unit tests.** `zig build test` runs 3,399 tests across four Zig test suites.
 - **Conformance corpus.** `zig build corpus` runs the 3,806 SAS programs directly under `tests/corpus/`, including 238 statistical cases verified against SAS 9.4 M9. [Corpus fixtures](tests/corpus)
