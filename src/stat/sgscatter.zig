@@ -99,12 +99,48 @@ pub fn render(a: A, d: *diag.Diagnostics, spec: Spec, title: ?[]const u8) diag.E
         n += 1;
     }
     if (n == 0) return d.fail(error.ExecError, 0, "PROC SGSCATTER: no complete numeric pairs", .{});
-    const b = svg.Bounds{ .x = xr.padded(), .y = yr.padded(), .top = 65, .bottom = 390 };
+    const ax = Axis.of(xr);
+    const ay = Axis.of(yr);
+    const b = svg.Bounds{ .x = ax.view(), .y = ay.view(), .top = 65, .bottom = 390 };
     for ([_]svg.Range{ b.x, b.y }) |r| if (!std.math.isFinite(r.lo) or !std.math.isFinite(r.hi) or !std.math.isFinite(r.hi - r.lo) or !(r.hi > r.lo)) return d.fail(error.ExecError, 0, "PROC SGSCATTER: axis range is not representable", .{});
-    return draw(a, spec, title, b, n) catch return error.OutOfMemory;
+    return draw(a, spec, title, b, ax, ay, n) catch return error.OutOfMemory;
 }
 
-fn draw(a: A, spec: Spec, title: ?[]const u8, b: svg.Bounds, n: usize) ![]const u8 {
+/// Round-valued axis like SAS ODS Graphics: ticks at multiples of a 1/2/2.5/5
+/// x 10^k step covering the data, and a small offset so points at the extremes
+/// do not sit on the frame (BUG-sgscatterticks: the 5% padded range used to be
+/// cut in five, labelling the iris axes -0.2, 5.08, ... 26.2).
+/// ponytail: SAS's THRESHOLDMIN/MAX rule (extend to the next tick only when
+/// the data come within 30% of it) is not modelled; the axis always extends.
+const Axis = struct {
+    lo: f64,
+    hi: f64,
+    step: f64,
+    fn of(r: svg.Range) Axis {
+        // A constant variable gets the padded +-5% (at least +-1) window.
+        const data = if (r.hi > r.lo) r else r.padded();
+        const span = data.hi - data.lo;
+        if (!std.math.isFinite(span) or !(span > 0)) return .{ .lo = data.lo, .hi = data.hi, .step = span };
+        const rough = span / 6;
+        const magnitude = std.math.pow(f64, 10, @floor(std.math.log10(rough)));
+        const relative = rough / magnitude;
+        const step = magnitude * @as(f64, if (relative <= 1) 1 else if (relative <= 2) 2 else if (relative <= 2.5) 2.5 else if (relative <= 5) 5 else 10);
+        return .{ .lo = @floor(data.lo / step) * step, .hi = @ceil(data.hi / step) * step, .step = step };
+    }
+    fn view(x: Axis) svg.Range {
+        const offset = (x.hi - x.lo) * 0.02;
+        return .{ .lo = x.lo - offset, .hi = x.hi + offset };
+    }
+    fn count(x: Axis) usize {
+        return @intFromFloat(@round((x.hi - x.lo) / x.step) + 1);
+    }
+    fn at(x: Axis, i: usize) f64 {
+        // Snap to the step grid so labels read 0.3, not 0.30000000000000004.
+        return @round((x.lo + @as(f64, @floatFromInt(i)) * x.step) / x.step) * x.step;
+    }
+};
+
+fn draw(a: A, spec: Spec, title: ?[]const u8, b: svg.Bounds, ax: Axis, ay: Axis, n: usize) ![]const u8 {
     var out: std.Io.Writer.Allocating = .init(a);
     errdefer out.deinit();
     const w = &out.writer;
@@ -115,11 +151,8 @@ fn draw(a: A, spec: Spec, title: ?[]const u8, b: svg.Bounds, n: usize) ![]const 
     try w.writeAll("<style>text{font:13px system-ui,sans-serif;fill:#263445}.heading{font-size:19px;font-weight:600}.axes path{stroke:#738295;fill:none}.point{fill:white;stroke:#245c92;stroke-width:1.5}</style><rect width=\"720\" height=\"470\" fill=\"white\"/><text class=\"heading\" x=\"360\" y=\"32\" text-anchor=\"middle\">");
     try svg.escaped(w, heading);
     try w.print("</text><g class=\"axes\"><path d=\"M{d} {d}V{d}H{d}\"/>", .{ svg.Bounds.left, b.top, b.bottom, svg.Bounds.right });
-    for (0..6) |i| {
-        const fraction = @as(f64, @floatFromInt(i)) / 5;
-        try svg.tick(a, w, b, true, b.x.at(fraction), b.x.at(fraction));
-        try svg.tick(a, w, b, false, b.y.at(fraction), b.y.at(fraction));
-    }
+    for (0..ax.count()) |i| try svg.tick(a, w, b, true, ax.at(i), ax.at(i));
+    for (0..ay.count()) |i| try svg.tick(a, w, b, false, ay.at(i), ay.at(i));
     try w.writeAll("</g><text class=\"axis-x\" x=\"374\" y=\"447\" text-anchor=\"middle\">");
     try svg.escaped(w, spec.ds.columns.items[spec.x].label orelse spec.ds.columns.items[spec.x].name);
     try w.writeAll("</text><text class=\"axis-y\" transform=\"translate(20 228) rotate(-90)\" text-anchor=\"middle\">");
@@ -236,10 +269,42 @@ test "SGSCATTER axes map observations independently and reject empty pairs" {
     try ds.appendRow(&.{ .{ .num = 0 }, .{ .num = 100 } });
     try ds.appendRow(&.{ .{ .num = 10 }, .{ .num = 200 } });
     const bytes = try render(a, &d, spec, null);
-    // 5% padding places each extreme 1/22 of the 572x325 frame from its edge.
-    try testing.expect(std.mem.indexOf(u8, bytes, "data-x=\"0\" data-y=\"100\" cx=\"114.000\" cy=\"375.227\"") != null);
-    try testing.expect(std.mem.indexOf(u8, bytes, "data-x=\"10\" data-y=\"200\" cx=\"634.000\" cy=\"79.773\"") != null);
+    // Ticks 0..10 by 2 and 100..200 by 20, each axis offset by 2% of its span:
+    // the extremes sit 1/52 of the 572x325 frame from its edge.
+    try testing.expect(std.mem.indexOf(u8, bytes, "data-x=\"0\" data-y=\"100\" cx=\"99.000\" cy=\"383.750\"") != null);
+    try testing.expect(std.mem.indexOf(u8, bytes, "data-x=\"10\" data-y=\"200\" cx=\"649.000\" cy=\"71.250\"") != null);
     try testing.expectEqual(@as(usize, 2), std.mem.count(u8, bytes, "<circle "));
+    for ([_][]const u8{ ">0</text>", ">2</text>", ">10</text>", ">100</text>", ">120</text>", ">200</text>" }) |tick|
+        try testing.expect(std.mem.indexOf(u8, bytes, tick) != null);
+    try testing.expectEqual(@as(usize, 6 + 6), std.mem.count(u8, bytes, "<path d=\"M") - 1);
+}
+
+test "SGSCATTER ticks land on round values inside the data's sign (BUG-sgscatterticks)" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var d = diag.Diagnostics.init(a);
+    var ds = Dataset.init(a, "d");
+    _ = try ds.addColumn("x", .num);
+    _ = try ds.addColumn("y", .num);
+    // Iris petal width/length extremes (mm): the old axis read -0.2 .. 26.2.
+    try ds.appendRow(&.{ .{ .num = 1 }, .{ .num = 10 } });
+    try ds.appendRow(&.{ .{ .num = 25 }, .{ .num = 69 } });
+    try ds.appendRow(&.{ .{ .num = 0.3 }, .{ .num = 30 } });
+    const bytes = try render(a, &d, .{ .ds = &ds, .x = 0, .y = 1 }, null);
+    for ([_][]const u8{ ">0</text>", ">5</text>", ">25</text>", ">10</text>", ">70</text>" }) |tick|
+        try testing.expect(std.mem.indexOf(u8, bytes, tick) != null);
+    for ([_][]const u8{ ">-", ">26.2</text>", ">7.05</text>", ">71.95</text>" }) |bad|
+        try testing.expect(std.mem.indexOf(u8, bytes, bad) == null);
+    // A fractional step snaps to the grid: no 0.30000000000000004 label.
+    var fine = Dataset.init(a, "f");
+    _ = try fine.addColumn("x", .num);
+    _ = try fine.addColumn("y", .num);
+    try fine.appendRow(&.{ .{ .num = 0.3 }, .{ .num = 1 } });
+    try fine.appendRow(&.{ .{ .num = 0.9 }, .{ .num = 2 } });
+    const small = try render(a, &d, .{ .ds = &fine, .x = 0, .y = 1 }, null);
+    try testing.expect(std.mem.indexOf(u8, small, ">0.3</text>") != null or std.mem.indexOf(u8, small, ">0.4</text>") != null);
+    try testing.expect(std.mem.indexOf(u8, small, "0000000") == null);
 }
 
 test "SGSCATTER missing variables and formatted axes are captured failures" {
