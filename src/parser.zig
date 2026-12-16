@@ -1069,8 +1069,8 @@ pub const Parser = struct {
 
     /// `length v1 $ n1 v2 n2 …;` — records char lengths (with `$`) so assignments
     /// truncate; numeric lengths (GH#46) are carried via main.lengthVars into the
-    /// PDV var's numlen, truncating each store to the high N of 8 IEEE bytes (a
-    /// deliberate precision loss, not a no-op). Declarative → an inert node here.
+    /// PDV var's numlen, shortening the numeric value only when writing an
+    /// observation. Declarative → an inert node here.
     /// ponytail: must precede the assignments it governs (we parse top-down), and
     /// truncation only — SAS also blank-pads a short value to n (put trims it).
     fn parseLength(self: *Parser) Error!ast.Stmt {

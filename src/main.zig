@@ -10638,3 +10638,46 @@ test "GH#102: comments after %do preserve branch boundaries and loop headers" {
     try std.testing.expect(std.mem.indexOf(u8, log, "WRONG") == null);
     try std.testing.expect(std.mem.indexOf(u8, log, "WARNING:") == null);
 }
+
+test "numeric LENGTH before or after SET can widen a short input without a warning" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    defer resetRcSignals();
+    var out: std.ArrayList(u8) = .empty;
+    var log: []const u8 = "";
+    const source =
+        \\data short; length x 4; x=1; run;
+        \\data wide; length x 8; set short; x=36.6; run;
+        \\data _null_; set wide; lx=vlength(x); put lx= x= hex16.; run;
+        \\data wider; set short; length x 6; x=36.6; run;
+        \\data _null_; set wider; lx=vlength(x); put lx= x= hex16.; run;
+    ;
+    try std.testing.expectEqual(@as(u8, 0), try rcOf(arena.allocator(), &out, source, &log));
+    try std.testing.expect(std.mem.indexOf(u8, out.items, "lx=8 x=40424CCCCCCCCCCD") != null);
+    try std.testing.expect(std.mem.indexOf(u8, out.items, "lx=6 x=40424CCCCCCC0000") != null);
+    try std.testing.expect(std.mem.indexOf(u8, log, "WARNING:") == null);
+}
+
+test "SET keeps the first numeric width and warns once on narrowing, identifying BY keys" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    defer resetRcSignals();
+    var out: std.ArrayList(u8) = .empty;
+    var log: []const u8 = "";
+    const source =
+        \\data wide; length x 8; x=36.6; run;
+        \\data short; length x 4; x=1; run;
+        \\data ws; set wide short; run;
+        \\data sw; set short wide wide; run;
+        \\data _null_; set ws; if _n_=1; lx=vlength(x); put lx= x= hex16.; run;
+        \\data _null_; set sw; if _n_=2; lx=vlength(x); put lx= x= hex16.; run;
+        \\data keys; k=1.0001; run;
+        \\data narrow; length k 3; set keys; by k; run;
+    ;
+    try std.testing.expectEqual(@as(u8, 0), try rcOf(arena.allocator(), &out, source, &log));
+    try std.testing.expect(std.mem.indexOf(u8, out.items, "lx=8 x=40424CCCCCCCCCCD") != null);
+    try std.testing.expect(std.mem.indexOf(u8, out.items, "lx=4 x=40424CCC00000000") != null);
+    try std.testing.expectEqual(@as(usize, 2), std.mem.count(u8, log, "WARNING:"));
+    try std.testing.expect(std.mem.indexOf(u8, log, "for the variable x by input data set(s)") != null);
+    try std.testing.expect(std.mem.indexOf(u8, log, "for the BY variable k by input data sets") != null);
+}
