@@ -190,8 +190,8 @@ Numeric, character and date/time formats and informats, user formats through
 
 **Base procedures.** PRINT, SORT, MEANS and SUMMARY, FREQ, UNIVARIATE, CORR,
 RANK, STANDARD, TRANSPOSE, REPORT, TABULATE, SQL, DATASETS, COPY, APPEND,
-COMPARE, CONTENTS, FORMAT, DELETE, PRINTTO, IMPORT (CSV, delimited, XLSX) and
-EXPORT (CSV).
+COMPARE, CONTENTS, FORMAT, DELETE, PRINTTO, IMPORT (CSV, delimited, XLSX),
+EXPORT (CSV) and SGSCATTER.
 
 **SAS/STAT procedures.** About 100 more, among them:
 
