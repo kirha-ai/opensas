@@ -106,30 +106,35 @@ pub fn render(a: A, d: *diag.Diagnostics, spec: Spec, title: ?[]const u8) diag.E
     return draw(a, spec, title, b, ax, ay, n) catch return error.OutOfMemory;
 }
 
-/// Round-valued axis like SAS ODS Graphics: ticks at multiples of a 1/2/2.5/5
-/// x 10^k step covering the data, and a small offset so points at the extremes
-/// do not sit on the frame (BUG-sgscatterticks: the 5% padded range used to be
-/// cut in five, labelling the iris axes -0.2, 5.08, ... 26.2).
-/// ponytail: SAS's THRESHOLDMIN/MAX rule (extend to the next tick only when
-/// the data come within 30% of it) is not modelled; the axis always extends.
+/// Round-valued axis: ticks at multiples of a 1/2/2.5/5 x 10^k step, and the
+/// axis runs exactly from the first tick to the last, so the corner of the two
+/// axes is a labelled point (BUG-sgscatterticks: the 5% padded range used to
+/// be cut in five, labelling the iris axes -0.2, 5.08, ... 26.2). Data of one
+/// sign lying within one data span of zero start from zero, so the plot has a
+/// true origin (iris: 0..25 by 0..70).
+/// ponytail: SAS's offsets and THRESHOLDMIN/MAX rule are not modelled; the
+/// axis always extends to the covering tick and a point on a bound touches it.
 const Axis = struct {
     lo: f64,
     hi: f64,
     step: f64,
     fn of(r: svg.Range) Axis {
         // A constant variable gets the padded +-5% (at least +-1) window.
-        const data = if (r.hi > r.lo) r else r.padded();
+        var data = if (r.hi > r.lo) r else r.padded();
+        if (r.hi > r.lo) {
+            if (r.lo > 0 and r.lo <= r.hi - r.lo) data.lo = 0;
+            if (r.hi < 0 and -r.hi <= r.hi - r.lo) data.hi = 0;
+        }
         const span = data.hi - data.lo;
         if (!std.math.isFinite(span) or !(span > 0)) return .{ .lo = data.lo, .hi = data.hi, .step = span };
-        const rough = span / 6;
+        const rough = span / 7;
         const magnitude = std.math.pow(f64, 10, @floor(std.math.log10(rough)));
         const relative = rough / magnitude;
         const step = magnitude * @as(f64, if (relative <= 1) 1 else if (relative <= 2) 2 else if (relative <= 2.5) 2.5 else if (relative <= 5) 5 else 10);
         return .{ .lo = @floor(data.lo / step) * step, .hi = @ceil(data.hi / step) * step, .step = step };
     }
     fn view(x: Axis) svg.Range {
-        const offset = (x.hi - x.lo) * 0.02;
-        return .{ .lo = x.lo - offset, .hi = x.hi + offset };
+        return .{ .lo = x.lo, .hi = x.hi };
     }
     fn count(x: Axis) usize {
         return @intFromFloat(@round((x.hi - x.lo) / x.step) + 1);
@@ -269,14 +274,16 @@ test "SGSCATTER axes map observations independently and reject empty pairs" {
     try ds.appendRow(&.{ .{ .num = 0 }, .{ .num = 100 } });
     try ds.appendRow(&.{ .{ .num = 10 }, .{ .num = 200 } });
     const bytes = try render(a, &d, spec, null);
-    // Ticks 0..10 by 2 and 100..200 by 20, each axis offset by 2% of its span:
-    // the extremes sit 1/52 of the 572x325 frame from its edge.
-    try testing.expect(std.mem.indexOf(u8, bytes, "data-x=\"0\" data-y=\"100\" cx=\"99.000\" cy=\"383.750\"") != null);
-    try testing.expect(std.mem.indexOf(u8, bytes, "data-x=\"10\" data-y=\"200\" cx=\"649.000\" cy=\"71.250\"") != null);
+    // Ticks 0..10 by 2 and 0..200 by 50 (100..200 lies within one span of
+    // zero): the axes meet at the origin, which is the frame corner (88, 390).
+    try testing.expect(std.mem.indexOf(u8, bytes, "data-x=\"0\" data-y=\"100\" cx=\"88.000\" cy=\"227.500\"") != null);
+    try testing.expect(std.mem.indexOf(u8, bytes, "data-x=\"10\" data-y=\"200\" cx=\"660.000\" cy=\"65.000\"") != null);
     try testing.expectEqual(@as(usize, 2), std.mem.count(u8, bytes, "<circle "));
-    for ([_][]const u8{ ">0</text>", ">2</text>", ">10</text>", ">100</text>", ">120</text>", ">200</text>" }) |tick|
+    for ([_][]const u8{ ">0</text>", ">2</text>", ">10</text>", ">50</text>", ">100</text>", ">200</text>" }) |tick|
         try testing.expect(std.mem.indexOf(u8, bytes, tick) != null);
-    try testing.expectEqual(@as(usize, 6 + 6), std.mem.count(u8, bytes, "<path d=\"M") - 1);
+    try testing.expect(std.mem.indexOf(u8, bytes, "<path d=\"M88.00 390.00v5\"/>") != null); // x tick 0 at the corner
+    try testing.expect(std.mem.indexOf(u8, bytes, "<path d=\"M88.00 390.00h-5\"/>") != null); // y tick 0 at the corner
+    try testing.expectEqual(@as(usize, 6 + 5), std.mem.count(u8, bytes, "<path d=\"M") - 1);
 }
 
 test "SGSCATTER ticks land on round values inside the data's sign (BUG-sgscatterticks)" {
@@ -292,7 +299,9 @@ test "SGSCATTER ticks land on round values inside the data's sign (BUG-sgscatter
     try ds.appendRow(&.{ .{ .num = 25 }, .{ .num = 69 } });
     try ds.appendRow(&.{ .{ .num = 0.3 }, .{ .num = 30 } });
     const bytes = try render(a, &d, .{ .ds = &ds, .x = 0, .y = 1 }, null);
-    for ([_][]const u8{ ">0</text>", ">5</text>", ">25</text>", ">10</text>", ">70</text>" }) |tick|
+    // Both axes start at a true origin: 0..25 by 5 and 0..70 by 10.
+    try testing.expectEqual(@as(usize, 2), std.mem.count(u8, bytes, ">0</text>"));
+    for ([_][]const u8{ ">5</text>", ">25</text>", ">10</text>", ">70</text>" }) |tick|
         try testing.expect(std.mem.indexOf(u8, bytes, tick) != null);
     for ([_][]const u8{ ">-", ">26.2</text>", ">7.05</text>", ">71.95</text>" }) |bad|
         try testing.expect(std.mem.indexOf(u8, bytes, bad) == null);
