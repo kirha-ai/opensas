@@ -168,26 +168,49 @@ The runner exits with status 1 when a case fails. This is expected when replayin
 ## What's supported
 
 **DATA step.** Assignment, conditionals and `select`, all forms of `do` loops,
-`where`, arrays, `retain`, `lag` and `dif`, multiple `output` targets,
-`drop`/`keep`/`rename`, `length`/`label`/`attrib`, hash objects, and formatted,
-column and list `input`.
+`goto`/`link`, `where`, arrays (multi-dimensional, `_temporary_`), `retain`,
+`lag` and `dif`, multiple `output` targets, `drop`/`keep`/`rename`,
+`length`/`label`/`format`/`informat`/`attrib`, `CALL` routines, hash and hash
+iterator objects, `abort`, formatted, column and list `input` through
+`infile`/`datalines`, and `put` through `file`.
 
-**BY-group processing.** `first.` and `last.` flags, `merge` with `in=`, `set`
-concatenation, and the dataset options (`keep=`, `drop=`, `rename=`, `where=`,
-`firstobs=`, `obs=`).
+**BY-group processing.** `first.` and `last.` flags, `set` concatenation and
+interleaving, `merge` with `in=`, `update` and `modify`, and the dataset
+options (`keep=`, `drop=`, `rename=`, `where=`, `firstobs=`, `obs=`).
 
 **Macro language.** Nested macros with keyword and positional parameters,
 `%let`/`%global`/`%local`, `%if` and `%do`, `%eval` and `%sysevalf`, `%sysfunc`,
 the quoting functions, `&&` indirection, `%include`, autocall libraries, and
 `CALL SYMPUT`/`SYMPUTX` resolved at step boundaries.
 
-**Functions and formats.** 469 built-in functions with missing-value semantics
-([full list](docs/sas-functions.md)). Numeric, character and date/time formats
-and informats, `PERCENT`, and user formats through `PROC FORMAT`.
+**Functions and formats.** 471 built-in functions with missing-value semantics,
+including Perl regular expressions (`PRX*`) ([full list](docs/sas-functions.md)).
+Numeric, character and date/time formats and informats, user formats through
+`PROC FORMAT`, and format catalogs (`.sas7bcat`) found through `FMTSEARCH=`.
 
-**Procedures.** PRINT, SORT, MEANS and SUMMARY, FREQ, UNIVARIATE, TRANSPOSE,
-REPORT, TABULATE, SQL, DATASETS, COMPARE, CONTENTS, FORMAT, IMPORT and EXPORT
-(CSV, delimited, XLSX), DELETE.
+**Base procedures.** PRINT, SORT, MEANS and SUMMARY, FREQ, UNIVARIATE, CORR,
+RANK, STANDARD, TRANSPOSE, REPORT, TABULATE, SQL, DATASETS, COPY, APPEND,
+COMPARE, CONTENTS, FORMAT, DELETE, PRINTTO, IMPORT (CSV, delimited, XLSX) and
+EXPORT (CSV).
+
+**SAS/STAT procedures.** About 100 more, among them:
+
+- *Linear and mixed models:* ANOVA, GLM, MIXED, GLIMMIX, GENMOD, GEE, REG,
+  GLMSELECT, NESTED, VARCOMP, PLM, ORTHOREG, RSREG, QUANTREG, ROBUSTREG,
+  TRANSREG, LOESS, GAM, TPSPLINE.
+- *Categorical and survival:* LOGISTIC, CATMOD, PROBIT, LIFETEST, LIFEREG,
+  PHREG, ICLIFETEST, ICPHREG, RMSTREG, QUANTLIFE, NPAR1WAY, MULTTEST, TTEST.
+- *Multivariate and clustering:* PRINCOMP, FACTOR, CANCORR, CANDISC, DISCRIM,
+  STEPDISC, CLUSTER, FASTCLUS, VARCLUS, TREE, CORRESP, MDS, PLS, CALIS.
+- *Design, power and missing data:* POWER, GLMPOWER, PLAN, SEQDESIGN, SEQTEST,
+  MI, MIANALYZE, PSMATCH, CAUSALTRT, SURVEYSELECT and the SURVEY* family.
+- *Also:* the HP* procedures, MCMC, NLIN, NLMIXED, FMM, KDE, BOXPLOT,
+  VARIOGRAM, KRIGE2D, STDIZE, STDRATE, SCORE and more.
+
+**ODS.** `ODS OUTPUT` data sets, `ODS SELECT`/`EXCLUDE` and `ODS TRACE` for the
+procedures that route their output objects (others fail loud on a selection
+they cannot honour), and SVG plots under `ODS GRAPHICS ON`, including PROC
+SGSCATTER.
 
 **Dataset I/O.** Read and write `.sas7bdat` and XPORT `.xpt`, plus CSV-backed
 libraries.
@@ -196,10 +219,10 @@ The grammar is catalogued production by production in
 [`docs/sas9.4.ebnf`](docs/sas9.4.ebnf), with an `(* opensas *)` mark on each
 implemented one.
 
-**Not there yet.** Modeling and survival procedures (GLM, MIXED, LOGISTIC,
-LIFETEST, ...) and graphics procedures (GPLOT, SGPLOT, ...). They exit with
-code `2`. ODS statements for destinations other than the listing are parsed and
-ignored.
+**Not there yet.** SAS/GRAPH and the ODS Graphics procedures other than
+SGSCATTER (GPLOT, SGPLOT, SGPANEL, ...), PROC IML, FCMP and DS2, and LIBNAME engines other than BASE/V9/XPORT.
+They exit with code `2`. ODS destinations other than the listing (HTML, PDF,
+RTF, ...) are accepted and their output goes to the listing.
 
 ## Development
 
