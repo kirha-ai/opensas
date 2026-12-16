@@ -527,6 +527,7 @@ pub fn dispatch(ev: *eval.Evaluator, name: []const u8, args: []const Value) eval
     if (eqi(name, "open")) {
         if (args.len < 1) return badArity(ev, name, "1 or 2", args.len);
         const member = try toStr(ev, args[0]);
+        ev.fetch_message = "";
         const id = dsfns.open(member); // mode arg (args[1]) ignored — read-only
         // STAT-DATASET-001 (g): only a lone TYPE= option is honoured; TYPE=
         // beside other data set options is a loud gap, never a silent dsid 0.
@@ -605,6 +606,7 @@ pub fn dispatch(ev: *eval.Evaluator, name: []const u8, args: []const Value) eval
     if (eqi(name, "close")) {
         if (args.len != 1) return badArity(ev, name, "1", args.len);
         const id = toNum(args[0]);
+        ev.fetch_message = "";
         _ = ev.set_links.remove(@bitCast(id));
         return .{ .num = dsfns.close(id) };
     }
@@ -622,14 +624,34 @@ pub fn dispatch(ev: *eval.Evaluator, name: []const u8, args: []const Value) eval
     }
     if (eqi(name, "fetch") or eqi(name, "fetchobs")) {
         const positional = eqi(name, "fetchobs");
-        if (args.len < 1 or (positional and args.len < 2))
-            return badArity(ev, name, if (positional) "2" else "1", args.len);
+        const required: usize = if (positional) 2 else 1;
+        if (args.len < required or args.len > required + 1)
+            return badArity(ev, name, if (positional) "2 or 3" else "1 or 2", args.len);
+        ev.fetch_message = "";
         const id = toNum(args[0]);
         const rc = if (positional) dsfns.fetchobs(id, toNum(args[1])) else dsfns.fetch(id);
-        if (rc == 0) {
-            if (ev.set_links.get(@bitCast(id))) |links| try dsfns.copyLinked(id, ev.pdv, links);
+        if (rc != 0) return numVal(rc);
+
+        // Fetch first so GETVAR and CUROBS see the new row even with NOSET.
+        if (args.len > required) {
+            const options = try toStr(ev, args[required]);
+            var words = std.mem.tokenizeAny(u8, options, " \t");
+            while (words.next()) |word| {
+                if (eqi(word, "noset")) return numVal(0);
+            }
         }
-        return .{ .num = rc };
+
+        // Only CALL SET requests a copy into DATA step variables.
+        const binding = ev.set_links.get(@bitCast(id)) orelse return numVal(0);
+        switch (binding) {
+            .links => |links| try dsfns.copyLinked(id, ev.pdv, links),
+            .incompatible => {
+                // SAS 9.4 includes both ERROR prefixes in SYSMSG().
+                ev.fetch_message = "ERROR: ERROR: Incompatible variable types..";
+                return numVal(10005);
+            },
+        }
+        return numVal(0);
     }
     if (eqi(name, "curobs")) {
         if (args.len != 1) return badArity(ev, name, "1", args.len);
@@ -1086,7 +1108,9 @@ pub fn dispatch(ev: *eval.Evaluator, name: []const u8, args: []const Value) eval
     }
     if (eqi(name, "sysmsg")) { // last dataset/file-function message; none → empty
         if (args.len != 0) return badArity(ev, name, "0", args.len);
-        return .{ .str = "" };
+        // Retrieving a message consumes it. A later error can set it again.
+        defer ev.fetch_message = "";
+        return .{ .str = ev.fetch_message };
     }
     if (eqi(name, "wto")) { // write to the operator console (z/OS); log it and return 0
         // ponytail: no operator console here — surface the text as a NOTE.

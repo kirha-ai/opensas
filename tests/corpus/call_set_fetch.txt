@@ -2,4 +2,11 @@ item=Pear units=9
 item=Apple units=7
 item=Pear units=9
 rc=-1 item=Pear
-ITEM=App units=kept
+rc=0 ITEM=App
+rc=10005 ITEM=  units=kept
+msg=ERROR: ERROR: Incompatible variable types.. cleared=1
+rc=10005 ITEM=old units=kept
+third=ERROR: ERROR: Incompatible variable types..
+rc=0 ITEM=old units=kept
+rc=10005 item=101 units=99
+rc=0 item=101 units=99 buffered=7
