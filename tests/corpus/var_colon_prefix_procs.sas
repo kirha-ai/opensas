@@ -42,11 +42,10 @@ proc freq data=t;
   tables x: y;
 run;
 
-/* TABULATE: the CLASS list takes the prefix; the TABLE expression names
-   EXPANDED vars, matched against the not-yet-expanded wire form at parse
-   time (nameOrPrefixListed). */
+/* TABULATE expands CLASS and VAR prefixes before resolving TABLE names. */
 proc tabulate data=t;
   class c:;
+  var x:;
   table c2, x1*sum;
   table c1, x1*sum;
 run;

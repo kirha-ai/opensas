@@ -306,6 +306,38 @@ pub fn varnum(dsid: f64, name: []const u8) f64 {
     return if (o.ds.indexOf(name)) |ix| @floatFromInt(ix + 1) else 0;
 }
 
+const Pdv = @import("pdv.zig").Pdv;
+const SetLink = struct { col_idx: usize, slot: usize };
+pub const SetBinding = union(enum) {
+    links: []const SetLink,
+    failure: []const u8,
+};
+
+/// Validate every column before copying anything. FETCH reports the first
+/// failure via SYSMSG() unless NOSET skips the transfer.
+pub fn setLinks(a: std.mem.Allocator, dsid: f64, pdv: *const Pdv) !?SetBinding {
+    const o = entry(dsid) orelse return null;
+    var links: std.ArrayList(SetLink) = .empty;
+    for (o.ds.columns.items, 0..) |c, i| {
+        const slot = pdv.indexOf(c.name) orelse return .{
+            .failure = try std.fmt.allocPrint(a, "ERROR: ERROR: DATA step variable {s} not defined..", .{c.name}),
+        };
+        const v = pdv.vars.items[slot];
+        // SAS 9.4 reports a type mismatch for a slot reserved by LABEL alone.
+        if (v.reserved or v.type != c.type) return .{ .failure = "ERROR: ERROR: Incompatible variable types.." };
+        try links.append(a, .{ .col_idx = i, .slot = slot });
+    }
+    return .{ .links = try links.toOwnedSlice(a) };
+}
+
+/// The source dataset outlives the step. Like a SET read, let the PDV
+/// handle character truncation and keep numeric values at full precision.
+pub fn copyLinked(dsid: f64, pdv: *Pdv, links: []const SetLink) !void {
+    const o = entry(dsid) orelse return;
+    const row = o.row orelse return;
+    for (links) |link| try pdv.setAt(link.slot, row[link.col_idx]);
+}
+
 /// FETCH(dsid): read the next observation into the current row. 0 on success,
 /// -1 at end of file.
 pub fn fetch(dsid: f64) f64 {

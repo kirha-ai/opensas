@@ -110,7 +110,7 @@ they don't block 100% of the *feasible* set.
 - [x] CALL RANTRI   (draw into last arg, seed in place; Phase-F-callbatch; fixture call_ran)
 - [x] CALL RANUNI   (already implemented + tested; Phase-F-callbatch)
 - [x] CALL SCAN
-- [~] CALL SET   (N/A: SCL dsid binding — niche)
+- [~] CALL SET   (DATA step variables on FETCH/FETCHOBS, excludes macro variable binding)
 - [~] CALL SLEEP   (N/A: wall-clock/OS)
 - [x] CALL SOFTMAX   (in place; Phase-F-callbatch; fixture call_softmax_vnext)
 - [x] CALL SORT   (Phase-F-callbatch; fixture call_combinatorics)

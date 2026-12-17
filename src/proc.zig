@@ -10743,7 +10743,17 @@ pub fn runTabulate(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) di
     }
     if (atTag(toks, i, .semicolon)) i += 1;
 
+    const raw = (if (in_name) |n| lib.find(n) else lastDataset(lib)) orelse {
+        // BUG-procmissingrc2: missing table = user error (D-009 rc 1), not a
+        // gap — the runSort (GH#8) absent-input arm: "File {s} does not
+        // exist" + the runExpanded step-halt NOTE, rc 1. NOT unsupported().
+        diags.report(.err, if (toks.len > 1) toks[1].line else 0, "File {s} does not exist", .{in_name orelse "_last_"}) catch {};
+        return;
+    };
+    var ds = try procInput(arena, raw, toks, diags); // WHERE stmt / data= options (BUG-procwhere)
+
     var classes: std.ArrayList([]const u8) = .empty; // CLASS vars — tell a class column from an analysis one
+    var analysis_vars: std.ArrayList([]const u8) = .empty;
     var miss_classes: std.ArrayList([]const u8) = .empty; // class vars with `/ missing` — keep their missing level (BUG-tabulatemed)
     var class_orders: std.ArrayList(ClassOrder) = .empty; // per-class `/ order=` overrides (BUG-tabulatemed)
     var specs: std.ArrayList(TabSpec) = .empty; // one spec per TABLE statement — each renders its own table (BUG-tabulatemed)
@@ -10751,53 +10761,59 @@ pub fn runTabulate(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) di
     var freq_var: ?[]const u8 = null; // `freq f;` — each obs counts trunc(f) times (BUG-tabulatebyfreq)
     while (i < toks.len and toks[i].tag != .eof) {
         if (tkKw(toks[i], "run")) break;
-        if (tkKw(toks[i], "class")) {
+        if (tkKw(toks[i], "where") and toks[i - 1].tag == .semicolon) {
+            // procInput already applied WHERE. Names inside it can look like FREQ or CLASS.
+            while (i < toks.len and toks[i].tag != .semicolon) i += 1;
+        } else if (tkKw(toks[i], "class")) {
             i += 1;
-            const c0 = classes.items.len; // the vars of THIS statement — `/` options apply to all of them
-            while (i < toks.len and toks[i].tag != .semicolon) : (i += 1) {
-                if (toks[i].tag == .slash) {
-                    // CLASS `/` options (BUG-tabulatemed): `/ missing` keeps the
-                    // missing level of these vars (per-var proc-MISSING), `/ order=`
-                    // overrides their level order. `/ mlf` (multilabel) and unknown
-                    // options FAIL LOUD — they used to be silently swallowed as
-                    // phantom class names (`missing`/`order`/`freq` "variables").
-                    i += 1;
-                    while (i < toks.len and toks[i].tag != .semicolon) {
-                        if (toks[i].tag != .name) {
-                            i += 1;
-                            continue;
-                        }
-                        const nm = toks[i].text;
-                        if (eqi(nm, "missing")) {
-                            for (classes.items[c0..]) |cn| try miss_classes.append(arena, cn);
-                            i += 1;
-                        } else if (eqi(nm, "order") and atTag(toks, i + 1, .eq)) {
-                            if (i + 2 >= toks.len or toks[i + 2].tag != .name) {
-                                unsupported("PROC TABULATE: class option ORDER= requires a value (DATA/FREQ/FORMATTED/INTERNAL)");
-                                return;
-                            }
-                            const v = toks[i + 2].text;
-                            const ord: GroupOrder = if (eqi(v, "internal")) .internal //
-                            else if (eqi(v, "formatted")) .formatted //
-                            else if (eqi(v, "data")) .data //
-                            else if (eqi(v, "freq")) .freq //
-                            else {
-                                unsupported(try std.fmt.allocPrint(arena, "PROC TABULATE: class option ORDER={s} is not valid — expected INTERNAL, FORMATTED, DATA, or FREQ", .{v}));
-                                return;
-                            };
-                            for (classes.items[c0..]) |cn| try class_orders.append(arena, .{ .name = cn, .order = ord });
-                            i += 3;
-                        } else if (eqi(nm, "mlf")) {
-                            unsupported("PROC TABULATE: class option MLF (multilabel) is not supported");
-                            return;
-                        } else {
-                            unsupported(try std.fmt.allocPrint(arena, "PROC TABULATE: class option {s} is not supported yet", .{nm}));
-                            return;
-                        }
+            // Expand each CLASS list before its options and TABLE crossings.
+            // A column named through _CHARACTER_ is a class just like a bare name.
+            var names: std.ArrayList([]const u8) = .empty;
+            while (i < toks.len and toks[i].tag != .semicolon and toks[i].tag != .slash) : (i += 1) {
+                if (toks[i].tag == .name) try appendVarListName(arena, toks, &i, &names);
+            }
+            const listed = try expandVarPrefixes(arena, ds, names.items, diags, toks[0].line, "PROC TABULATE");
+            try classes.appendSlice(arena, listed);
+            if (atTag(toks, i, .slash)) {
+                // CLASS `/` options (BUG-tabulatemed): `/ missing` keeps the
+                // missing level of these vars (per-var proc-MISSING), `/ order=`
+                // overrides their level order. `/ mlf` (multilabel) and unknown
+                // options FAIL LOUD — they used to be silently swallowed as
+                // phantom class names (`missing`/`order`/`freq` "variables").
+                i += 1;
+                while (i < toks.len and toks[i].tag != .semicolon) {
+                    if (toks[i].tag != .name) {
+                        i += 1;
+                        continue;
                     }
-                    break;
+                    const nm = toks[i].text;
+                    if (eqi(nm, "missing")) {
+                        for (listed) |cn| try miss_classes.append(arena, cn);
+                        i += 1;
+                    } else if (eqi(nm, "order") and atTag(toks, i + 1, .eq)) {
+                        if (i + 2 >= toks.len or toks[i + 2].tag != .name) {
+                            unsupported("PROC TABULATE: class option ORDER= requires a value (DATA/FREQ/FORMATTED/INTERNAL)");
+                            return;
+                        }
+                        const v = toks[i + 2].text;
+                        const ord: GroupOrder = if (eqi(v, "internal")) .internal //
+                        else if (eqi(v, "formatted")) .formatted //
+                        else if (eqi(v, "data")) .data //
+                        else if (eqi(v, "freq")) .freq //
+                        else {
+                            unsupported(try std.fmt.allocPrint(arena, "PROC TABULATE: class option ORDER={s} is not valid — expected INTERNAL, FORMATTED, DATA, or FREQ", .{v}));
+                            return;
+                        };
+                        for (listed) |cn| try class_orders.append(arena, .{ .name = cn, .order = ord });
+                        i += 3;
+                    } else if (eqi(nm, "mlf")) {
+                        unsupported("PROC TABULATE: class option MLF (multilabel) is not supported");
+                        return;
+                    } else {
+                        unsupported(try std.fmt.allocPrint(arena, "PROC TABULATE: class option {s} is not supported yet", .{nm}));
+                        return;
+                    }
                 }
-                if (toks[i].tag == .name) try appendVarListName(arena, toks, &i, &classes); // GAP-varcolonprefix-procs: keep `pfx:`
             }
         } else if (tkKw(toks[i], "table")) {
             i += 1;
@@ -10828,32 +10844,40 @@ pub fn runTabulate(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) di
             while (i < toks.len and toks[i].tag != .semicolon) : (i += 1) {
                 if (toks[i].tag == .name) freq_var = toks[i].text;
             }
-        } else i += 1; // var list informs nothing the TABLE stmt doesn't
+        } else if (tkKw(toks[i], "weight") and toks[i - 1].tag == .semicolon) {
+            // Only a statement here. A WHERE expression can name a column WEIGHT.
+            return unsupported("PROC TABULATE: WEIGHT statement is not supported yet");
+        } else if (toks[i - 1].tag == .semicolon and (tkKw(toks[i], "var") or tkKw(toks[i], "variables"))) {
+            i += 1;
+            var options = false;
+            while (i < toks.len and toks[i].tag != .semicolon) : (i += 1) {
+                if (toks[i].tag == .slash) options = true;
+                if (options) {
+                    if (tkKw(toks[i], "weight") and atTag(toks, i + 1, .eq))
+                        return unsupported("PROC TABULATE: VAR / WEIGHT= is not supported yet");
+                    continue;
+                }
+                if (toks[i].tag == .name) try appendVarListName(arena, toks, &i, &analysis_vars);
+            }
+        } else i += 1;
         if (atTag(toks, i, .semicolon)) i += 1;
     }
 
-    const raw = (if (in_name) |n| lib.find(n) else lastDataset(lib)) orelse {
-        // BUG-procmissingrc2: missing table = user error (D-009 rc 1), not a
-        // gap — the runSort (GH#8) absent-input arm: "File {s} does not
-        // exist" + the runExpanded step-halt NOTE, rc 1. NOT unsupported().
-        diags.report(.err, if (toks.len > 1) toks[1].line else 0, "File {s} does not exist", .{in_name orelse "_last_"}) catch {};
-        return;
-    };
-    var ds = try procInput(arena, raw, toks, diags); // WHERE stmt / data= options (BUG-procwhere)
     // FREQ f: each obs counts trunc(f) times (missing/<1 dropped). Expand once so
     // every cell/N/SUM sees the frequency-expanded sample (BUG-tabulatebyfreq),
-    // exactly as PROC MEANS does. Distinct from WEIGHT (fractional, handled below).
+    // exactly as PROC MEANS does. WEIGHT is a different, unsupported operation.
     if (freq_var) |fv| {
         const fcol = ds.indexOf(fv) orelse
             return diags.fail(error.ParseError, 0, "PROC TABULATE: FREQ variable {s} not in {s}", .{ fv, ds.name });
         ds = try expandFreq(arena, diags, ds, fcol);
     }
-    // GAP-varcolonprefix-procs: expand `pfx:` entries in the CLASS list now
-    // that the dataset is known (PDV order — see expandVarPrefixes). ONE
-    // point, ahead of the miss-class filter and every render-time lookup;
-    // parseTable ran pre-dataset, so IT matched class names against the wire
-    // form (nameOrPrefixListed).
-    try expandVarListPrefixes(arena, ds, &classes, diags, toks[0].line, "PROC TABULATE");
+    try expandVarListPrefixes(arena, ds, &analysis_vars, diags, toks[0].line, "PROC TABULATE");
+    // Validate the VAR list itself, including columns not used in a TABLE.
+    for (analysis_vars.items) |v| {
+        const col = ds.indexOf(v) orelse return diags.fail(error.ParseError, 0, "Variable {s} not found.", .{v});
+        if (ds.columns.items[col].type != .num)
+            return diags.fail(error.ParseError, 0, "Variable {s} in list does not match type prescribed for this list.", .{v});
+    }
     // BUG-tabulatemissclass: SAS excludes obs with a missing value on ANY class
     // variable from the whole table (cells AND pctn/pctsum denominators) unless
     // the MISSING option — the same once-up-front filter MEANS/FREQ use. Applies
@@ -10861,9 +10885,7 @@ pub fn runTabulate(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) di
     if (!missing_opt and classes.items.len > 0) {
         var ccols: std.ArrayList(usize) = .empty;
         for (classes.items) |cn| {
-            // `/ missing` copied the PRE-expansion entry — a `pfx:` there
-            // covers every var it expanded to (nameOrPrefixListed).
-            if (nameOrPrefixListed(miss_classes.items, cn)) continue; // `/ missing`: keep this var's missing level (BUG-tabulatemed)
+            if (nameIn(miss_classes.items, cn)) continue;
             if (ds.indexOf(cn)) |idx| try ccols.append(arena, idx);
         }
         if (ccols.items.len > 0) ds = try dropMissingClass(arena, ds, ccols.items);
@@ -10872,6 +10894,35 @@ pub fn runTabulate(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) di
     // Validate every TABLE's row var up front — the same errors, in the same
     // order, as the old single-table path, never after a printed BY line.
     for (specs.items) |*spec| {
+        if (spec.row_var) |rv| {
+            if (!nameIn(classes.items, rv) and !nameIn(analysis_vars.items, rv))
+                return diags.fail(error.ParseError, 0, "The type of name ({s}) is unknown.", .{rv});
+        }
+        // y*pctsum<x> divides by the sum of x over the same cell. Resolve
+        // VAR names once, leaving CLASS and ALL subtotal clauses alone.
+        for (spec.blocks.items) |*b| {
+            if (b.variable) |v| {
+                if (!nameIn(analysis_vars.items, v))
+                    return diags.fail(error.ParseError, 0, "The type of name ({s}) is unknown.", .{v});
+            }
+            var ids: ?[]?usize = null;
+            for (b.denoms.items, 0..) |dn, si| {
+                const d = dn orelse continue;
+                if (eqi(d, "all") or eqi(d, spec.row_var orelse "") or eqi(d, spec.col_class orelse "")) continue;
+                // Reject invalid denominators before allocating a value grid.
+                // A failed cell must never leave uninitialized values to print.
+                if (b.variable == null or !eqi(b.stats.items[si], "pctsum") or
+                    nameIn(classes.items, d) or !nameIn(analysis_vars.items, d))
+                    return unsupported(try std.fmt.allocPrint(arena, "PROC TABULATE: PCTN/PCTSUM denominator '{s}' is not a class in this crossing or a valid analysis variable", .{d}));
+                const col = ds.indexOf(d) orelse return unsupported("PROC TABULATE: PCTSUM analysis variable not found");
+                if (ids == null) {
+                    ids = try arena.alloc(?usize, b.denoms.items.len);
+                    @memset(ids.?, null);
+                }
+                ids.?[si] = col;
+            }
+            if (ids) |indices| b.analysis_denoms = indices;
+        }
         // GAP-tabulateforms #8: an ALL-only row dimension (`table all, v*sum`)
         // is documented (p.2547: two dimensions → rows, columns; ALL is a
         // dimension element) — one grand-total row. Anything else row-less
@@ -11007,7 +11058,7 @@ fn runTabulateSingle(arena: std.mem.Allocator, out: *std.ArrayList(u8), ds: *Dat
     var vals: std.ArrayList([]f64) = .empty;
     for (groups.items) |g| {
         const rowv = try arena.alloc(f64, ncols);
-        try tabSingleVals(arena, blocks, bidx, grands, rname, g.items, ds.rows.items.len, rowv);
+        try tabSingleVals(blocks, bidx, grands, rname, g.items, ds.rows.items.len, rowv);
         try vals.append(arena, rowv);
     }
 
@@ -11046,7 +11097,7 @@ fn runTabulateSingle(arena: std.mem.Allocator, out: *std.ArrayList(u8), ds: *Dat
     if (row_all and ridx != null) {
         try keys.append(arena, all_text);
         const rowv = try arena.alloc(f64, ncols);
-        try tabSingleVals(arena, blocks, bidx, grands, rname, ds.rows.items, ds.rows.items.len, rowv);
+        try tabSingleVals(blocks, bidx, grands, rname, ds.rows.items, ds.rows.items.len, rowv);
         try vals.append(arena, rowv);
     }
 
@@ -11135,17 +11186,19 @@ fn runTabulateSingle(arena: std.mem.Allocator, out: *std.ArrayList(u8), ds: *Dat
 /// Stats, the default pctn/pctsum denominator. A var-less block (a bare `all`
 /// subtotal — default N, p.2547) takes the frequency path and never reads an
 /// analysis column.
-fn tabSingleVals(arena: std.mem.Allocator, blocks: []const TabBlock, bidx: []const ?usize, grands: []const Stats, rname: ?[]const u8, rows: []const []const Value, total_rows: usize, rowv: []f64) diag.Error!void {
+fn tabSingleVals(blocks: []const TabBlock, bidx: []const ?usize, grands: []const Stats, rname: ?[]const u8, rows: []const []const Value, total_rows: usize, rowv: []f64) diag.Error!void {
     var f: usize = 0;
     for (blocks, 0..) |b, bi| {
         if (bidx[bi]) |ai| {
             const s = computeStats(rows, ai, null);
             for (b.stats.items, 0..) |kw, si| {
                 const dn: ?[]const u8 = if (si < b.denoms.items.len) b.denoms.items[si] else null;
-                // an ALL-only row dimension (#8) has no row var a `<rowvar>`
-                // clause could name — tabBasis1's "" never matches, so such a
-                // clause hits its loud arm, exactly like a bogus denominator.
-                const basis = (try tabBasis1(arena, dn, rname orelse "", s, grands[bi])) orelse return;
+                const basis = if (b.analysisDenom(si)) |di|
+                    computeStats(rows, di, null)
+                else if (dn != null and eqi(dn.?, rname orelse ""))
+                    s
+                else
+                    grands[bi];
                 rowv[f] = tabCellValue(kw, s, basis, rows.len) orelse return unsupported("PROC TABULATE: unknown statistic");
                 f += 1;
             }
@@ -11326,12 +11379,10 @@ fn runTabulateCross(arena: std.mem.Allocator, out: *std.ArrayList(u8), ds: *Data
     var col_lists: ?[]std.ArrayList([]const Value) = null;
     var row_basis: ?[]?Stats = null;
     var col_basis: ?[]?Stats = null;
-    for (blocks) |b| for (b.denoms.items) |dn| {
+    for (blocks) |b| for (b.denoms.items, 0..) |dn, si| {
+        if (b.analysisDenom(si) != null) continue;
         const d = dn orelse continue;
-        if (!eqi(d, "all") and !eqi(d, rname_s) and !eqi(d, ccname)) {
-            unsupported(try std.fmt.allocPrint(arena, "PROC TABULATE: PCTN/PCTSUM denominator '{s}' is not a class variable in this TABLE's crossing", .{d}));
-            return;
-        }
+        if (eqi(d, "all")) continue;
         if (row_lists == null) {
             row_lists = try arena.alloc(std.ArrayList([]const Value), nr);
             col_lists = try arena.alloc(std.ArrayList([]const Value), nc);
@@ -11360,7 +11411,9 @@ fn runTabulateCross(arena: std.mem.Allocator, out: *std.ArrayList(u8), ds: *Data
                 const s = computeStats(match, ai, null);
                 for (stat_kws, 0..) |kw, si| {
                     var basis = grand; // no clause / `<all>` → grand-total denominator
-                    if ((if (si < xb.denoms.items.len) xb.denoms.items[si] else null)) |d| {
+                    if (xb.analysisDenom(si)) |di| {
+                        basis = computeStats(match, di, null);
+                    } else if ((if (si < xb.denoms.items.len) xb.denoms.items[si] else null)) |d| {
                         if (eqi(d, rname_s)) {
                             if (row_basis.?[ri] == null) row_basis.?[ri] = computeStats(row_lists.?[ri].items, ai, null);
                             basis = row_basis.?[ri].?;
@@ -11388,7 +11441,9 @@ fn runTabulateCross(arena: std.mem.Allocator, out: *std.ArrayList(u8), ds: *Data
                 const s = computeStats(match, ai, null);
                 for (ab.stats.items, 0..) |kw, si| {
                     var basis = grand_all;
-                    if ((if (si < ab.denoms.items.len) ab.denoms.items[si] else null)) |d| {
+                    if (ab.analysisDenom(si)) |di| {
+                        basis = computeStats(match, di, null);
+                    } else if ((if (si < ab.denoms.items.len) ab.denoms.items[si] else null)) |d| {
                         if (eqi(d, rname_s)) {
                             basis = computeStats(row_lists.?[ri].items, ai, null); // one column: no basis cache needed
                         } else if (eqi(d, ccname)) {
@@ -11546,7 +11601,12 @@ const TabBlock = struct {
     variable: ?[]const u8 = null,
     stats: std.ArrayList([]const u8) = .empty,
     denoms: std.ArrayList(?[]const u8) = .empty, // parallel to stats
+    analysis_denoms: []const ?usize = &.{},
     is_all: bool = false,
+
+    fn analysisDenom(self: TabBlock, si: usize) ?usize {
+        return if (si < self.analysis_denoms.len) self.analysis_denoms[si] else null;
+    }
 };
 
 /// One parsed TABLE statement: row var (+ALL), optional column class (2-way
@@ -11572,9 +11632,6 @@ const ClassOrder = struct { name: []const u8, order: GroupOrder };
 fn orderFor(list: []const ClassOrder, name: []const u8) ?GroupOrder {
     for (list) |co| {
         if (eqi(co.name, name)) return co.order;
-        // GAP-varcolonprefix-procs: a CLASS `/ order=` copied the PRE-expansion
-        // `pfx:` entry — it covers every var the prefix expanded to.
-        if (co.name.len > 0 and co.name[co.name.len - 1] == ':' and std.ascii.startsWithIgnoreCase(name, co.name[0 .. co.name.len - 1])) return co.order;
     }
     return null;
 }
@@ -11812,7 +11869,7 @@ fn parseTable(arena: std.mem.Allocator, diags: *diag.Diagnostics, toks: []const 
                     spec.all_label = lbl;
                     i += 2;
                 }
-            } else if (nameOrPrefixListed(classes, nm)) { // GAP-varcolonprefix-procs: the class list may still hold `pfx:` wire entries here (parse-time)
+            } else if (nameIn(classes, nm)) {
                 // a CLASS var → the column split. A 2nd DISTINCT one is a nested
                 // column dimension the renderer doesn't model: it used to fall
                 // through to the analysis slot, silently merging cells over it
@@ -11979,20 +12036,7 @@ fn tabCellValue(kw: []const u8, s: Stats, grand: Stats, obs: usize) ?f64 {
         return statValue(sk, s);
     }
     if (eqi(kw, "pctn")) return 100.0 * @as(f64, @floatFromInt(s.n)) / @as(f64, @floatFromInt(grand.n));
-    if (eqi(kw, "pctsum")) return 100.0 * s.sum / grand.sum;
-    return null;
-}
-
-/// GAP-tabdenom denominator basis for a PCTN/PCTSUM `<dim>` cell in the 1-way
-/// table: no clause or `<all>` = the grand total (default); `<rowvar>` holds the
-/// row class fixed, i.e. the cell's own group (SAS: the percent is then 100).
-/// Any other name is not a dimension of this TABLE's crossing → fail loud,
-/// null (never the old "unknown statistic 'grp'").
-fn tabBasis1(arena: std.mem.Allocator, dn: ?[]const u8, rname: []const u8, s: Stats, grand: Stats) !?Stats {
-    const d = dn orelse return grand;
-    if (eqi(d, "all")) return grand;
-    if (eqi(d, rname)) return s;
-    unsupported(try std.fmt.allocPrint(arena, "PROC TABULATE: PCTN/PCTSUM denominator '{s}' is not a class variable in this TABLE's crossing", .{d}));
+    if (eqi(kw, "pctsum")) return if (grand.sum == 0) std.math.nan(f64) else 100.0 * s.sum / grand.sum;
     return null;
 }
 
@@ -12144,17 +12188,6 @@ fn expandVarPrefixes(arena: std.mem.Allocator, ds: *Dataset, names: []const []co
 fn expandVarListPrefixes(arena: std.mem.Allocator, ds: *Dataset, list: *std.ArrayList([]const u8), diags: *diag.Diagnostics, line_no: usize, proc_name: []const u8) diag.Error!void {
     const ev = try expandVarPrefixes(arena, ds, list.items, diags, line_no, proc_name);
     list.* = .{ .items = ev, .capacity = ev.len };
-}
-
-/// Is `nm` named by a class-style list that may still hold not-yet-expanded
-/// "pfx:" entries (parse-time, before the dataset is known)? A wire entry
-/// matches every name starting with its prefix, case-insensitively.
-fn nameOrPrefixListed(list: []const []const u8, nm: []const u8) bool {
-    for (list) |x| {
-        if (eqi(x, nm)) return true;
-        if (x.len > 0 and x[x.len - 1] == ':' and std.ascii.startsWithIgnoreCase(nm, x[0 .. x.len - 1])) return true;
-    }
-    return false;
 }
 
 const Align = enum { left, center, rmargin };
@@ -15192,14 +15225,13 @@ test "GAP-varcolonprefix-procs: `pfx:` expands in MEANS/FREQ/TABULATE (PDV order
         const p_10 = std.mem.indexOf(u8, r, "x10    Frequency").?;
         try t.expect(p_2 < p_1 and p_1 < p_10);
     }
-    // (3) TABULATE `class c:` — the TABLE expression names an EXPANDED var,
-    // matched against the pre-expansion wire form at parse time.
+    // (3) TABULATE resolves TABLE names against the expanded CLASS and VAR lists.
     {
         var lib = Library.init(a);
         try mk(a, &lib);
         var diags = diag.Diagnostics.init(a);
         var out: std.ArrayList(u8) = .empty;
-        const toks = try lex.tokenize(a, "proc tabulate data=t; class c:; table c2, x1*sum; run;", &diags);
+        const toks = try lex.tokenize(a, "proc tabulate data=t; class c:; var x:; table c2, x1*sum; run;", &diags);
         try runTabulate(.{ .arena = a, .lib = &lib, .diags = &diags }, &out, toks);
         try t.expect(std.mem.indexOf(u8, out.items, "|c2  |") != null); // c2 rendered as the row CLASS, not an analysis var
         try t.expectEqual(@as(u8, 0), diag.exitCode(diag.gapHit(), diags.hasErrors()));
@@ -17903,11 +17935,6 @@ test "proc tabulate: 2-way cross, class var in the column dim (BUG-tabulatecross
     try ds.appendRow(&.{ strV("W"), strV("B"), numV(40) });
     try lib.put("d", ds);
 
-    var out: std.ArrayList(u8) = .empty;
-    const toks = try lex.tokenize(a,
-        "proc tabulate data=d; class reg prod; var amt; table reg, prod*amt*sum; run;", &diags);
-    try runTabulate(.{ .arena = a, .lib = &lib, .diags = &diags }, &out, toks);
-
     const want =
         "-------------------\n" ++
         "|     |   prod    |\n" ++
@@ -17919,7 +17946,70 @@ test "proc tabulate: 2-way cross, class var in the column dim (BUG-tabulatecross
         "|E    |  10 |  20 |\n" ++
         "|W    |  30 |  40 |\n" ++
         "-------------------\n";
-    try t.expectEqualStrings(want, out.items);
+    for ([_][]const u8{
+        "proc tabulate data=d; class reg prod; var amt; table reg, prod*amt*sum; run;",
+        "proc tabulate data=d; class _character_; var amt; table reg, prod*amt*sum; run;",
+    }) |source| {
+        var out: std.ArrayList(u8) = .empty;
+        const toks = try lex.tokenize(a, source, &diags);
+        try runTabulate(.{ .arena = a, .lib = &lib, .diags = &diags }, &out, toks);
+        try t.expectEqualStrings(want, out.items);
+    }
+}
+
+test "proc tabulate: reject weights and invalid variable declarations before rendering" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var lib = Library.init(a);
+    const ds = try a.create(Dataset);
+    ds.* = Dataset.init(a, "sales");
+    _ = try ds.addColumn("g", .char);
+    for ([_][]const u8{ "x", "y", "weight" }) |name| _ = try ds.addColumn(name, .num);
+    _ = try ds.addColumn("text_y", .char);
+    try ds.appendRow(&.{ strV("A"), numV(100), numV(10), numV(1), strV("10") });
+    try ds.appendRow(&.{ strV("A"), numV(100), numV(90), numV(3), strV("90") });
+    try lib.put("sales", ds);
+
+    const start = "proc tabulate data=sales; class g; ";
+    const table = "table g, y*pctsum<x>; run;";
+    // SAS weights give 70%. An unweighted calculation would silently print 50%.
+    for ([_][]const u8{
+        start ++ "var x y; weight weight; " ++ table,
+        start ++ "var x y / weight=weight; " ++ table,
+        start ++ "variables x y / weight=weight; " ++ table,
+    }) |source| {
+        defer diag.resetGap();
+        g_test_last_unsup = "";
+        var diags = diag.Diagnostics.init(a);
+        var out: std.ArrayList(u8) = .empty;
+        const toks = try lex.tokenize(a, source, &diags);
+        try runTabulate(.{ .arena = a, .lib = &lib, .diags = &diags }, &out, toks);
+        try t.expectEqual(@as(u8, 2), diag.exitCode(diag.gapHit(), diags.hasErrors()));
+        try t.expect(std.mem.indexOf(u8, g_test_last_unsup, "WEIGHT") != null);
+        try t.expectEqual(@as(usize, 0), out.items.len);
+    }
+    const Case = struct { source: []const u8, message: []const u8 };
+    for ([_]Case{
+        .{ .source = start ++ "var x; table g, x*sum; " ++ table, .message = "The type of name (y) is unknown." },
+        .{ .source = "proc tabulate data=sales; var x y; " ++ table, .message = "The type of name (g) is unknown." },
+        .{ .source = start ++ "var x text_y; table g, text_y*pctsum<x>; run;", .message = "Variable text_y in list does not match type prescribed for this list." },
+    }) |case| {
+        var diags = diag.Diagnostics.init(a);
+        var out: std.ArrayList(u8) = .empty;
+        const toks = try lex.tokenize(a, case.source, &diags);
+        try t.expectError(error.ParseError, runTabulate(.{ .arena = a, .lib = &lib, .diags = &diags }, &out, toks));
+        try t.expectEqualStrings(case.message, diags.list.items[0].message);
+        try t.expectEqual(@as(usize, 0), out.items.len);
+    }
+    // A column called WEIGHT is still legal in VAR and WHERE.
+    {
+        var diags = diag.Diagnostics.init(a);
+        var out: std.ArrayList(u8) = .empty;
+        const toks = try lex.tokenize(a, start ++ "var x y weight; where weight>1; " ++ table, &diags);
+        try runTabulate(.{ .arena = a, .lib = &lib, .diags = &diags }, &out, toks);
+        try t.expect(std.mem.indexOf(u8, out.items, "90") != null);
+    }
 }
 
 test "proc tabulate: PCTN/PCTSUM <denominator> definitions (GAP-tabdenom)" {
@@ -17975,15 +18065,22 @@ test "proc tabulate: PCTN/PCTSUM <denominator> definitions (GAP-tabdenom)" {
         try runTabulate(.{ .arena = a, .lib = &lib, .diags = &diags }, &out, toks);
         try t.expect(std.mem.indexOf(u8, out.items, "100") != null);
     }
-    // a denominator outside the TABLE crossing fails loud, NAMING the
+    // An analysis variable can serve as its own denominator.
+    {
+        var out: std.ArrayList(u8) = .empty;
+        const toks = try lex.tokenize(a, "proc tabulate data=d; class reg prod; var amt; table reg, prod*amt*pctsum<amt>; run;", &diags);
+        try runTabulate(.{ .arena = a, .lib = &lib, .diags = &diags }, &out, toks);
+        try t.expectEqual(@as(usize, 4), std.mem.count(u8, out.items, "100"));
+    }
+    // An undeclared denominator fails loud, NAMING the
     // PCTN/PCTSUM denominator — never the old bogus "unknown statistic 'grp'".
     {
         g_test_last_unsup = "";
         defer diag.resetGap();
         var out: std.ArrayList(u8) = .empty;
-        const toks = try lex.tokenize(a, "proc tabulate data=d; class reg prod; var amt; table reg, prod*amt*pctsum<amt>; run;", &diags);
+        const toks = try lex.tokenize(a, "proc tabulate data=d; class reg prod; var amt; table reg, prod*amt*pctsum<unknownvar>; run;", &diags);
         try runTabulate(.{ .arena = a, .lib = &lib, .diags = &diags }, &out, toks);
-        try t.expect(std.mem.indexOf(u8, g_test_last_unsup, "PCTN/PCTSUM denominator 'amt'") != null);
+        try t.expect(std.mem.indexOf(u8, g_test_last_unsup, "PCTN/PCTSUM denominator 'unknownvar'") != null);
         try t.expect(std.mem.indexOf(u8, g_test_last_unsup, "unknown statistic") == null);
         try t.expectEqual(@as(usize, 0), out.items.len); // nothing rendered past the gap
     }

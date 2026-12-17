@@ -21,7 +21,7 @@ proc tabulate data=s; class reg prod;
 /* 1-way degenerate: <reg> holds the only crossing dimension fixed → 100. */
 proc tabulate data=s; class reg prod; var amt;
   table reg, amt*(sum pctsum<reg>); run;
-/* A denominator outside the TABLE crossing fails loud naming the PCTN/PCTSUM
+/* An undeclared denominator fails loud naming the PCTN/PCTSUM
    denominator — stderr, exit 2, no table below. */
 proc tabulate data=s; class reg prod; var amt;
-  table reg, prod*amt*pctsum<amt>; run;
+  table reg, prod*amt*pctsum<unknownvar>; run;

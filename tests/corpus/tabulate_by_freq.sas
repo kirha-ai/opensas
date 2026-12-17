@@ -14,6 +14,7 @@ run;
 /* control: no BY / no FREQ — plain pooled table */
 proc tabulate data=have;
   class trt;
+  var sales;
   table trt, sales*sum;
 run;
 
@@ -21,6 +22,7 @@ run;
 proc tabulate data=have;
   by site;
   class trt;
+  var sales;
   table trt, sales*sum;
 run;
 
@@ -36,5 +38,6 @@ run;
 proc tabulate data=counts;
   freq f;
   class trt;
+  var sales;
   table trt, sales*(n sum);
 run;

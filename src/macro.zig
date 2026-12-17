@@ -1481,14 +1481,7 @@ fn process(st: *State, src: []const u8, out: *std.ArrayList(u8)) Error!void {
             // `%*` isn't a name-start so it would otherwise leak the `%` to the
             // lexer (BUG-barepct: a real utility macro's `%** … ** ;` → LexError).
             if (bodyText(st, out, in_dq)) trimTo(out, lit_floor);
-            var e = i + 2;
-            // In a macro body the comment's quotes pair, as they did when
-            // the definition was read (findBalancedMend): `%* it's;` runs on
-            // to the `;` after the closing quote.
-            while (e < src.len and src[e] != ';') {
-                if (st.macro_call_depth > 0 and (src[e] == '\'' or src[e] == '"')) e = skipQuoted(src, e) else e += 1;
-            }
-            i = if (e < src.len) e + 1 else e;
+            i = skipMacroComment(src, i, st.macro_call_depth > 0);
         } else if (c == '%' and i + 1 < src.len and isNameStart(src[i + 1])) {
             // BUG-opencodeinvalid: SAS runs open-code statements as it reads
             // them, so a statement before a %PUT is handled (a TITLE takes
@@ -4786,7 +4779,7 @@ fn processBranch(st: *State, src: []const u8, raw: usize, b: Branch, out: *std.A
 /// expanding BODY once per value with `i` bound. Also handles the block form
 /// `%do; BODY %end;` (expand once). `from` is just past `%do`.
 fn handleDo(st: *State, src: []const u8, from: usize, out: *std.ArrayList(u8)) Error!usize {
-    var k = skipWs(src, from);
+    var k = skipWsc(src, from);
 
     // block form `%do;` — no iteration variable
     if (k < src.len and src[k] == ';') {
@@ -5007,7 +5000,16 @@ fn matchingEnd(src: []const u8, from: usize) ?usize {
     var depth: usize = 1;
     var k = from;
     while (k < src.len) {
-        if (matchKeyword(src, k, "do")) {
+        // Ignore %DO and %END inside comments and quoted text.
+        if (src[k] == '%' and k + 1 < src.len and (src[k + 1] == '\'' or src[k + 1] == '"')) {
+            k += 2;
+        } else if (src[k] == '\'' or src[k] == '"') {
+            k = skipQuoted(src, k);
+        } else if (src[k] == '/' and k + 1 < src.len and src[k + 1] == '*') {
+            k = skipBlockComment(src, k);
+        } else if (src[k] == '%' and k + 1 < src.len and src[k + 1] == '*') {
+            k = skipMacroComment(src, k, true);
+        } else if (matchKeyword(src, k, "do")) {
             depth += 1;
             k += "%do".len;
         } else if (matchKeyword(src, k, "end")) {
@@ -5080,19 +5082,21 @@ const Branch = struct { cs: usize, ce: usize, after: usize };
 /// single statement up to (and including) its `;`.
 fn branchUnit(src: []const u8, start: usize) Branch {
     if (matchKeyword(src, start, "do")) {
-        var k = start + "%do".len;
+        // A semicolon inside a comment cannot end the header.
+        const header = skipWsc(src, start + "%do".len);
+        var k = header;
         while (k < src.len and src[k] != ';') k += 1;
         if (k < src.len) k += 1; // past `%do;`
         // matchingEnd tracks nested %do/%end depth so an inner %end doesn't close
         // this branch (BUG-makedateparams: nested `%if %then %do; %if %then %do;
         // … %end; %end;` leaked the outer %end as a stray `%`).
         const end_at = matchingEnd(src, k) orelse src.len;
-        var after = end_at;
-        if (end_at < src.len) {
-            after = end_at + "%end".len;
-            while (after < src.len and src[after] != ';') after += 1;
-            if (after < src.len) after += 1;
-        }
+        const after = pastEnd(src, end_at);
+        // GH#102: only a plain %do; is a wrapper. Pass an entire loop to
+        // handleDo, including its header and matching %end; otherwise a
+        // taken %THEN or %ELSE executes its body unconditionally once.
+        if (header < src.len and src[header] != ';')
+            return .{ .cs = start, .ce = after, .after = after };
         return .{ .cs = k, .ce = end_at, .after = after };
     }
     // BUG-macroelseifchain: an `%if`-headed branch is itself a full conditional
@@ -5781,6 +5785,20 @@ fn skipWs(src: []const u8, i: usize) usize {
     return k;
 }
 
+/// Skip a %* comment through its semicolon. Inside a macro, quoted
+/// semicolons belong to the comment, as in findBalancedMend.
+fn skipMacroComment(src: []const u8, at: usize, in_macro: bool) usize {
+    var k = at + 2;
+    while (k < src.len and src[k] != ';') {
+        if (in_macro and (src[k] == '\'' or src[k] == '"')) {
+            k = skipQuoted(src, k);
+        } else {
+            k += 1;
+        }
+    }
+    return if (k < src.len) k + 1 else k;
+}
+
 /// Index just past a `/* … */` block comment starting at `at` (must be `/*`);
 /// an unterminated comment runs to end-of-source.
 fn skipBlockComment(src: []const u8, at: usize) usize {
@@ -5834,8 +5852,7 @@ fn scanMacroArg(src: []const u8, from: usize) usize {
     return k;
 }
 
-/// Skip whitespace AND `/* … */` comments — used only in the macro header, where
-/// SAS strips comments before parsing the parameter list (BUG-makedateparams).
+/// Skip whitespace and block comments in macro headers and %DO statements.
 fn skipWsc(src: []const u8, i: usize) usize {
     var k = i;
     while (k < src.len) {
@@ -8895,4 +8912,15 @@ test "GAP-sysccmacro: &SYSCC is 1012 after a macro ERROR, 4 after a WARNING, nev
     try std.testing.expectEqualStrings("A0;B4;C1012;D0;E5;", try expand(a,
         "A&syscc;%put &nosuch;B&syscc;%let x=%eval(a+1);C&syscc;%let syscc=0;D&syscc;" ++
         "%let syscc=5;%put &nosuch2;E&syscc;", &d1));
+}
+
+test "GH#102: conditional branches preserve loop headers and skip untaken loops" {
+    const before = "%macro demo;%local i j;%let i=0;";
+    const after = "%let i=%eval(&i+1);%end;[&i]%mend;%demo";
+    try expectExpand(before ++ "%if 1 %then %do %while(&i < 3);" ++ after, "[3]");
+    try expectExpand(before ++ "%if 1 %then %do %while(&i < 0);" ++ after, "[0]");
+    try expectExpand(before ++ "%if 0 %then %do %while(&i < 3);" ++ after, "[0]");
+    try expectExpand(before ++ "%if 0 %then %let i=9;%else %do %until(&i=3);" ++ after, "[3]");
+    try expectExpand(before ++ "%if 1 %then %do j=1 %to 3;" ++ after, "[3]");
+    try expectExpand(before ++ "%if 1 %then %do %while(&i < 2);%let i=%eval(&i+1);%end;%else %let i=9;[&i]%mend;%demo", "[2]");
 }

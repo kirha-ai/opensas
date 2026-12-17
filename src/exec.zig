@@ -1187,6 +1187,9 @@ pub const Executor = struct {
             } else if (dv.late) try self.seedDeclVar(dv);
         }
 
+        // A LENGTH after SET can still change the output width.
+        try self.warnOnNumericNarrowing();
+
         // BUG-speciallistphantom (GH#79): FORMAT/INFORMAT statement and ATTRIB
         // items whose "name" is `_ALL_`/`_NUMERIC_`/`_CHARACTER_` apply to every
         // PDV member of that class (Statements Ref printed p.24), never to a
@@ -2066,8 +2069,6 @@ pub const Executor = struct {
                 };
                 return;
             }
-            if (dv.type == .num and vr.type == .num and dv.len >= 3 and dv.len < 8 and vr.numlen > 0 and vr.numlen != dv.len)
-                self.diags.warn(0, "Multiple lengths were specified for the variable {s} by input data set(s). This may cause truncation of data.", .{dv.name}) catch {};
         };
         try self.seedDeclVar(dv);
     }
@@ -2268,7 +2269,11 @@ pub const Executor = struct {
                 if (decl.type == .char and decl.special == null) {
                     try self.defineCharArrayMembers(decl);
                 } else for (decl.elements) |e| {
-                    _ = try self.pdv.declare(e, decl.type);
+                    const existing = if (self.pdv.indexOf(e)) |id| !self.pdv.vars.items[id].reserved else false;
+                    const id = try self.pdv.declare(e, decl.type);
+                    // Record an explicit 8 too, so a later SET cannot narrow it.
+                    if (!decl.temporary and !existing and decl.num_len >= 3 and decl.num_len <= 8)
+                        self.pdv.vars.items[id].numlen = decl.num_len;
                 }
             },
             // QA tick377 F2: a POINT= lookup's columns are first-mentioned at the
@@ -3729,7 +3734,9 @@ pub const Executor = struct {
         }
         const di = try self.pdv.define(dv.name, dv.type);
         if (dv.type == .char and dv.len > 0) self.pdv.vars.items[di].len = dv.len;
-        if (dv.type == .num and dv.len >= 3 and dv.len < 8) self.pdv.vars.items[di].numlen = dv.len;
+        // An explicit LENGTH 8 restores full precision after a shorter ARRAY
+        // declaration. A declaration without a width must leave it alone.
+        if (dv.type == .num and dv.len >= 3 and dv.len <= 8) self.pdv.vars.items[di].numlen = dv.len;
     }
 
     /// Seed one source dataset's columns into the PDV (define + carry declared
@@ -3767,6 +3774,22 @@ pub const Executor = struct {
         _ = try self.pdv.define("_setobs_", .num);
         const n = self.nobs_total orelse self.physNobs(ds);
         try self.pdv.set("_setobs_", .{ .num = @floatFromInt(n) });
+    }
+
+    /// Warn once per variable, even when several inputs are wider.
+    fn warnOnNumericNarrowing(self: *Executor) Error!void {
+        for (self.pdv.vars.items) |v| {
+            if (v.type != .num or v.numlen == 0) continue;
+            if (v.numlen >= v.widest_num_input) continue;
+
+            if (nameIn(self.by_vars orelse &.{}, v.name)) {
+                try self.diags.warn(0, "Multiple lengths were specified for the BY variable {s} by input data sets and " ++
+                    "LENGTH, FORMAT, INFORMAT, or ATTRIB statements. This might cause unexpected results.", .{v.name});
+            } else {
+                try self.diags.warn(0, "Multiple lengths were specified for the variable {s} by input data set(s). " ++
+                    "This can cause truncation of data.", .{v.name});
+            }
+        }
     }
 
     fn seedColumnsOf(self: *Executor, ds: *Dataset) Error!void {
@@ -3817,18 +3840,10 @@ pub const Executor = struct {
                     self.diags.warn(0, "Multiple lengths were specified for the variable {s} by input data set(s). This may cause truncation of data.", .{c.name}) catch {};
                 }
             };
-            // Same for a NUMERIC source column's declared byte-length (3..7):
-            // carry it into the PDV var's numlen so #46's truncate-on-store
-            // (pdv.truncNum) fires for a SET-inherited length — the 0-row
-            // template idiom carrying SDTM var lengths (GH#59). First source
-            // wins; a same-step LENGTH (seeded earlier) stays.
-            if (c.type == .num) if (c.len) |L| {
-                if (L >= 3 and L < 8 and self.pdv.vars.items[di].numlen == 0) {
-                    self.pdv.vars.items[di].numlen = L;
-                } else if (L >= 3 and L < 8 and self.pdv.vars.items[di].numlen > 0 and L != self.pdv.vars.items[di].numlen) {
-                    self.diags.warn(0, "Multiple lengths were specified for the variable {s} by input data set(s). This may cause truncation of data.", .{c.name}) catch {}; // GH#72 numeric analogue
-                }
-            };
+            const variable = &self.pdv.vars.items[di];
+            if (c.type == .num and variable.type == .num) {
+                variable.noteNumericInput(c.len orelse 8);
+            }
             // carry a source column's label into the step so it survives to
             // this step's output and is visible to VLABEL (BUG-labelspersist).
             // FIRST source wins (BUG-setlabellastwins) — the same rule as
@@ -6394,6 +6409,18 @@ pub const Executor = struct {
             };
             c.args = resolved;
         }
+        if (eqi(c.name, "set")) {
+            if (c.args.len != 1) return self.diags.fail(error.ExecError, 0, "CALL SET requires one data set id.", .{});
+            const id = toF64(try self.ev.eval(&c.args[0]));
+            const key: u64 = @bitCast(id);
+            const alloc = self.ev.state_arena orelse self.ev.arena;
+            if (!self.ev.set_links.contains(key)) {
+                const links = try dsfns.setLinks(alloc, id, self.pdv) orelse
+                    return self.diags.fail(error.ExecError, 0, "CALL SET requires an open data set.", .{});
+                try self.ev.set_links.put(alloc, key, links);
+            }
+            return;
+        }
         if (std.ascii.eqlIgnoreCase(c.name, "missing")) {
             for (c.args) |*argp| switch (argp.*) {
                 // STAT-NAMERANGE-001: `call missing(of x--y);` (SAS 9.4: x a y
@@ -8248,13 +8275,20 @@ pub const Executor = struct {
         // SAS .output() writes ONLY the DEFINEDATA variables; a key is written only
         // when it is also defined as data (BUG-hashoutputkeys) — keys are not dumped
         // automatically (a documented gotcha: add the key to defineData to keep it).
-        for (h.datas.items, 0..) |d, j| _ = try ds.addColumn(d, self.hashOutColType(first, d, j));
+        for (h.datas.items, 0..) |d, j| {
+            const ty = self.hashOutColType(first, d, j);
+            _ = try ds.addColumn(d, ty);
+            if (ty != .num) continue;
+            const slot = self.pdv.indexOf(d) orelse continue;
+            const width = self.pdv.vars.items[slot].numlen;
+            if (width >= 3 and width < 8) ds.setLen(d, width);
+        }
         for (h.entries.items) |e| {
             const cells = try self.arena.alloc(Value, h.datas.items.len);
             for (cells) |*c| c.* = Value.missing; // never read an uninitialized cell, matching hashFind/hashIterMove's `i < len` guard
             for (e.datavals, 0..) |v, i| {
                 if (i >= cells.len) break;
-                cells[i] = v;
+                cells[i] = Pdv.storedValue(v, ds.columns.items[i].len);
             }
             try ds.appendRow(cells);
         }
@@ -9884,32 +9918,17 @@ pub const Executor = struct {
         return out;
     }
 
-    /// SET+BY: truncate a raw BY tuple in place to the PDV storage width so
-    /// last./the sortedness check compare the SAME value first./PDV do — char
-    /// LENGTH and numeric LENGTH<8 byte-truncation (GH#46). Twin of MERGE's
-    /// byTupleInto/by_len (BUG-mergebyvarlen): without it a value differing only
-    /// past the declared length splits a spurious group (wrong last.) or trips a
-    /// spurious "not properly sorted" ERROR when the raw order inverts inside a
-    /// truncated group (BUG-setbyvarlen). `bys[j]` aligns positionally with the
-    /// BY columns / tuple slot.
+    /// A character BY key is shortened when read into the PDV. Numeric
+    /// keys keep their source precision until a new observation is written.
     fn truncBySet(self: *const Executor, tup: []Value) void {
         const bys = self.by_vars orelse return;
         for (bys, 0..) |bv, j| {
             if (j >= tup.len) break;
             const vi = self.pdv.indexOf(bv) orelse continue;
             const vr = self.pdv.vars.items[vi];
-            switch (tup[j]) {
-                .str => |s| if (vr.type == .char and vr.len > 0 and s.len > vr.len) {
-                    tup[j] = .{ .str = s[0..vr.len] };
-                },
-                // ponytail: mirrors pdv.setAt's GH#46 high-N-byte mask; kept local
-                // (3 lines) so the fix stays in exec.zig — pdv.truncNum is the
-                // source of truth if this ever needs to change.
-                .num => |x| if (vr.type == .num and vr.numlen >= 3 and vr.numlen < 8 and std.math.isFinite(x)) {
-                    const shift: u6 = @intCast(8 * (8 - vr.numlen));
-                    tup[j] = .{ .num = @bitCast(@as(u64, @bitCast(x)) & (~@as(u64, 0) << shift)) };
-                },
-            }
+            if (vr.type != .char or vr.len == 0 or tup[j] != .str) continue;
+            const text = tup[j].str;
+            if (text.len > vr.len) tup[j] = .{ .str = text[0..vr.len] };
         }
     }
 
