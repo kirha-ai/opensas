@@ -19,13 +19,41 @@ data _null_;
     rc=close(h);
     stop;
 run;
-/* A shorter character target is compatible. */
+/* Missing units must prevent even the first copy. NOSET skips the transfer. */
 data _null_;
     length ITEM $3;
     h=open('fruits');
     call set(h);
     rc=fetch(h);
-    put rc= ITEM=;
+    msg=sysmsg();
+    put rc= ITEM= msg=;
+    ITEM='old';
+    rc=fetchobs(h,2);
+    msg=sysmsg();
+    put rc= ITEM= msg=;
+    rc=fetchobs(h,2,'NOSET');
+    buffered=getvarn(h,2);
+    put rc= ITEM= buffered=;
+    rc=close(h);
+run;
+/* LABEL alone gives a type mismatch rather than an undefined variable. */
+data _null_;
+    length item $8 units 8;
+    label extra='Reserved only';
+    h=open('fruits');
+    call set(h);
+    rc=fetch(h);
+    msg=sysmsg();
+    put rc= item= units= msg=;
+    rc=close(h);
+run;
+/* A shorter character target is compatible when all variables are defined. */
+data _null_;
+    length ITEM $3 units extra 8;
+    h=open('fruits');
+    call set(h);
+    rc=fetch(h);
+    put rc= ITEM= units=;
     rc=close(h);
 run;
 /* A type mismatch in the second column must prevent even the first copy. */

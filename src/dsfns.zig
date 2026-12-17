@@ -310,19 +310,21 @@ const Pdv = @import("pdv.zig").Pdv;
 const SetLink = struct { col_idx: usize, slot: usize };
 pub const SetBinding = union(enum) {
     links: []const SetLink,
-    incompatible,
+    failure: []const u8,
 };
 
-/// Check every matching variable before FETCH copies the row. A single
-/// type mismatch must leave all the DATA step variables unchanged.
+/// Validate every column before copying anything. FETCH reports the first
+/// failure via SYSMSG() unless NOSET skips the transfer.
 pub fn setLinks(a: std.mem.Allocator, dsid: f64, pdv: *const Pdv) !?SetBinding {
     const o = entry(dsid) orelse return null;
     var links: std.ArrayList(SetLink) = .empty;
     for (o.ds.columns.items, 0..) |c, i| {
-        const slot = pdv.indexOf(c.name) orelse continue;
+        const slot = pdv.indexOf(c.name) orelse return .{
+            .failure = try std.fmt.allocPrint(a, "ERROR: ERROR: DATA step variable {s} not defined..", .{c.name}),
+        };
         const v = pdv.vars.items[slot];
-        if (v.reserved) continue;
-        if (v.type != c.type) return .incompatible;
+        // SAS 9.4 reports a type mismatch for a slot reserved by LABEL alone.
+        if (v.reserved or v.type != c.type) return .{ .failure = "ERROR: ERROR: Incompatible variable types.." };
         try links.append(a, .{ .col_idx = i, .slot = slot });
     }
     return .{ .links = try links.toOwnedSlice(a) };

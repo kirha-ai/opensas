@@ -645,9 +645,8 @@ pub fn dispatch(ev: *eval.Evaluator, name: []const u8, args: []const Value) eval
         const binding = ev.set_links.get(@bitCast(id)) orelse return numVal(0);
         switch (binding) {
             .links => |links| try dsfns.copyLinked(id, ev.pdv, links),
-            .incompatible => {
-                // SAS 9.4 includes both ERROR prefixes in SYSMSG().
-                ev.fetch_message = "ERROR: ERROR: Incompatible variable types..";
+            .failure => |message| {
+                ev.fetch_message = message;
                 return numVal(10005);
             },
         }
