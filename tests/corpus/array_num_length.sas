@@ -36,3 +36,15 @@ data _null_;
     put x= hex16.;
     put u= hex16.;
 run;
+
+/* An explicit ARRAY width of 8 before SET wins over the four-byte input. */
+data widened;
+    array a[1] 8 u;
+    set widths;
+    u=36.6;
+run;
+data _null_;
+    set widened;
+    bytes=vlength(u);
+    put bytes= u= hex16.;
+run;

@@ -1902,11 +1902,18 @@ pub const Parser = struct {
             dim *= d.size;
         };
 
-        // GH#103: both numeric and character arrays allow an element
-        // length before the member list. Use LENGTH's validation rules.
+        // Numeric ARRAY widths follow the SAS 9.4 UNIX/Windows range.
+        // The shared LENGTH check also permits the z/OS two-byte width.
         const is_char = self.p.eat(.dollar);
         const width = self.lengthNumber();
-        try self.checkDeclLen(is_char, width, name, dim_line);
+        if (is_char) {
+            try self.checkDeclLen(true, width, name, dim_line);
+        } else if (width) |n| {
+            if (n < 3 or n > 8) {
+                try self.p.diags.numberedError("352-185", "The length of numeric variables is 3-8.");
+                return error.ParseError;
+            }
+        }
 
         var elems: std.ArrayList([]const u8) = .empty;
         var temporary = false;
@@ -3646,6 +3653,7 @@ pub fn expandProcNumberedRanges(a: std.mem.Allocator, diags: *diag.Diagnostics, 
                 for (list_stmts) |k| if (eqi(t.text, k)) {
                     in_list = true;
                 };
+                if (eqi(proc, "tabulate") and eqi(t.text, "variables")) in_list = true;
                 if (with_output and eqi(t.text, "output")) is_output = true;
             }
             try out.append(a, t);
@@ -6011,8 +6019,9 @@ test "GH#103: numeric array widths accept named and generated members, reject ba
     var diags = diag.Diagnostics.init(a);
     _ = try prog(a, &diags, "array a{2} 8 x y; a{2}=42; array b{2,2} 4 b1-b4; array c{2} 3; array d{2} $ 8 u v;");
     try testing.expect(!diags.hasErrors());
-    for ([_][]const u8{ "array a{2} 9 x y;", "array a{2} 1 x y;" }) |source| {
+    for ([_][]const u8{ "array a{2} 9 x y;", "array a{2} 1 x y;", "array a{2} 2 x y;" }) |source| {
         var bad = diag.Diagnostics.init(a);
         try testing.expectError(error.ParseError, prog(a, &bad, source));
+        try testing.expectEqualStrings("ERROR 352-185: The length of numeric variables is 3-8.", bad.list.items[0].message);
     }
 }

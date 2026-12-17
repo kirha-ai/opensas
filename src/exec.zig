@@ -2271,8 +2271,8 @@ pub const Executor = struct {
                 } else for (decl.elements) |e| {
                     const existing = if (self.pdv.indexOf(e)) |id| !self.pdv.vars.items[id].reserved else false;
                     const id = try self.pdv.declare(e, decl.type);
-                    // A temporary element has no stored column to shorten.
-                    if (!decl.temporary and !existing and decl.num_len >= 3 and decl.num_len < 8)
+                    // Record an explicit 8 too, so a later SET cannot narrow it.
+                    if (!decl.temporary and !existing and decl.num_len >= 3 and decl.num_len <= 8)
                         self.pdv.vars.items[id].numlen = decl.num_len;
                 }
             },
