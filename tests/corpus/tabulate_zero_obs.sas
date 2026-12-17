@@ -11,7 +11,7 @@ y q 2
 run;
 
 /* where= filters to 0 rows -> previously crashed, now renders nothing */
-proc tabulate data=d(where=(v>99)); class r c; table r, c*v*sum; run;
+proc tabulate data=d(where=(v>99)); class r c; var v; table r, c*v*sum; run;
 
 /* column ALL margin over 0 rows: a grand-total column still renders (sum=.) */
 proc tabulate data=d(where=(v>99)); class r c; var v; table r all, c*v*sum all*v*sum; run;
