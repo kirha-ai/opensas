@@ -1,4 +1,5 @@
-/* QA tick284 OVER-STRICT lock for BUG-transposeoptswallow (471645f): PROC
+/* expect-rc: 1 (LET warns when the filtered rows repeat the Beta ID)
+   QA tick284 OVER-STRICT lock for BUG-transposeoptswallow (471645f): PROC
    TRANSPOSE now ERRORs on an unknown header option / sub-statement, and a false
    ERROR is expensive — syntax-check mode (BUG-errhalt) then skips EVERY later
    step of the program. This fixture is the positive control: every option and
