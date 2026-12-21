@@ -4,3 +4,4 @@ stderr-count 1 The file WORK.NOSUCH (memtype=DATA) was not found, but appears on
 stderr-count 0 WARNING
 stderr-count 0 ERROR
 stderr-count 0 UNSUPPORTED
+stderr-count 2 \n

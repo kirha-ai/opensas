@@ -13,3 +13,4 @@ log-row 5     .       .       .       .
 log-row 6 A  0.20000 0.80000 0.12160 0.27840
 stderr-count 0 ERROR:
 stderr-count 0 WARNING:
+stderr-count 14 \n

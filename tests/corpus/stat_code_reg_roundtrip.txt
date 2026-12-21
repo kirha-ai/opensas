@@ -7,3 +7,4 @@ log-row p=   4.500 r=  -4.500 warn=[M ]
 stderr-count 0 ERROR
 stderr-count 0 WARNING
 stderr-count 0 UNSUPPORTED
+stderr-count 4 \n

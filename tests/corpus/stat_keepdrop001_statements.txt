@@ -33,3 +33,4 @@ stderr-count 1 The variable b in the DROP, KEEP, or RENAME list has never been r
 stderr-count 1 The variable e in the DROP, KEEP, or RENAME list has never been referenced
 stderr-count 21 has never been referenced
 stderr-count 0 ERROR
+stderr-count 104 \n

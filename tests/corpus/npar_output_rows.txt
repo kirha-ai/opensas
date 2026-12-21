@@ -8,3 +8,4 @@ log-row 2.000000 ylong . . . . . . . . . . . . . 5.000000 2.000000 0.082085 0.06
 stderr-count 0 ERROR:
 stderr-count 0 WARNING:
 svg-count 0
+stderr-count 6 \n
