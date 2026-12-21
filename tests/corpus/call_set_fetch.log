@@ -1,0 +1,16 @@
+item=Pear units=9
+item=Apple units=7
+item=Pear units=9
+rc=-1 item=Pear
+rc=10005 ITEM=  msg=ERROR: ERROR: DATA step variable units not defined..
+rc=10005 ITEM=old msg=ERROR: ERROR: DATA step variable units not defined..
+rc=0 ITEM=old buffered=9
+rc=10005 item=  units=. msg=ERROR: ERROR: Incompatible variable types..
+rc=0 ITEM=App units=7
+rc=10005 ITEM=  units=kept
+msg=ERROR: ERROR: Incompatible variable types.. cleared=1
+rc=10005 ITEM=old units=kept
+third=ERROR: ERROR: Incompatible variable types..
+rc=0 ITEM=old units=kept
+rc=10005 item=101 units=99
+rc=0 item=101 units=99 buffered=7

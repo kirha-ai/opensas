@@ -1,0 +1,5 @@
+rc=0 item=Apple units=7 pos=2 buffered=9
+rc=0 item=Pear units=9
+rc=0 item=Pear units=9 pos=1 buffered=7
+rc=0 item=Pear units=9
+rc=-1 item=Pear units=9

@@ -59,6 +59,9 @@ pub const Evaluator = struct {
     pdv: *pdv_mod.Pdv,
     diags: *diag.Diagnostics,
     call_fn: ?CallFn = null,
+    // CALL SET links belong to one DATA step, never to a global PDV pointer.
+    set_links: std.AutoHashMapUnmanaged(u64, @import("dsfns.zig").SetBinding) = .empty,
+    fetch_message: []const u8 = "",
     /// LAG/DIF state (semantics live in functions.zig). Keyed per call site;
     /// each value is that call's FIFO of recent inputs. Holds `Value` (not just
     /// f64) so `lag()` of a CHARACTER variable returns the prior row's string

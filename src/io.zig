@@ -1400,7 +1400,8 @@ pub fn seedColumns(ds: *Dataset, pdv: *const Pdv) std.mem.Allocator.Error!void {
 pub fn snapshot(ds: *Dataset, pdv: *const Pdv) std.mem.Allocator.Error!void {
     const cells = try ds.arena.alloc(Value, ds.columns.items.len);
     for (ds.columns.items, 0..) |col, i| {
-        cells[i] = pdv.get(col.name) orelse missingOf(col.type);
+        const v = pdv.get(col.name) orelse missingOf(col.type);
+        cells[i] = if (col.type == .num) Pdv.storedValue(v, col.len) else v;
     }
     try ds.appendRow(cells);
 }

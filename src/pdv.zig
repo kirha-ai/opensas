@@ -167,11 +167,20 @@ pub const Var = struct {
     // The over-cap char-length ERROR (max_char_len) fires ONCE per var, not
     // per row — loadRow writes by slot on every row of every source.
     len_err_reported: bool = false,
+    widest_num_input: u8 = 0,
     // STAT-PDVORDER-001: slot held by a statement that positions but does not
     // define a variable (LABEL, ATTRIB LABEL=). SAS 9.4 runs: `label q='l'; x=1;
     // input p q;` -> q x p, while `label q='l'; x=1;` outputs only x. The first defining mention
     // (define/declare) clears it; a still-reserved var is not written out.
     reserved: bool = false,
+
+    /// The first input sets the width unless LENGTH overrides it.
+    /// Remember the widest input so we can warn after all declarations.
+    pub fn noteNumericInput(self: *Var, width: usize) void {
+        if (width < 3 or width > 8) return;
+        if (self.numlen == 0) self.numlen = width;
+        if (width > self.widest_num_input) self.widest_num_input = @intCast(width);
+    }
 };
 
 pub const Pdv = struct {
@@ -352,14 +361,8 @@ pub const Pdv = struct {
             if (invalid) try self.set("_error_", .{ .num = 1 });
             return;
         }
-        // A declared numeric LENGTH < 8 stores only the high N bytes of the
-        // 8-byte IEEE double, zeroing the low 8−N — SAS's deliberate precision
-        // loss (GH#46). Bit-mask on store; missing (non-finite NaN) is left
-        // untouched so it stays missing-of-type.
-        if (vr.type == .num and vr.numlen > 0 and vr.numlen < 8 and v == .num and std.math.isFinite(v.num)) {
-            vr.value = .{ .num = truncNum(v.num, vr.numlen) };
-            return;
-        }
+        // Numeric LENGTH applies to the saved observation. Keep full precision
+        // here for expressions, comparisons and later OUTPUTs in this step.
         // num→char on STORE: a char var receiving a numeric cell. Two callers,
         // both wanting the COMPACT (left-justified) value:
         // (a) SET/MERGE/UPDATE loads where CSV type inference read a really-char
@@ -459,11 +462,19 @@ pub const Pdv = struct {
         if (vr.len == 0) vr.desc_len = w;
     }
 
+    /// Apply a numeric output width to a copy only. Missing-value tags are
+    /// encoded in NaNs and must survive unmodified.
+    pub fn storedValue(v: Value, width: ?usize) Value {
+        const n = width orelse return v;
+        if (n >= 3 and n < 8 and v == .num and std.math.isFinite(v.num))
+            return .{ .num = truncNum(v.num, n) };
+        return v;
+    }
+
     /// Keep the high `n` bytes (n=3..7) of the 8-byte IEEE double, zeroing the
     /// low 8−n (big-endian view: `bits & (~0 << 8*(8−n))`). len5 of 36.6 →
-    /// 40424CCCCC000000 = 36.59999990463257 (validated GH#46). pub so PROC
-    /// APPEND's FORCE store reconciliation reuses it (BUG-appendcharwidth) —
-    /// this is the source of truth; exec.zig's truncBySet keeps a local copy.
+    /// 40424CCCCC000000 = 36.59999990463257 (validated GH#46).
+    /// DATA step output and PROC APPEND share this conversion.
     pub fn truncNum(x: f64, n: usize) f64 {
         const shift: u6 = @intCast(8 * (8 - n));
         const mask: u64 = ~@as(u64, 0) << shift;
@@ -824,7 +835,9 @@ test "GH#46: numeric LENGTH<8 stores the high N bytes of the IEEE double" {
         var v = try pdv.define("x", .num);
         pdv.vars.items[v].numlen = t.n;
         try pdv.set("x", .{ .num = 36.6 });
-        try std.testing.expectEqual(t.bits, @as(u64, @bitCast(pdv.get("x").?.num)));
+        const live = pdv.get("x").?;
+        try std.testing.expectEqual(@as(f64, 36.6), live.num);
+        try std.testing.expectEqual(t.bits, @as(u64, @bitCast(Pdv.storedValue(live, t.n).num)));
         pdv.vars.items[v].numlen = 0; // reset for the next round
         _ = &v;
     }
@@ -840,7 +853,7 @@ test "GH#46: numeric LENGTH<8 stores the high N bytes of the IEEE double" {
     var m = try pdv.define("z", .num);
     pdv.vars.items[m].numlen = 5;
     try pdv.set("z", Value.missing);
-    try std.testing.expect(pdv.get("z").?.isMissing());
+    try std.testing.expect(Pdv.storedValue(pdv.get("z").?, 5).isMissing());
     _ = &m;
 }
 

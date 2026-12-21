@@ -29,15 +29,18 @@ data _null_; length g $1; set dB; by g;
   put "B g=" g "x=" x "first=" first.g "last=" last.g;
 run;
 
-/* Repro C — numeric LENGTH variant (GH#46 byte-truncation): length x 3 makes
-   1.0001 and 1.0002 collide (one group), 1.0003 truncates apart (own group). */
+/* Repro C — numeric BY keys retain full precision during the step. Only
+   after writing a short numeric column do the first two keys coincide. */
 data dC; input x y; datalines;
 1.0001 1
 1.0002 2
 1.0003 3
 ;
 run;
-data _null_; length x 3; set dC; by x;
+data shortKeys; length x 3; set dC; by x;
+  put "live " y= "first=" first.x "last=" last.x;
+run;
+data _null_; set shortKeys; by x;
   put "C x=" x "y=" y "first=" first.x "last=" last.x;
 run;
 

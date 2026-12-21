@@ -238,7 +238,15 @@ pub fn interpret(a: std.mem.Allocator, out: *std.ArrayList(u8), diags: *sas.diag
     // on runtime macro timing, so this side-effect-free pass is safe and avoids
     // double-loading per chunk.
     var junk = sas.diag.Diagnostics.init(a);
-    const setup_expanded = sas.macro.expand(a, src, &junk) catch "";
+    // GH#104: this speculative expansion precedes PROC FORMAT. Its format
+    // lookups must not print to stderr or set the run's format error flag.
+    // Restore error handling before any real step or macro is evaluated.
+    const setup_expanded = setup: {
+        const saved = sas.format.nofmterr();
+        sas.format.setNoFmtErr(true);
+        defer sas.format.setNoFmtErr(saved);
+        break :setup sas.macro.expand(a, src, &junk) catch "";
+    };
     // GH#17 ISS-macrolinemap: if the macro processor transformed the source at all,
     // every line the run reports is a POST-EXPANSION offset (macro bodies/%do add
     // newlines the source never had), so diag marks those positions `(expanded Lnn)`
@@ -10646,4 +10654,102 @@ test "BUG-opencodeinvalid: an invalid open-code statement is reported before a l
     try std.testing.expect(err_at < put_at);
     // A %PUT inside an open DATA step still waits for the step boundary.
     try expectPutLog("title 'T';\n%put B;\ndata _null_; x=1; %put mid; put x=; run;\n", "NOTE: B\nNOTE: mid\nx=1\n");
+}
+
+test "GH#104: speculative macro expansion cannot report missing user formats" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    defer resetRcSignals();
+    var out: std.ArrayList(u8) = .empty;
+    var log: []const u8 = "";
+    const source =
+        \\proc format; value $fruit 'A'='Apple'; value numfruit 1='Pear'; run;
+        \\%put LABEL=%sysfunc(putc(A,$fruit.));
+        \\%put NUMBER=%sysfunc(putn(1,numfruit.));
+    ;
+    try std.testing.expectEqual(@as(u8, 0), try rcOf(arena.allocator(), &out, source, &log));
+    try std.testing.expect(std.mem.indexOf(u8, log, "LABEL=Apple") != null);
+    try std.testing.expect(std.mem.indexOf(u8, log, "NUMBER=Pear") != null);
+    try std.testing.expectEqual(@as(u8, 1), try rcOf(arena.allocator(), &out, "%put %sysfunc(putc(A,$unknownfruit.));", &log));
+}
+
+test "GH#102: comments after %do preserve branch boundaries and loop headers" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    defer resetRcSignals();
+    var out: std.ArrayList(u8) = .empty;
+    var log: []const u8 = "";
+    const source =
+        \\%macro demo;
+        \\  %local i; %let i=0;
+        \\  %if 1 %then %do /* note */ ; %let i=5; %end; %else %let i=7;
+        \\  %put THEN=&i;
+        \\  %if 0 %then %do /* skip; */ ; %let i=9; %end;
+        \\  %else %do /* one; */ /* two */ ; %let i=2; %end;
+        \\  %put ELSE=&i;
+        \\  %if 1 %then %do /* loop */ %while(&i<5); %let i=%eval(&i+1); %end;
+        \\  %put LOOP=&i;
+        \\  %if 1 %then %do;
+        \\    %if 1 %then %do /* avoid %end; */ ; %put INNER; %end;
+        \\    /* %do; */ %put OUTER;
+        \\  %end;
+        \\  %if 1 %then %do;
+        \\    %* Avoid %end here;
+        \\    %* Ignore "quoted ;" and %do here;
+        \\    %put TAKEN;
+        \\  %end;
+        \\  %else %put WRONG;
+        \\  %put FINISHED;
+        \\%mend;
+        \\%demo
+    ;
+    // The regression printed the right first value AND leaked a stray %END.
+    try std.testing.expectEqual(@as(u8, 0), try rcOf(arena.allocator(), &out, source, &log));
+    for ([_][]const u8{ "THEN=5", "ELSE=2", "LOOP=5", "INNER", "OUTER", "TAKEN", "FINISHED" }) |line|
+        try std.testing.expect(std.mem.indexOf(u8, log, line) != null);
+    try std.testing.expect(std.mem.indexOf(u8, log, "WRONG") == null);
+    try std.testing.expect(std.mem.indexOf(u8, log, "WARNING:") == null);
+}
+
+test "numeric LENGTH before or after SET can widen a short input without a warning" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    defer resetRcSignals();
+    var out: std.ArrayList(u8) = .empty;
+    var log: []const u8 = "";
+    const source =
+        \\data short; length x 4; x=1; run;
+        \\data wide; length x 8; set short; x=36.6; run;
+        \\data _null_; set wide; lx=vlength(x); put lx= x= hex16.; run;
+        \\data wider; set short; length x 6; x=36.6; run;
+        \\data _null_; set wider; lx=vlength(x); put lx= x= hex16.; run;
+    ;
+    try std.testing.expectEqual(@as(u8, 0), try rcOf(arena.allocator(), &out, source, &log));
+    try std.testing.expect(std.mem.indexOf(u8, log, "lx=8 x=40424CCCCCCCCCCD") != null);
+    try std.testing.expect(std.mem.indexOf(u8, log, "lx=6 x=40424CCCCCCC0000") != null);
+    try std.testing.expect(std.mem.indexOf(u8, log, "WARNING:") == null);
+}
+
+test "SET keeps the first numeric width and warns once on narrowing, identifying BY keys" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    defer resetRcSignals();
+    var out: std.ArrayList(u8) = .empty;
+    var log: []const u8 = "";
+    const source =
+        \\data wide; length x 8; x=36.6; run;
+        \\data short; length x 4; x=1; run;
+        \\data ws; set wide short; run;
+        \\data sw; set short wide wide; run;
+        \\data _null_; set ws; if _n_=1; lx=vlength(x); put lx= x= hex16.; run;
+        \\data _null_; set sw; if _n_=2; lx=vlength(x); put lx= x= hex16.; run;
+        \\data keys; k=1.0001; run;
+        \\data narrow; length k 3; set keys; by k; run;
+    ;
+    try std.testing.expectEqual(@as(u8, 0), try rcOf(arena.allocator(), &out, source, &log));
+    try std.testing.expect(std.mem.indexOf(u8, log, "lx=8 x=40424CCCCCCCCCCD") != null);
+    try std.testing.expect(std.mem.indexOf(u8, log, "lx=4 x=40424CCC00000000") != null);
+    try std.testing.expectEqual(@as(usize, 2), std.mem.count(u8, log, "WARNING:"));
+    try std.testing.expect(std.mem.indexOf(u8, log, "for the variable x by input data set(s)") != null);
+    try std.testing.expect(std.mem.indexOf(u8, log, "for the BY variable k by input data sets") != null);
 }

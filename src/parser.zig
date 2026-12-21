@@ -1069,8 +1069,8 @@ pub const Parser = struct {
 
     /// `length v1 $ n1 v2 n2 …;` — records char lengths (with `$`) so assignments
     /// truncate; numeric lengths (GH#46) are carried via main.lengthVars into the
-    /// PDV var's numlen, truncating each store to the high N of 8 IEEE bytes (a
-    /// deliberate precision loss, not a no-op). Declarative → an inert node here.
+    /// PDV var's numlen, shortening the numeric value only when writing an
+    /// observation. Declarative → an inert node here.
     /// ponytail: must precede the assignments it governs (we parse top-down), and
     /// truncation only — SAS also blank-pads a short value to n (put trims it).
     fn parseLength(self: *Parser) Error!ast.Stmt {
@@ -1902,12 +1902,18 @@ pub const Parser = struct {
             dim *= d.size;
         };
 
-        // optional `$ [len]` — a character array (its members are char, optionally
-        // of a declared length).
+        // Numeric ARRAY widths follow the SAS 9.4 UNIX/Windows range.
+        // The shared LENGTH check also permits the z/OS two-byte width.
         const is_char = self.p.eat(.dollar);
-        var char_len: usize = 0;
-        if (is_char and self.p.check(.number))
-            char_len = std.fmt.parseInt(usize, self.p.advance().text, 10) catch 0;
+        const width = self.lengthNumber();
+        if (is_char) {
+            try self.checkDeclLen(true, width, name, dim_line);
+        } else if (width) |n| {
+            if (n < 3 or n > 8) {
+                try self.p.diags.numberedError("352-185", "The length of numeric variables is 3-8.");
+                return error.ParseError;
+            }
+        }
 
         var elems: std.ArrayList([]const u8) = .empty;
         var temporary = false;
@@ -2019,7 +2025,7 @@ pub const Parser = struct {
             if (k >= elements.len) break;
             try self.explicit_init_vars.append(self.p.arena, elements[k]);
         }
-        return .{ .array = .{ .name = name, .elements = elements, .inits = inits_ow, .temporary = temporary, .type = if (is_char) .char else .num, .char_len = char_len, .special = special, .range = range_spec } };
+        return .{ .array = .{ .name = name, .elements = elements, .inits = inits_ow, .temporary = temporary, .type = if (is_char) .char else .num, .char_len = if (is_char) width orelse 0 else 0, .num_len = if (is_char) 0 else width orelse 0, .special = special, .range = range_spec } };
     }
 
     fn parsePut(self: *Parser) Error!ast.Stmt {
@@ -3647,6 +3653,7 @@ pub fn expandProcNumberedRanges(a: std.mem.Allocator, diags: *diag.Diagnostics, 
                 for (list_stmts) |k| if (eqi(t.text, k)) {
                     in_list = true;
                 };
+                if (eqi(proc, "tabulate") and eqi(t.text, "variables")) in_list = true;
                 if (with_output and eqi(t.text, "output")) is_output = true;
             }
             try out.append(a, t);
@@ -3744,12 +3751,13 @@ fn scanStarDims(a: std.mem.Allocator, toks: []const Token, brace: usize) Error!?
     return .{ .dims = list.items, .after = j + 1 };
 }
 
-/// Skip an optional `$ [len]` after an array dimension to reach the member list.
+/// Mirror parseArray's optional type marker and length in the array pre-scan.
 fn memberStart(toks: []const Token, at: usize) usize {
     var j = at;
-    if (j < toks.len and toks[j].tag == .dollar) {
+    if (j < toks.len and toks[j].tag == .dollar) j += 1;
+    if (j < toks.len and toks[j].tag == .number) {
         j += 1;
-        if (j < toks.len and toks[j].tag == .number) j += 1;
+        while (j < toks.len and toks[j].tag == .dot) j += 1;
     }
     return j;
 }
@@ -6002,4 +6010,18 @@ test "STAT-NAMERANGE-001: name range lists outside OF/KEEP/DROP fail loud; arith
     const k = try prog(a, &d, "keep a--y q;");
     try testing.expectEqualStrings("\x03a\x00y\x00all", k[0].keep[0]);
     try testing.expectEqualStrings("q", k[0].keep[1]);
+}
+
+test "GH#103: numeric array widths accept named and generated members, reject bad lengths" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var diags = diag.Diagnostics.init(a);
+    _ = try prog(a, &diags, "array a{2} 8 x y; a{2}=42; array b{2,2} 4 b1-b4; array c{2} 3; array d{2} $ 8 u v;");
+    try testing.expect(!diags.hasErrors());
+    for ([_][]const u8{ "array a{2} 9 x y;", "array a{2} 1 x y;", "array a{2} 2 x y;" }) |source| {
+        var bad = diag.Diagnostics.init(a);
+        try testing.expectError(error.ParseError, prog(a, &bad, source));
+        try testing.expectEqualStrings("ERROR 352-185: The length of numeric variables is 3-8.", bad.list.items[0].message);
+    }
 }
