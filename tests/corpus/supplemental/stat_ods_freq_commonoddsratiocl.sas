@@ -13,7 +13,6 @@ ods output CommonOddsRatioCL=captured;
 proc freq data=sample; tables g*r*c; exact comor; weight f;
 run;
 data _null_;
-  file print;
   length line $512 nm $32 kind $4 fmt infmt $49 lab $256;
   id=open('work.captured','i');
   if id>0 then do;
@@ -36,7 +35,6 @@ data _null_;
 run;
 
 data _null_;
-  file print;
   length line $512 text $256;
   id=open('work.captured','i');
   if id>0 then do;

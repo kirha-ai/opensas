@@ -11,7 +11,6 @@ proc datasets lib=work nolist noprint;
   contents data=keep3;
 quit;
 data _null_;
-  file print;
   t1 = exist('tmp_1');
   t2 = exist('tmp_2');
   k = exist('keep3');

@@ -30,7 +30,6 @@ exact wilcoxon / point midp;
 output out=stats wilcoxon;
 run;
 data _null_;
-  file print;
 set stats;
 format visit _WIL_ Z_WIL PL_WIL PR_WIL P2_WIL PTL_WIL PTR_WIL PT2_WIL XPL_WIL XPR_WIL XPT_WIL XMP_WIL XP2_WIL _KW_ DF_KW P_KW XP_KW XPT_KW XMP_KW 12.6;
 put visit _VAR_ _WIL_ Z_WIL PL_WIL PR_WIL P2_WIL PTL_WIL PTR_WIL PT2_WIL XPL_WIL XPR_WIL XPT_WIL XMP_WIL XP2_WIL _KW_ DF_KW P_KW XP_KW XPT_KW XMP_KW;

@@ -1,10 +1,10 @@
 # corpus assertions
-row ODS_ROWS|1
-stdout-count 3 ODS_COL|
-row ODS_COL|1|NVars|num|8|4.||
-row ODS_COL|2|Variables|char|11|||
-row ODS_COL|3|VarNames|char|18|||
-stdout-count 3 ODS_VALUE|
-row ODS_VALUE|1|NVars|2~2e-08
-row ODS_VALUE|1|Variables|Variables:
-row ODS_VALUE|1|VarNames|a        b
+log-row ODS_ROWS|1
+stderr-count 3 ODS_COL|
+log-row ODS_COL|1|NVars|num|8|4.||
+log-row ODS_COL|2|Variables|char|11|||
+log-row ODS_COL|3|VarNames|char|18|||
+stderr-count 3 ODS_VALUE|
+log-row ODS_VALUE|1|NVars|2~2e-08
+log-row ODS_VALUE|1|Variables|Variables:
+log-row ODS_VALUE|1|VarNames|a        b

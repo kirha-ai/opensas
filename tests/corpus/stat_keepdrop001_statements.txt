@@ -1,6 +1,30 @@
 # corpus assertions
 # Column sets and log-line counts from SAS 9.4 runs (STAT-KEEPDROP-001); opensas omits the final period.
-words c01 x=1 a=. b=. y=3 c02 x=1 a=. b=. y=3 c03 x=1 a=. b=. y=3 c04 x=. a=. b=. y=. c05 x=1 a=. b=. y=3 c06 x=1 a=. b=2 y=3 c07 x=1 a=. b=. y=. c11 x=1 a=. b=. y=3 c12 x=1 a=. b=. y=3 c13 x=1 a=. b=. y=. c14 x=1 a=. b=. y=3 c38 x=1 a=. b=. y=. c39 x=. a=. b=. y=. c40 x=1 a=. b=. y=3 q01 x=1 a=. b=. y=3 q02 x=1 a=. b=. y=3 q03 x=1 a=. b=. y=3 q06 x=. a=2 b=. y=3 q07 x=1 a=. b=. y=3 q08 x=. a=. b=. y=. q10 x=. a=. b=. y=. r02 x=1 a=2 b=. y=3 r05 x=1 a=. b=. y=. r06 x=1 a=2 b=. y=3 q09 x1=1 x2=. x3=3
+log-row c01 x=1 a=. b=. y=3
+log-row c02 x=1 a=. b=. y=3
+log-row c03 x=1 a=. b=. y=3
+log-row c04 x=. a=. b=. y=.
+log-row c05 x=1 a=. b=. y=3
+log-row c06 x=1 a=. b=2 y=3
+log-row c07 x=1 a=. b=. y=.
+log-row c11 x=1 a=. b=. y=3
+log-row c12 x=1 a=. b=. y=3
+log-row c13 x=1 a=. b=. y=.
+log-row c14 x=1 a=. b=. y=3
+log-row c38 x=1 a=. b=. y=.
+log-row c39 x=. a=. b=. y=.
+log-row c40 x=1 a=. b=. y=3
+log-row q01 x=1 a=. b=. y=3
+log-row q02 x=1 a=. b=. y=3
+log-row q03 x=1 a=. b=. y=3
+log-row q06 x=. a=2 b=. y=3
+log-row q07 x=1 a=. b=. y=3
+log-row q08 x=. a=. b=. y=.
+log-row q10 x=. a=. b=. y=.
+log-row r02 x=1 a=2 b=. y=3
+log-row r05 x=1 a=. b=. y=.
+log-row r06 x=1 a=2 b=. y=3
+log-row q09 x1=1 x2=. x3=3
 stderr-count 12 The variable a in the DROP, KEEP, or RENAME list has never been referenced
 stderr-count 1 The variable A in the DROP, KEEP, or RENAME list has never been referenced
 stderr-count 3 The variable x in the DROP, KEEP, or RENAME list has never been referenced

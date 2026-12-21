@@ -9,7 +9,6 @@ ods output LRChiSqMC=captured;
 proc freq data=sample; tables r*c; exact pchi lrchi mhchi / mc n=500 seed=12; weight f;
 run;
 data _null_;
-  file print;
   length line $512 nm $32 kind $4 fmt infmt $49 lab $256;
   id=open('work.captured','i');
   if id>0 then do;

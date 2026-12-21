@@ -1,4 +1,5 @@
-SYSSCPL-OK
-SYSGET-OK
-CODES-OK
-g=42
+# corpus assertions
+log-row SYSSCPL-OK
+log-row SYSGET-OK
+log-row CODES-OK
+log-row g=42
