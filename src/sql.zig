@@ -273,19 +273,21 @@ const LenCtx = struct {
 /// for the shapes pinned by SAS 9.4 M9 runs; null = not modelled (the column
 /// then carries no length and PROC COMPARE says so). Pinned: a literal is its
 /// own length (an empty one 1, 0 as an operand of `||`); a column its length;
-/// `a||b` the sum; SUBSTR/SUBSTRN/UPCASE/LOWCASE/STRIP/TRIM/TRIMN/LEFT/RIGHT/
-/// COMPRESS/TRANSLATE/PROPCASE/REVERSE/COMPBL/SCAN take the first argument's
-/// length; CAT/CATS/CATT/CATX/TRANWRD/IFC/QUOTE are 200; COALESCE is its
-/// longest argument; PUT and INPUT with an explicit width are that width
+/// `a||b` the sum; a call SAS evaluates when it compiles the query is as long
+/// as its value (`cats('CARDIAC',' DISORDERS')` is $16; sqlConstness says
+/// which calls those are, sqlFoldedLen how long); a call that runs per row
+/// has its function's length: 200 (sql_len200), the first argument's
+/// (sql_first_arg), 1 for CHAR/FIRST/BYTE, 20 for STNAME/FIPNAME, the longest
+/// argument for COALESCE; PUT and INPUT with an explicit width are that width
 /// (`put(x,5.1)` 5, `input(c,$2.)` 2), PUT without one the format's default
 /// width (format.putDefaultWidth); a CASE, nested or not, is its longest
-/// result; a scalar subquery is its one column's length. SAS evaluates
-/// SUBSTR/STRIP/TRIM/COMPRESS/SCAN/COMPBL/REPEAT/CAT*/QUOTE/IFC/COALESCEC on
-/// constants when it compiles the query, and the column is as long as that
-/// value (`cats('CARDIAC',' DISORDERS')` is $16), see sqlConstness. Never
-/// guess a length from the stored values for another shape: a recorded length
-/// truncates, an unrecorded one only makes COMPARE warn (bit 16). Rule and the
-/// other producers: `copyColAttrs` (src/proc.zig).
+/// result; a scalar subquery is its one column's length (sqlSubqueryLen).
+/// Never guess a length from the stored values for another shape: a recorded
+/// length truncates, an unrecorded one only makes COMPARE warn (bit 16). Rule
+/// and the other producers: `copyColAttrs` (src/proc.zig). ponytail: BETWEEN
+/// and IS NULL are rewritten to comparisons before this runs, so a condition
+/// of only literals (`ifc(1 between 0 and 2,'yes','no')`, 200 on SAS) is
+/// taken as folded.
 fn sqlExprLen(cx: *LenCtx, toks: []const Token) ?usize {
     if (toks.len == 0) return null;
     // a `||` chain at depth 0 (a CASE counts as a level): the sum of its operands
@@ -369,15 +371,18 @@ fn sqlOperandLen(cx: *LenCtx, toks_in: []const Token) ?usize {
     const fname = toks[0].text;
     const args = toks[2 .. toks.len - 1];
     const first_end = sqlArgEnd(args, 0);
-    const cat_family = isOneOf(fname, &.{ "cat", "cats", "catt", "catx", "ifc", "quote" });
-    if (cat_family or isOneOf(fname, &sql_folded)) switch (sqlConstness(cx, args)) {
+    if (isOneOf(fname, &.{ "stname", "fipname" })) return 20;
+    if (isOneOf(fname, &.{ "char", "first", "byte" })) return 1;
+    const constness = sqlConstness(cx, toks);
+    // (PUT is as wide as its format either way, the rule below)
+    if (!eqi(fname, "put")) switch (constness) {
         .constant => return sqlFoldedLen(cx, toks),
+        // not pinned as folded or not: the run-time length could be wrong
         .unknown => return null,
-        .runtime => if (cat_family) return 200,
+        .runtime => {},
     };
-    if (eqi(fname, "tranwrd")) return 200;
-    if (isOneOf(fname, &.{ "substr", "substrn", "upcase", "lowcase", "strip", "trim", "trimn", "left", "right", "compress", "translate", "propcase", "reverse", "compbl", "scan", "scanq" }))
-        return sqlExprLen(cx, args[0..first_end]);
+    if (isOneOf(fname, &sql_len200)) return 200;
+    if (isOneOf(fname, &sql_first_arg)) return sqlExprLen(cx, args[0..first_end]);
     if (eqi(fname, "coalesce")) {
         var best: usize = 0;
         var a0: usize = 0;
@@ -426,69 +431,203 @@ fn sqlOperandLen(cx: *LenCtx, toks_in: []const Token) ?usize {
     return null;
 }
 
-/// Calls SAS folds on constant arguments, apart from the CAT family.
-const sql_folded = [_][]const u8{ "substr", "strip", "trim", "compress", "scan", "scanq", "compbl", "repeat", "coalescec", "byte" };
+/// Functions SAS folds when every argument is a constant (SAS 9.4 M9:
+/// `cats(F(…))` is as long as the value, not 200). Listed only when the value
+/// opensas computes is as long as SAS's. ponytail: SUBPAD, INPUTC, PUTC,
+/// STNAME, FIPNAME, TIME and DATETIME are folded by SAS too but stay unlisted
+/// (their values differ in length here, or change between two evaluations),
+/// so a column built on a constant call of one carries no length.
+const sql_folded = [_][]const u8{
+    "cat",      "cats",     "catt",       "catx",       "ifc",      "quote",    "substr",  "strip",    "trim",
+    "compress", "scan",     "scanq",      "compbl",     "repeat",   "coalescec", "byte",   "upcase",   "lowcase",
+    "translate", "propcase", "reverse",   "left",       "right",    "put",      "char",    "first",    "dequote",
+    "choosec",  "nliteral", "md5",        "catq",       "putn",     "collate",  "urldecode", "urlencode", "htmlencode",
+    "htmldecode",
+    // numeric results, as arguments of the above
+    "length",   "lengthn",  "lengthc",    "lengthm",    "abs",      "max",      "min",     "mod",      "int",
+    "round",    "index",    "indexc",     "find",       "findc",    "sqrt",     "floor",   "ceil",     "sign",
+    "log",      "log10",    "exp",        "year",       "month",    "day",      "qtr",     "weekday",  "hour",
+    "minute",   "second",   "mdy",        "dhms",       "hms",      "today",    "date",    "datepart", "timepart",
+    "count",    "countc",   "countw",     "verify",     "rank",     "anyalpha", "anydigit", "notdigit", "missing",
+    "n",        "nmiss",    "cmiss",      "ifn",        "intck",    "intnx",    "inputn",  "sum",      "mean",
+    "std",      "range",    "largest",    "ordinal",    "constant", "band",     "fact",    "comb",     "trunc",
+    "fuzz",     "compare",  "spedis",     "whichc",     "whichn",   "yrdif",    "datdif",  "juldate",
+};
+
+/// Functions SAS never folds: a call on constants runs per row and has the
+/// run-time length (`cats(trimn('a'))` is 200, `soundex('abcdef')` $6).
+const sql_never_folded = [_][]const u8{
+    "coalesce", "tranwrd",  "transtrn", "trimn",    "substrn",  "symget",   "symgetn",  "sysget",  "getoption",
+    "resolve",  "input",    "rand",     "ranuni",   "uniform",  "normal",   "rannor",   "soundex", "sha256",
+    "sha256hex", "hashing", "prxchange", "prxmatch", "ksubstr", "kupcase",  "klowcase", "kstrip",  "kleft",
+    "ktrim",    "kreverse", "kscan",    "kcompress",
+};
+
+/// Functions whose result is 200 long when they run per row (and at most 200
+/// when folded: `cats(<250-character literal>)` and `repeat('a',250)` are 200).
+const sql_len200 = [_][]const u8{
+    "cat",      "cats",     "catt",     "catx",    "ifc",       "quote",    "tranwrd",   "transtrn", "repeat",
+    "subpad",   "choosec",  "nliteral", "md5",     "catq",      "coalescec", "putn",     "inputc",   "collate",
+    "urlencode", "htmlencode", "sha256", "sha256hex", "hashing", "prxchange", "symget",  "sysget",   "resolve",
+    "getoption",
+};
+
+/// Functions whose result is as long as their first argument when they run
+/// per row.
+const sql_first_arg = [_][]const u8{
+    "substr",   "substrn",  "upcase",   "lowcase",  "strip",    "trim",      "trimn",    "left",     "right",
+    "compress", "translate", "propcase", "reverse", "compbl",   "scan",      "scanq",    "dequote",  "putc",
+    "urldecode", "htmldecode", "soundex", "ksubstr", "kupcase", "klowcase",  "kstrip",   "kleft",    "ktrim",
+    "kreverse", "kscan",    "kcompress",
+};
 
 fn isOneOf(name: []const u8, list: []const []const u8) bool {
     for (list) |x| if (eqi(name, x)) return true;
     return false;
 }
 
-/// Are a call's arguments constants SAS folds? `runtime`: no (a column, `||`,
-/// CASE, or a call SAS leaves to run time: `cats(trimn('a'))` is 200);
-/// `unknown`: a function not pinned either way.
-fn sqlConstness(cx: *LenCtx, args: []const Token) enum { constant, runtime, unknown } {
-    var unknown = false;
-    for (args, 0..) |tk, i| {
-        if (tk.tag == .concat) return .runtime;
-        if (tk.tag != .name) continue;
-        if (tkKw(tk, "case") or tkKw(tk, "calculated") or tkKw(tk, "select")) return .runtime;
-        if (i + 1 < args.len and args[i + 1].tag == .lparen) {
-            if (isOneOf(tk.text, &.{ "coalesce", "tranwrd", "trimn", "substrn", "symget", "rand" })) return .runtime;
-            if (!isOneOf(tk.text, &sql_folded) and !isOneOf(tk.text, &.{ "cat", "cats", "catt", "catx", "ifc", "quote", "upcase", "lowcase", "translate", "propcase", "reverse", "left", "right", "put", "input" })) unknown = true;
-            continue;
-        }
-        if (resolveCol(cx.ds, tk.text) != null) return .runtime;
-        for (cx.prior) |pc| if (eqi(pc.name, tk.text)) return .runtime;
-        // the name of a format: `…, date9.)` or `…, $char.)`
-        if (i > 0 and (args[i - 1].tag == .comma or args[i - 1].tag == .dollar) and i + 1 < args.len and args[i + 1].tag == .dot and (i + 2 == args.len or args[i + 2].tag != .name)) continue;
-        // a qualified column `t.c`
-        if (std.mem.indexOfScalar(u8, tk.text, '.') != null or (i + 2 < args.len and args[i + 1].tag == .dot)) return .runtime;
-        unknown = true;
-    }
-    return if (unknown) .unknown else .constant;
+const Constness = enum { constant, runtime, unknown };
+
+fn isOperatorTok(tk: Token) bool {
+    return switch (tk.tag) {
+        .plus, .minus, .star, .slash, .star2, .eq, .ne, .lt, .le, .gt, .ge, .min_op, .max_op, .amp, .pipe, .caret => true,
+        .name => isOneOf(tk.text, &.{ "and", "or", "not", "eq", "ne", "lt", "le", "gt", "ge" }),
+        else => false,
+    };
 }
 
-/// The length of a call on constants: that of its value, at least 1.
+/// Does SAS evaluate the expression when it compiles the query? `runtime`: no;
+/// `unknown`: it holds a function or a form not pinned either way. Pinned on
+/// SAS 9.4 M9: a literal is constant; operators fold over literals only
+/// (`cats(1+1=2)` is $1, `cats(length('abc')+1)` and `ifc(length('a')=1,'yes',
+/// 'no')` are 200); `||`, CASE, IN, BETWEEN, LIKE, IS and a subquery never
+/// fold; a call folds when its function does (sql_folded) and every argument
+/// is constant (`substr('abcdef',length('ab'))` is $5); one run-time part
+/// makes the whole expression run-time (`repeat(trimn('a'),2)` is 200).
+fn sqlConstness(cx: *LenCtx, toks: []const Token) Constness {
+    if (toks.len == 0) return .unknown;
+    var depth: usize = 0;
+    var has_op = false;
+    for (toks) |tk| {
+        if (tk.tag == .lparen) depth += 1 else if (tk.tag == .rparen) {
+            if (depth == 0) return .unknown;
+            depth -= 1;
+        } else if (depth == 0) {
+            if (tk.tag == .concat) return .runtime;
+            if (tk.tag == .name and isOneOf(tk.text, &.{ "case", "calculated", "select", "in", "between", "like", "is", "contains" })) return .runtime;
+            if (isOperatorTok(tk)) has_op = true;
+        }
+    }
+    if (depth != 0) return .unknown;
+    if (has_op) {
+        for (toks) |tk| switch (tk.tag) {
+            .number, .string, .lparen, .rparen => {},
+            .name => if (!isOperatorTok(tk)) return .runtime, // a call or a column as an operand
+            else => if (!isOperatorTok(tk)) return .unknown,
+        };
+        return .constant;
+    }
+    if (toks.len == 1) switch (toks[0].tag) {
+        .number, .string, .dot => return .constant,
+        .name => {
+            const nm = toks[0].text;
+            if (resolveCol(cx.ds, nm) != null or std.mem.indexOfScalar(u8, nm, '.') != null) return .runtime;
+            for (cx.prior) |pc| if (eqi(pc.name, nm)) return .runtime;
+            return .unknown;
+        },
+        else => return .unknown,
+    };
+    if (toks[0].tag == .lparen) {
+        if (sqlCloseParen(toks, 0) != toks.len - 1) return .unknown;
+        return sqlConstness(cx, toks[1 .. toks.len - 1]);
+    }
+    if (toks[0].tag != .name) return .unknown;
+    // a qualified column `t.c`
+    if (toks.len == 3 and toks[1].tag == .dot and toks[2].tag == .name) return .runtime;
+    if (toks[1].tag != .lparen or sqlCloseParen(toks, 1) != toks.len - 1) return .unknown;
+    const fname = toks[0].text;
+    if (isOneOf(fname, &sql_never_folded)) return .runtime;
+    var res: Constness = if (isOneOf(fname, &sql_folded)) .constant else .unknown;
+    const args = toks[2 .. toks.len - 1];
+    var a0: usize = 0;
+    var n: usize = 0;
+    while (a0 < args.len) : (n += 1) {
+        const e = sqlArgEnd(args, a0);
+        // the format of PUT is not an expression (a folded width-less $QUOTE
+        // is cut to the argument's length on SAS, not here)
+        if (n == 1 and eqi(fname, "put")) {
+            if (e - a0 == 3 and args[a0].tag == .dollar and tkKw(args[a0 + 1], "quote")) res = .unknown;
+        } else switch (sqlConstness(cx, args[a0..e])) {
+            .runtime => return .runtime,
+            .unknown => res = .unknown,
+            .constant => {},
+        }
+        a0 = e + 1;
+    }
+    return res;
+}
+
+/// The length of a call on constants: that of its value, at least 1. A value
+/// over 200 is cut to 200 by the functions that are 200 long at run time
+/// (sql_len200); the other functions keep it (`upcase(<250-character
+/// literal>)` is $250).
 fn sqlFoldedLen(cx: *LenCtx, toks: []const Token) ?usize {
     // diagnostics of this evaluation are dropped: the rows' own one reports
     var scratch = diag.Diagnostics.init(cx.arena);
     const v = evalConst(cx.arena, &scratch, toks) catch return null;
     if (v != .str or scratch.hasErrors() or v.str.len > pdv_mod.max_char_len) return null;
     cx.blank = std.mem.trimEnd(u8, v.str, " ").len == 0;
+    if (v.str.len > 200) {
+        if (isOneOf(toks[0].text, &sql_len200)) return 200;
+        // a 200-long call below the top was cut to 200 before the outer one
+        // ran (`strip(repeat('a',250))` is $200): the run-time rule of a
+        // first-argument function says how long, another shape is not modelled
+        for (toks[1..], 1..) |tk, i| if (tk.tag == .name and i + 1 < toks.len and toks[i + 1].tag == .lparen and isOneOf(tk.text, &sql_len200)) {
+            if (!isOneOf(toks[0].text, &sql_first_arg)) return null;
+            const args = toks[2 .. toks.len - 1];
+            return sqlExprLen(cx, args[0..sqlArgEnd(args, 0)]);
+        };
+    }
     return @max(v.str.len, 1);
 }
 
-/// A scalar subquery `(select item from table …)`: the item's length in its own
-/// table (a `length=` there does not change it and is left
-/// unrecorded here, as are joins, set operators and inline views).
+/// A scalar subquery `(select item from …)`: the item's length in its own
+/// query; a `length=` there does not change it (SAS 9.4 M9: `(select max(k)
+/// length=20 from b)` is b.k's $11). Over one table the item is read off the
+/// tokens, so a correlated subquery is covered. Over a join, an inline view or
+/// a table with RENAME= the subquery is run once more and its column's length
+/// taken (SAS 9.4 M9: `(select max(b.k) from a inner join b on …)` is $11,
+/// `(select max(g2) from (select grp||'x' as g2 from a))` $7, `(select max(k)
+/// from b(rename=(k=kk grp=k)))` b.grp's $9). ponytail: a correlated subquery
+/// of those shapes cannot run alone and stays unrecorded, as does a column of
+/// the outer query in the select list (`(select max(a.long) from b)`, $40 on
+/// SAS). A set operator makes the column as long as its longest arm (SAS 9.4
+/// M9: `(select max(sub) from a except select max(k) from b)` is $11); that
+/// subquery too is run once more.
 fn sqlSubqueryLen(cx: *LenCtx, toks: []const Token) ?usize {
     var depth: usize = 0;
     for (toks) |tk| {
         if (tk.tag == .lparen) depth += 1 else if (tk.tag == .rparen) {
             depth -|= 1;
-        } else if (depth == 0 and (tkKw(tk, "union") or tkKw(tk, "except") or tkKw(tk, "intersect") or tkKw(tk, "outer"))) return null;
+        } else if (depth == 0 and (tkKw(tk, "union") or tkKw(tk, "except") or tkKw(tk, "intersect") or tkKw(tk, "outer"))) return sqlSubqueryRunLen(cx, toks, null);
     }
     const q = cx.arena.create(Query) catch return null;
     q.* = parseQuery(cx.arena, toks) catch {
         g_into_err = null;
         return null;
     };
-    if (q.star or q.items.len != 1 or q.joins.len != 0 or q.from_sub != null or q.into.len != 0) return null;
-    // data set options keep the lengths, except that RENAME= moves a name
-    if (q.from_opts) |opts| for (opts) |tk| if (tkKw(tk, "rename")) return null;
+    if (q.star or q.items.len != 1 or q.into.len != 0 or q.items[0].is_star) return null;
+    var rename = false;
+    if (q.from_opts) |opts| for (opts) |tk| if (tkKw(tk, "rename")) {
+        rename = true;
+    };
+    if (q.joins.len != 0 or q.from_sub != null or rename) {
+        const items = cx.arena.dupe(Item, q.items) catch return null;
+        items[0].length = null;
+        q.items = items;
+        return sqlSubqueryRunLen(cx, toks, q);
+    }
     const it = q.items[0];
-    if (it.is_star or it.length != null) return null;
     var inner: LenCtx = .{ .arena = cx.arena, .lib = cx.lib, .ds = cx.lib.find(q.table) orelse return null, .prior = &.{}, .sub = q };
     if (it.case_toks) |ct| return sqlCaseLen(&inner, ct);
     if (it.expr_toks) |et| return sqlExprLen(&inner, et);
@@ -499,6 +638,30 @@ fn sqlSubqueryLen(cx: *LenCtx, toks: []const Token) ?usize {
     const j = resolveCol(inner.ds, it.col orelse return null) orelse return null;
     const c = inner.ds.columns.items[j];
     return if (c.type == .char) c.len else null;
+}
+
+/// Run a scalar subquery alone (the parsed `q`, or the tokens when it holds a
+/// set operator) and return the length its one character column gets; null
+/// when it cannot run alone or the length is not known. Diagnostics of this
+/// run are dropped: the rows' own one reports. The module state of the outer
+/// query is put back (as viewHook does).
+fn sqlSubqueryRunLen(cx: *LenCtx, toks: []const Token, q: ?*const Query) ?usize {
+    var scratch = diag.Diagnostics.init(cx.arena);
+    const saved = .{ g_into_err, g_select_rows, g_scope, g_scope_len, g_scope_full, g_from_alias, g_opts, g_feedback };
+    defer {
+        g_into_err = saved[0];
+        g_select_rows = saved[1];
+        g_scope = saved[2];
+        g_scope_len = saved[3];
+        g_scope_full = saved[4];
+        g_from_alias = saved[5];
+        g_opts = saved[6];
+        g_feedback = saved[7];
+    }
+    const ran = if (q) |x| execQuery(cx.arena, cx.lib, &scratch, x.*) else execSelect(cx.arena, cx.lib, &scratch, toks);
+    const res = (ran catch return null) orelse return null;
+    if (scratch.hasErrors() or res.cols.len != 1 or res.cols[0].type != .char) return null;
+    return res.cols[0].len;
 }
 
 /// A CASE body (the tokens between `case` and `end`): the longest THEN/ELSE

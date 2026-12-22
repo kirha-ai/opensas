@@ -665,9 +665,13 @@ fn userFmtSetDefault(v: Value, spec: Spec) usize {
 /// unknown for another width-less one). `$`, `$CHAR`,
 /// `$UPCASE`: the source length `src_len` (`$.` is an ERROR in the DATA step);
 /// `$HEX` twice that; `$QUOTE` source + 2 in the DATA step, the source length
-/// in PROC SQL. ponytail: a format whose width-less rendering HERE can be
-/// longer than SAS's default width (Z, F, HEX, ROMAN, WORDS, BINARY, NLNUM,
-/// DTMONYY) stays unrecorded, since PROC SQL truncates to a recorded length.
+/// in PROC SQL. A numeric format is listed in builtinDefaultWidth only once
+/// its width-less rendering HERE is never longer than that width, since PROC
+/// SQL truncates to a recorded length (SAS 9.4 M9, DATA step and PROC SQL
+/// alike: Z and F 1, OCTAL 3, DTMONYY 5, ROMAN, NLNUM and PERCENTN 6, HEX and
+/// BINARY 8, NLMNY and NLMNYI 9, WORDS and WORDF 10, SSN 11, NUMX 12,
+/// WORDDATX 18, NLDATE 20, WEEKDATX 29). ponytail: NLDATM (30), NLTIME (20)
+/// and FRACT (10) stay unrecorded until their width-less values match SAS.
 pub fn putDefaultWidth(spec_text: []const u8, src_len: ?usize, sql: bool) ?usize {
     const spec = parseSpec(spec_text);
     if (spec.w != 0 or spec.d != 0) return null;
@@ -702,22 +706,23 @@ fn builtinDefaultWidth(spec: Spec, src_len: ?usize, sql: bool) ?usize {
         return null;
     }
     const table = .{
-        .{ 1, .{ "qtr", "weekday" } },
+        .{ 1, .{ "qtr", "weekday", "z", "f" } },
         .{ 2, .{ "day", "month", "hour" } },
-        .{ 3, .{ "qtrr", "julday" } },
+        .{ 3, .{ "qtrr", "julday", "octal" } },
         .{ 4, .{ "year", "dtyear" } },
-        .{ 5, .{ "monyy", "julian", "hhmm", "mmss" } },
-        .{ 6, .{ "comma", "commax", "dollar", "dollarx", "percent", "negparen", "euro", "eurox", "pvalue", "yymmn", "yyq" } },
+        .{ 5, .{ "monyy", "julian", "hhmm", "mmss", "dtmonyy" } },
+        .{ 6, .{ "comma", "commax", "dollar", "dollarx", "percent", "negparen", "euro", "eurox", "pvalue", "yymmn", "yyq", "roman", "nlnum", "percentn" } },
         .{ 7, .{ "date", "dtdate", "yymm", "yymmc", "mmyy", "mmyys" } },
-        .{ 8, .{ "time", "tod", "mmddyy", "ddmmyy", "yymmdd", "yymmddb", "yymmddd", "yymmddn", "yymmdds", "mmddyyb", "mmddyyc", "mmddyyd", "mmddyyn", "mmddyyp", "mmddyys", "ddmmyyb", "ddmmyyc", "ddmmyyd", "ddmmyyn", "ddmmyyp", "ddmmyys", "e8601tm", "b8601tm" } },
-        .{ 9, .{ "monname", "downame" } },
-        .{ 10, .{ "e8601da", "e8601dn", "b8601da", "nengo" } },
-        .{ 11, .{"timeampm"} },
-        .{ 12, .{ "best", "d", "e" } },
+        .{ 8, .{ "time", "tod", "mmddyy", "ddmmyy", "yymmdd", "yymmddb", "yymmddd", "yymmddn", "yymmdds", "mmddyyb", "mmddyyc", "mmddyyd", "mmddyyn", "mmddyyp", "mmddyys", "ddmmyyb", "ddmmyyc", "ddmmyyd", "ddmmyyn", "ddmmyyp", "ddmmyys", "e8601tm", "b8601tm", "hex", "binary" } },
+        .{ 9, .{ "monname", "downame", "nlmny", "nlmnyi" } },
+        .{ 10, .{ "e8601da", "e8601dn", "b8601da", "nengo", "words", "wordf" } },
+        .{ 11, .{ "timeampm", "ssn" } },
+        .{ 12, .{ "best", "d", "e", "numx" } },
         .{ 16, .{"datetime"} },
-        .{ 18, .{"worddate"} },
+        .{ 18, .{ "worddate", "worddatx" } },
         .{ 19, .{ "e8601dt", "b8601dt", "dateampm" } },
-        .{ 29, .{"weekdate"} },
+        .{ 20, .{"nldate"} },
+        .{ 29, .{ "weekdate", "weekdatx" } },
     };
     inline for (table) |row| inline for (row[1]) |name| if (eqi(spec.name, name)) return row[0];
     return null;
@@ -2826,9 +2831,9 @@ fn renderHexChar(arena: std.mem.Allocator, s: []const u8, w: usize) Error![]cons
 /// `00`). Missing is right-justified. Default w 3 (live SAS 9.4).
 fn renderOctal(arena: std.mem.Allocator, x: f64, w: usize) Error![]const u8 {
     if (std.math.isNan(x)) return justRight(arena, missStr(x), w);
-    const overflow = !std.math.isFinite(x) or @abs(x) >= 18446744073709551616.0;
-    var v: u128 = if (overflow) std.math.maxInt(u128) else @intFromFloat(@trunc(@abs(x)));
-    if (x < 0 and !overflow) v = 0 -% v;
+    // an infinity saturates like any out-of-range value (satIntBits)
+    const bits: u64 = if (std.math.isFinite(x)) satIntBits(x) else if (x > 0) std.math.maxInt(i64) else @as(u64, 1) << 63;
+    var v: u128 = @bitCast(@as(i128, @as(i64, @bitCast(bits)))); // sign-extended past 21 digits
     const out = try arena.alloc(u8, w);
     var i: usize = w;
     while (i > 0) {
@@ -2837,6 +2842,18 @@ fn renderOctal(arena: std.mem.Allocator, x: f64, w: usize) Error![]const u8 {
         v >>= 3;
     }
     return out;
+}
+
+/// The integer part of a finite `x` as 64-bit two's complement, the way HEXw.,
+/// OCTALw. and BINARYw. see it. A value outside the signed 64-bit range
+/// saturates (SAS 9.4 M9: `put(9.3e18,hex8.)` and `put(1e300,hex8.)` are
+/// `FFFFFFFF`, `put(-9.3e18,hex8.)` and `put(-1e300,hex8.)` `00000000`,
+/// `put(-1e20,octal3.)` `000`, `put(-1e20,binary8.)` `00000000`).
+fn satIntBits(x: f64) u64 {
+    const whole = @trunc(x);
+    if (whole >= 9223372036854775808.0) return std.math.maxInt(i64);
+    if (whole <= -9223372036854775808.0) return @as(u64, 1) << 63;
+    return @bitCast(@as(i64, @intFromFloat(whole)));
 }
 
 fn renderHexNum(arena: std.mem.Allocator, x: f64, w: usize) Error![]const u8 {
@@ -2857,19 +2874,10 @@ fn renderHexNum(arena: std.mem.Allocator, x: f64, w: usize) Error![]const u8 {
         }
         return out;
     }
-    // |x| >= 2^64 overflows the u64 cast → abort (BUG-fmtnumoverflow). SAS caps
-    // the field on overflow; clamp to the field-full value (all-F digits).
-    const overflow = @abs(x) >= 18446744073709551616.0;
-    var v: u64 = if (overflow) std.math.maxInt(u64) else @intFromFloat(@trunc(@abs(x)));
-    // In-range negatives → two's-complement, masked to the field's 4*w bits. Masking
-    // also matches the existing low-digit truncation for oversized positives, and an
-    // overflowed value (capped to all-1s) stays field-full (all-F) either sign. Top
-    // nibble of an in-range negative is nonzero, so the field fills with F's here
-    // rather than the zero-pad below.
-    if (w > 0) { // w<16 guaranteed here (w>=16 returned above)
-        if (x < 0 and !overflow) v = 0 -% v;
-        v &= (@as(u64, 1) << @intCast(4 * w)) - 1;
-    }
+    // The integer part as 64-bit two's complement, saturated (satIntBits), cut
+    // to the field's 4*w bits.
+    var v: u64 = satIntBits(x);
+    if (w > 0) v &= (@as(u64, 1) << @intCast(4 * w)) - 1; // w<16 here (w>=16 returned above)
     var tmp: [16]u8 = undefined;
     var n: usize = 0;
     if (v == 0) {
@@ -4844,7 +4852,7 @@ const roman_numerals = [_]RomanNumeral{
     .{ .v = 10, .s = "X" },   .{ .v = 9, .s = "IX" },   .{ .v = 5, .s = "V" },   .{ .v = 4, .s = "IV" }, .{ .v = 1, .s = "I" },
 };
 
-/// ROMANw. — a positive integer in Roman numerals (M repeated past 3999).
+/// ROMANw. — an integer below 10000 in Roman numerals (M repeated past 3999).
 /// Non-integers are truncated toward zero; zero is `0` and a negative value
 /// is `-` plus the numeral of its magnitude. Default w 6. The result is
 /// LEFT-justified in the field and one wider than w is asterisks (SAS 9.4:
@@ -4853,8 +4861,10 @@ const roman_numerals = [_]RomanNumeral{
 fn renderRoman(arena: std.mem.Allocator, x: f64, w: usize) Error![]const u8 {
     const width = if (w == 0) 6 else w;
     if (std.math.isNan(x)) return renderChar(arena, missStr(x), width); // left, like the numerals
-    if (!(x > -1.0e15 and x < 1.0e15))
-        return justRight(arena, try std.fmt.allocPrint(arena, "{d}", .{x}), width);
+    // 10000 and above has no numeral: asterisks at every width (SAS 9.4 M9:
+    // `put(9999,roman32.)` is MMMMMMMMMCMXCIX, `put(10000,roman32.)` and
+    // `put(-10000,roman32.)` 32 asterisks).
+    if (!(x > -10000 and x < 10000)) return stars(arena, width);
     const n: i64 = @intFromFloat(@trunc(x));
     var body: std.ArrayList(u8) = .empty;
     if (n == 0) {
@@ -4919,8 +4929,10 @@ fn spellWords(arena: std.mem.Allocator, body: *std.ArrayList(u8), n_in: u64) Err
 /// WORDSw. — a number in English words, LEFT-justified into w. Negatives get
 /// a leading "minus"; a fraction is written as truncated hundredths
 /// ("one and ninety-nine hundredths" for 1.999); a value too long for w keeps
-/// w-1 characters plus `*`. Missing is "missing" and |x| >= 1e15 is
-/// "large number" (SAS 9.4 runs).
+/// w-1 characters plus `*`. Missing is "missing"; an integer part of 1e9 or
+/// more is "large_number", with the "minus" of a negative one (SAS 9.4 M9:
+/// `put(999999999.99,words60.)` is spelled out, `put(1e9,words60.)` is
+/// `large_number`, `put(-1e9,words60.)` `minus large_number`).
 fn renderWords(arena: std.mem.Allocator, x: f64, w: usize) Error![]const u8 {
     return renderWordsOrF(arena, x, w, false);
 }
@@ -4932,8 +4944,9 @@ fn renderWordsOrF(arena: std.mem.Allocator, x: f64, w: usize, fraction: bool) Er
     var body: std.ArrayList(u8) = .empty;
     if (std.math.isNan(x)) {
         try body.appendSlice(arena, "missing");
-    } else if (!std.math.isFinite(x) or @abs(x) >= 1.0e15) {
-        try body.appendSlice(arena, "large number");
+    } else if (!std.math.isFinite(x) or @abs(x) >= 1.0e9) {
+        if (x < 0) try body.appendSlice(arena, "minus ");
+        try body.appendSlice(arena, "large_number");
     } else {
         if (x < 0) try body.appendSlice(arena, "minus ");
         const ax = @abs(x);
@@ -5099,16 +5112,10 @@ fn renderSecond(arena: std.mem.Allocator, x: f64, w: usize) Error![]const u8 {
 fn renderBinaryNum(arena: std.mem.Allocator, x: f64, w: usize) Error![]const u8 {
     if (std.math.isNan(x)) return justRight(arena, missStr(x), w); // BUG-missingrender: SAS 9.4 M9 `.`/`A`/`_` right-aligned
     if (!std.math.isFinite(x)) return renderChar(arena, "", w);
-    // |x| >= 2^64 overflows the u64 cast → abort (BUG-fmtnumoverflow); clamp to
-    // the field-full value (all-1 bits), matching renderHexNum.
-    const overflow = @abs(x) >= 18446744073709551616.0;
-    var v: u64 = if (overflow) std.math.maxInt(u64) else @intFromFloat(@trunc(@abs(x)));
-    // In-range negatives → two's-complement, masked to the field's w bits (see
-    // renderHexNum); overflowed values stay field-full (all-1s) either sign.
-    if (w > 0) {
-        if (x < 0 and !overflow) v = 0 -% v;
-        if (w < 64) v &= (@as(u64, 1) << @intCast(w)) - 1;
-    }
+    // the integer part as saturated 64-bit two's complement (satIntBits),
+    // cut to the field's w bits
+    var v: u64 = satIntBits(x);
+    if (w > 0 and w < 64) v &= (@as(u64, 1) << @intCast(w)) - 1;
     var tmp: [64]u8 = undefined;
     var n: usize = 0;
     if (v == 0) {
@@ -5687,9 +5694,20 @@ test "Ew. scientific format + BEST rounding-overflow residual (BUG-eformat)" {
 
 test "BUG-fmtnumoverflow: HEX/BINARY/E guard huge + denormal doubles (no SIGABRT)" {
     // |x| >= 2^64 overflowed the u64 cast in renderHexNum(w<16)/renderBinaryNum
-    // → abort on valid finite data. Now caps the field (all-F / all-1).
+    // → abort on valid finite data. Now saturates at the signed 64-bit range
+    // (satIntBits; SAS 9.4 M9: all-F above it, all-0 below it).
     try expectFmt("FFFFFFFF", .{ .num = 1e300 }, "hex8.");
-    try expectFmt("FFFFFFFFFF", .{ .num = -1e250 }, "hex10.");
+    try expectFmt("0000000000", .{ .num = -1e250 }, "hex10.");
+    try expectFmt("FFFFFFFF", .{ .num = 9.3e18 }, "hex8.");
+    try expectFmt("00000000", .{ .num = -9.3e18 }, "hex8.");
+    try expectFmt("000000", .{ .num = -1e20 }, "octal6.");
+    try expectFmt("00000000", .{ .num = -1e20 }, "binary8.");
+    try expectFmt("FFFEFFFFFFFF", .{ .num = -4294967297 }, "hex12.");
+    // ROMAN stops at 9999 and WORDS below 1e9 (SAS 9.4 M9)
+    try expectFmt("MMMMMMMMMCMXCIX ", .{ .num = 9999 }, "roman16.");
+    try expectFmt("****************", .{ .num = 10000 }, "roman16.");
+    try expectFmt("large_number        ", .{ .num = 1e9 }, "words20.");
+    try expectFmt("minus large_number  ", .{ .num = -1e9 }, "words20.");
     try expectFmt("1111111111111111", .{ .num = 1e300 }, "binary16.");
     // small magnitudes still render their real value, not the cap.
     try expectFmt("000000FF", .{ .num = 255 }, "hex8.");

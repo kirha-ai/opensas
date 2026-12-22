@@ -2910,15 +2910,26 @@ pub const Executor = struct {
 
     /// GAP-charlenunknown: `a{i}` (any subscript, `_temporary_` or not) has the
     /// length of the LONGEST member (members $3 $12 $5 give 12,
-    /// also for `a{1}`; `array t{3} $5 _temporary_` 5, without `$w` 8). Null
-    /// when a member's length is unknown, and for `_character_`-style lists.
+    /// also for `a{1}`; `array t{3} $5 _temporary_` 5, without `$w` 8). A
+    /// special list (`_character_`, `_all_`, `a--b`) is the same over the
+    /// members the ARRAY statement froze (SAS 9.4 M9: `length a $3 b $12 c $5;
+    /// array ch{*} _character_; y=ch{i};` gives y $12, a character variable
+    /// created after the statement does not count). Null when a member's
+    /// length is unknown, and for a special list no walk has frozen.
     fn arrayDescLen(self: *Executor, a: ast.ArrayRef) ?usize {
-        if (a.special != null) return null;
+        var elements = a.elements;
+        if (a.special != null) {
+            var buf: [64]u8 = undefined;
+            if (a.name.len > buf.len) return null;
+            elements = self.pdv.frozen_arrays.get(std.ascii.lowerString(&buf, a.name)) orelse return null;
+        }
         var best: usize = 0;
-        for (a.elements) |e| {
+        for (elements) |e| {
             const vr = self.pdv.vars.items[self.pdv.indexOf(e) orelse return null];
-            if (vr.type != .char or vr.len == 0) return null;
-            best = @max(best, vr.len);
+            if (vr.type != .char) return null;
+            const len = if (vr.len > 0) vr.len else vr.desc_len;
+            if (len == 0) return null;
+            best = @max(best, len);
         }
         return if (best > 0) best else null;
     }
@@ -2999,7 +3010,15 @@ pub const Executor = struct {
                 {
                     // `y=t{i};` is a copy: later stores truncate too (for example:
                     // `y=t{i}; y='abcdefghijklmnop';` with t $5 → 'abcde')
-                    if (self.arrayDescLen(a.value.array_ref)) |L| self.pdv.stampLen(a.target, L);
+                    if (self.arrayDescLen(a.value.array_ref)) |L| {
+                        self.pdv.stampLen(a.target, L);
+                        // the target of a special-list element is typed only
+                        // when the step runs: its length rides as a descriptor
+                        if (a.value.array_ref.special != null) {
+                            try self.desc_lens.append(self.arena, .{ .name = a.target, .len = L });
+                            self.pdv.stampDescLen(a.target, L);
+                        }
+                    }
                 } else if ((a.value.* == .call or a.value.* == .binary) and !eqi(a.target, "_infile_") and
                     !TextualWalk.has(w.assigned.items, a.target) and !TextualWalk.has(w.defined.items, a.target))
                 {
