@@ -178,6 +178,19 @@ pub const Library = struct {
     readonly_refs: []const []const u8 = &.{},
     /// The run's reporter, so `put` can emit the SAS read-only ERROR. Set by main.
     diags: ?*diag.Diagnostics = null,
+    /// Encryption requested by a DATA-step output, keyed by the canonical
+    /// (WORK-stripped, lowercased) member name. The writer consumes these; the
+    /// credentials are wiped when the intent is replaced or the run ends.
+    output_intents: std.StringHashMapUnmanaged(io.EncryptionIntent) = .empty,
+    /// SHA-256 tags of the ENCRYPTKEY that successfully opened an input loaded
+    /// from disk. A later reference to the already-loaded member must present
+    /// the same key; the raw key is never retained here.
+    loaded_encrypted: std.StringHashMapUnmanaged([32]u8) = .empty,
+    /// Per-attempt key failures already reported by the input loader. The loader
+    /// runs an up-front pass and a per-step pass over the same references; this
+    /// keeps those passes from reporting the same missing/wrong-key attempt
+    /// twice. A different key has a different tag and is still tried.
+    failed_encrypted: std.StringHashMapUnmanaged(void) = .empty,
 
     /// Next DATAn member name (see `datan`).
     pub fn nextDataN(self: *Library) ![]const u8 {
@@ -187,6 +200,79 @@ pub const Library = struct {
 
     pub fn init(arena: std.mem.Allocator) Library {
         return .{ .arena = arena, .names = .empty, .sets = .empty };
+    }
+
+    fn intentKey(self: *Library, name: []const u8) ![]const u8 {
+        return try std.ascii.allocLowerString(self.arena, stripWork(name));
+    }
+
+    /// Record (or clear) the encryption request for a DATA-step output.
+    pub fn setOutputIntent(self: *Library, name: []const u8, intent: ?io.EncryptionIntent) !void {
+        const key = try self.intentKey(name);
+        if (self.output_intents.fetchRemove(key)) |kv| {
+            var old = kv.value;
+            old.deinit();
+        }
+        if (intent) |it| try self.output_intents.put(self.arena, key, it);
+    }
+
+    /// Remove and return the output intent for `name` (the caller owns it).
+    pub fn takeOutputIntent(self: *Library, name: []const u8) ?io.EncryptionIntent {
+        const key = self.intentKey(name) catch return null;
+        if (self.output_intents.fetchRemove(key)) |kv| return kv.value;
+        return null;
+    }
+
+    pub fn clearOutputIntent(self: *Library, name: []const u8) void {
+        const key = self.intentKey(name) catch return;
+        if (self.output_intents.fetchRemove(key)) |kv| {
+            var old = kv.value;
+            old.deinit();
+        }
+    }
+
+    pub fn wipeOutputIntents(self: *Library) void {
+        var it = self.output_intents.valueIterator();
+        while (it.next()) |intent| intent.deinit();
+        self.output_intents.clearRetainingCapacity();
+    }
+
+    pub fn setLoadedEncryptedTag(self: *Library, name: []const u8, tag: [32]u8) !void {
+        const key = try self.intentKey(name);
+        try self.loaded_encrypted.put(self.arena, key, tag);
+    }
+
+    pub fn loadedEncryptedTag(self: *Library, name: []const u8) ?[32]u8 {
+        const key = self.intentKey(name) catch return null;
+        return self.loaded_encrypted.get(key);
+    }
+
+    pub fn clearLoadedEncryptedTag(self: *Library, name: []const u8) void {
+        const key = self.intentKey(name) catch return;
+        _ = self.loaded_encrypted.remove(key);
+    }
+
+    fn failedKey(self: *Library, name: []const u8, tag: [32]u8) ![]const u8 {
+        const base = try self.intentKey(name);
+        const out = try self.arena.alloc(u8, base.len + 1 + 64);
+        @memcpy(out[0..base.len], base);
+        out[base.len] = ':';
+        const hex = "0123456789abcdef";
+        for (tag, 0..) |b, i| {
+            out[base.len + 1 + 2 * i] = hex[b >> 4];
+            out[base.len + 1 + 2 * i + 1] = hex[b & 0x0f];
+        }
+        return out;
+    }
+
+    pub fn keyFailureReported(self: *Library, name: []const u8, tag: [32]u8) bool {
+        const key = self.failedKey(name, tag) catch return false;
+        return self.failed_encrypted.contains(key);
+    }
+
+    pub fn markKeyFailure(self: *Library, name: []const u8, tag: [32]u8) !void {
+        const key = try self.failedKey(name, tag);
+        try self.failed_encrypted.put(self.arena, key, {});
     }
 
     /// True if `name` is a two-level `libref.member` whose libref is read-only.
@@ -280,6 +366,10 @@ pub const Library = struct {
     }
 
     pub fn putInput(self: *Library, name: []const u8, ds: *Dataset) Error!void {
+        // A new member supersedes any pending encryption intent for its old
+        // contents, and any on-disk encrypted identity for a same-named input.
+        self.clearOutputIntent(name);
+        self.clearLoadedEncryptedTag(name);
         // Replace an existing member: `data x; … data x; …` re-creates x, and
         // MODIFY commits the edited master back over itself. Without this, put
         // appended a duplicate and find (first match) kept returning the stale one.

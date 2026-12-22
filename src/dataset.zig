@@ -37,6 +37,9 @@ pub const Dataset = struct {
     /// "Data Set Type" are blank). Set by the TYPE= output data set option or by
     /// a procedure writing a special data set; a DATA step SET never copies it.
     ds_type: ?[]const u8 = null,
+    /// Set when an output encryption request reached a writer path that cannot
+    /// honor it. The member must not be written (neither encrypted nor plain).
+    write_blocked: bool = false,
     sortseq_linguistic: ?bool = null, // PROC SORT collation for later BY verification; null = unknown/use current system default
     /// The sort record PROC SORT or PROC SQL (`querySort`) left on the member
     /// (CONTENTS OUT= SORTED, SORTEDBY, NODUPKEY, NODUPREC): the keys in order,

@@ -232,6 +232,7 @@ pub fn interpret(a: std.mem.Allocator, out: *std.ArrayList(u8), diags: *sas.diag
     var lib = sas.exec.Library.init(a);
     lib.diags = diags; // GH#15: so a read-only-libref output access reports LOUD
     sas.functions.bindLibrary(&lib); // BUG-sclbind: give SCL fns the live Library
+    defer lib.wipeOutputIntents();
 
     // One up-front expand (throwaway diags, discarded output) purely to discover
     // LIBNAME declarations and load input datasets — dataset references do not depend
@@ -1101,6 +1102,28 @@ fn splitTwoLevel(librefs: []const Libref, name: []const u8) ?struct { lr: Libref
     return .{ .lr = lr, .ds = name[dot + 1 ..] };
 }
 
+/// The parenthesized dataset-option list immediately following `toks[i]`.
+fn optionTokensAt(toks: []const Token, i: usize) []const Token {
+    if (i + 1 >= toks.len or toks[i + 1].tag != .lparen) return &.{};
+    var depth: usize = 1;
+    var j = i + 2;
+    while (j < toks.len) : (j += 1) {
+        if (toks[j].tag == .lparen) {
+            depth += 1;
+        } else if (toks[j].tag == .rparen) {
+            depth -= 1;
+            if (depth == 0) return toks[i + 2 .. j];
+        }
+    }
+    return &.{};
+}
+
+fn keyTag(cred: *const sas.sas7bdat.Credential) [32]u8 {
+    var tag: [32]u8 = undefined;
+    std.crypto.hash.sha2.Sha256.hash(cred.slice(), &tag, .{});
+    return tag;
+}
+
 /// Read every input `libref.dataset` referenced (not the `data <libref.x>`
 /// target) from its `dir/dataset.csv` into the Library, so `set`/`merge` find it.
 /// A MISSING member file stays silent here — SET's "File X does not exist" is
@@ -1109,54 +1132,106 @@ fn splitTwoLevel(librefs: []const Libref, name: []const u8) ?struct { lr: Libref
 /// (NOTE-truncreadmsg), recorded in `damaged` so later passes neither re-read
 /// nor re-report it, and the .err trips syntax-check mode before the step runs
 /// — the misleading downstream "does not exist" never prints.
+///
+/// Encrypted inputs require ENCRYPTKEY= before the read: the loader extracts
+/// it from the member's option list and hands it to the key-aware reader. A
+/// successfully opened encrypted member records only a SHA-256 tag of its key
+/// in the Library; a later reference to that cached member must present the
+/// same key, so a correct first read cannot make a keyless/wrong-key later
+/// reference succeed. Plaintext `.labels` sidecars and `.csv`/`.xpt` fallbacks
+/// are never used for an encrypted request.
 fn loadLibInputs(a: std.mem.Allocator, io: Io, lib: *sas.exec.Library, librefs: []const Libref, toks: []const Token, loaded_ro: *std.ArrayList(*sas.dataset.Dataset), damaged: *std.StringHashMap(void), diags: *sas.diag.Diagnostics) !void {
     for (toks, 0..) |t, i| {
         if (t.tag != .name) continue;
         const two = splitTwoLevel(librefs, t.text) orelse continue;
         if (i > 0 and toks[i - 1].tag == .name and eqi(toks[i - 1].text, "data")) continue; // output target
-        if (lib.find(t.text) != null) continue; // already loaded / created
+
+        var enc = try sas.io.parseEncryptionOptions(optionTokensAt(toks, i), diags, false);
+        defer enc.intent.deinit();
+        if (enc.intent.blocked) continue;
+        var cred_ptr: ?*const sas.sas7bdat.Credential = null;
+        if (enc.intent.credential) |*c| cred_ptr = c;
+        const no_plaintext = enc.saw_key or enc.saw_encrypt;
+        var attempt_tag: [32]u8 = [_]u8{0} ** 32;
+        if (cred_ptr) |c| attempt_tag = keyTag(c);
+        // The loader runs an up-front pass and a per-step pass. A missing/wrong
+        // key for the same member+attempt was already reported by the first
+        // pass; do not read/re-report it. A different key has a different tag
+        // and is tried, so a later correct key still works.
+        if (lib.keyFailureReported(t.text, attempt_tag)) continue;
+
+        if (lib.find(t.text) != null) {
+            if (lib.loadedEncryptedTag(t.text)) |stored| {
+                if (cred_ptr) |c| {
+                    const tag = keyTag(c);
+                    if (!std.mem.eql(u8, &tag, &stored)) {
+                        try diags.report(.err, t.line, "cannot load {s}: the ENCRYPTKEY= value is not correct", .{t.text});
+                        try lib.markKeyFailure(t.text, attempt_tag);
+                    }
+                } else {
+                    try diags.report(.err, t.line, "cannot load {s}: ENCRYPTKEY= is required for this encrypted member", .{t.text});
+                    try lib.markKeyFailure(t.text, attempt_tag);
+                }
+            }
+            continue; // already loaded / created
+        }
         if (damaged.contains(t.text)) continue; // already reported — no re-read, no re-report
 
         // A libref pointed straight at a dataset FILE (not a directory): every
         // member name maps to that one file. Read the file itself by extension.
-        // (QA: `libname s "real.sas7bdat"; set s.x;` must load real rows — before
-        // this it built `real.sas7bdat/x.sas7bdat`, missed, and no-op'd exactly
-        // like a bogus path.)
         if (sas.io.endsWithIgnoreCase(two.lr.dir, ".sas7bdat") or sas.io.endsWithIgnoreCase(two.lr.dir, ".xpt")) {
+            if (no_plaintext and !sas.io.endsWithIgnoreCase(two.lr.dir, ".sas7bdat")) {
+                try diags.report(.err, t.line, "ENCRYPT= / ENCRYPTKEY= is only supported for SAS7BDAT members; {s} is not a SAS7BDAT file", .{two.lr.dir});
+                continue;
+            }
             if (Io.Dir.cwd().readFileAlloc(io, two.lr.dir, a, max_file)) |bytes| {
-                // BUG-filelibrefmember (F6): the file holds ONE member — serve it
-                // only under the name stamped in it (XPT DSCRPTR) or, for
-                // sas7bdat, its filename stem. A mismatch skips the load, so the
-                // referencing SET fails loud ("File X does not exist") exactly
-                // like any absent member — a typo'd name no longer silently
-                // reads the wrong dataset. An XPT stamp truncates to 8 chars, so
-                // a longer request also matches on its first 8.
                 const held = sas.io.stampedMemberName(two.lr.dir, bytes);
                 const name_ok = eqi(two.ds, held) or
                     (two.ds.len > 8 and held.len == 8 and eqi(two.ds[0..8], held));
                 if (name_ok) {
-                    if (sas.io.readByExt(a, two.lr.dir, bytes, t.text)) |maybe| {
+                    const encrypted_input = sas.io.isEncryptedSas7bdat(bytes);
+                    if (sas.io.readByExtWithOptions(a, two.lr.dir, bytes, t.text, cred_ptr)) |maybe| {
                         if (maybe) |ds| {
-                            // F9-sidecar: apply a sibling `.labels` sidecar (the
-                            // file's stem + .labels) exactly as the directory
-                            // path does — labels/formats/informats survive a
-                            // FILE-libref read too.
-                            const dot = std.mem.lastIndexOfScalar(u8, two.lr.dir, '.') orelse two.lr.dir.len;
-                            const lpath = try std.fmt.allocPrint(a, "{s}{s}", .{ two.lr.dir[0..dot], sas.io.label_ext });
-                            if (Io.Dir.cwd().readFileAlloc(io, lpath, a, max_file)) |lb| {
-                                try sas.io.applyLabelSidecar(a, ds, lb);
-                            } else |_| {}
-                            try lib.putInput(t.text, ds); // GH#15: preloading a readonly INPUT is a legal read
+                            if (!encrypted_input) {
+                                const dot = std.mem.lastIndexOfScalar(u8, two.lr.dir, '.') orelse two.lr.dir.len;
+                                const lpath = try std.fmt.allocPrint(a, "{s}{s}", .{ two.lr.dir[0..dot], sas.io.label_ext });
+                                if (Io.Dir.cwd().readFileAlloc(io, lpath, a, max_file)) |lb| {
+                                    try sas.io.applyLabelSidecar(a, ds, lb);
+                                } else |_| {}
+                            }
+                            try lib.putInput(t.text, ds);
+                            if (encrypted_input) if (cred_ptr) |c| try lib.setLoadedEncryptedTag(t.text, keyTag(c));
                             try loaded_ro.append(a, ds);
                         }
                     } else |e| switch (e) {
                         error.OutOfMemory => return error.OutOfMemory,
-                        // NOTE-truncreadmsg: a PRESENT but unreadable member
-                        // (truncated/damaged sas7bdat/xpt) was swallowed here
-                        // and surfaced downstream as "File X does not exist" —
-                        // the file plainly DOES exist. Name the real problem
-                        // once (shape matches "cannot load format catalog"
-                        // above); the .err errhalt-skips the referencing step.
+                        error.KeyRequired => {
+                            try diags.report(.err, t.line, "cannot load {s}: ENCRYPTKEY= is required for this encrypted member", .{two.lr.dir});
+                            try lib.markKeyFailure(t.text, attempt_tag);
+                        },
+                        error.WrongKey => {
+                            try diags.report(.err, t.line, "cannot load {s}: the ENCRYPTKEY= value is not correct", .{two.lr.dir});
+                            try lib.markKeyFailure(t.text, attempt_tag);
+                        },
+                        error.PasswordRequired => {
+                            sas.diag.markGap(); // valid SAS member, password-protected mode unimplemented
+                            try diags.report(.err, t.line, "cannot load {s}: READ/WRITE/ALTER password-protected encrypted members are not supported", .{two.lr.dir});
+                            try lib.markKeyFailure(t.text, attempt_tag);
+                        },
+                        error.UnsupportedEncryption => {
+                            sas.diag.markGap(); // valid/unknown variant, unimplemented
+                            try diags.report(.err, t.line, "cannot load {s}: this encryption variant is not supported", .{two.lr.dir});
+                            try lib.markKeyFailure(t.text, attempt_tag);
+                        },
+                        error.Unsupported => {
+                            if (sas.io.endsWithIgnoreCase(two.lr.dir, ".sas7bdat")) {
+                                sas.diag.markGap(); // valid SAS feature (layout/endian/etc.) we do not support
+                                try diags.report(.err, t.line, "cannot load {s}: the file uses an unsupported SAS7BDAT feature", .{two.lr.dir});
+                            } else {
+                                try diags.report(.err, t.line, "cannot load {s}: the file exists but is damaged or truncated", .{two.lr.dir});
+                            }
+                            try damaged.put(t.text, {});
+                        },
                         else => {
                             try diags.report(.err, t.line, "cannot load {s} ({t}): the file exists but is damaged or truncated", .{ two.lr.dir, e });
                             try damaged.put(t.text, {});
@@ -1168,26 +1243,60 @@ fn loadLibInputs(a: std.mem.Allocator, io: Io, lib: *sas.exec.Library, librefs: 
         }
 
         // Directory libref: discover the member file by name, auto-picking the
-        // engine from its extension (`dir/member.csv|.xpt|.sas7bdat`).
+        // engine from its extension (`dir/member.csv|.xpt|.sas7bdat`). Encryption
+        // options restrict the search to SAS7BDAT: no plaintext fallback.
         for (sas.io.member_exts) |ext| {
+            if (no_plaintext and !sas.io.endsWithIgnoreCase(ext, ".sas7bdat")) continue;
             const path = try std.fmt.allocPrint(a, "{s}/{s}{s}", .{ two.lr.dir, two.ds, ext });
             const bytes = Io.Dir.cwd().readFileAlloc(io, path, a, max_file) catch continue;
-            if (sas.io.readByExt(a, path, bytes, t.text)) |maybe| {
+            if (sas.io.readByExtWithOptions(a, path, bytes, t.text, cred_ptr)) |maybe| {
                 if (maybe) |ds| {
-                    // apply the `.labels` sidecar written alongside the data, if any
-                    const lpath = try std.fmt.allocPrint(a, "{s}/{s}{s}", .{ two.lr.dir, two.ds, sas.io.label_ext });
-                    if (Io.Dir.cwd().readFileAlloc(io, lpath, a, max_file)) |lb| {
-                        try sas.io.applyLabelSidecar(a, ds, lb);
-                    } else |_| {}
+                    const encrypted_input = sas.io.isEncryptedSas7bdat(bytes);
+                    if (!encrypted_input) {
+                        const lpath = try std.fmt.allocPrint(a, "{s}/{s}{s}", .{ two.lr.dir, two.ds, sas.io.label_ext });
+                        if (Io.Dir.cwd().readFileAlloc(io, lpath, a, max_file)) |lb| {
+                            try sas.io.applyLabelSidecar(a, ds, lb);
+                        } else |_| {}
+                    }
                     try lib.putInput(t.text, ds); // GH#15: preloading a readonly INPUT is a legal read
+                    if (encrypted_input) if (cred_ptr) |c| try lib.setLoadedEncryptedTag(t.text, keyTag(c));
                     try loaded_ro.append(a, ds); // read-only input — not re-written unless replaced
                     break;
                 }
             } else |e| switch (e) {
                 error.OutOfMemory => return error.OutOfMemory,
-                // NOTE-truncreadmsg (as above): report the present-but-damaged
-                // member and STOP probing — falling through to a stale .csv
-                // sidecar would silently read superseded data (D-002).
+                error.KeyRequired => {
+                    try diags.report(.err, t.line, "cannot load {s}: ENCRYPTKEY= is required for this encrypted member", .{path});
+                    try lib.markKeyFailure(t.text, attempt_tag);
+                    break;
+                },
+                error.WrongKey => {
+                    try diags.report(.err, t.line, "cannot load {s}: the ENCRYPTKEY= value is not correct", .{path});
+                    try lib.markKeyFailure(t.text, attempt_tag);
+                    break;
+                },
+                error.PasswordRequired => {
+                    sas.diag.markGap(); // valid SAS member, password-protected mode unimplemented
+                    try diags.report(.err, t.line, "cannot load {s}: READ/WRITE/ALTER password-protected encrypted members are not supported", .{path});
+                    try lib.markKeyFailure(t.text, attempt_tag);
+                    break;
+                },
+                error.UnsupportedEncryption => {
+                    sas.diag.markGap(); // valid/unknown variant, unimplemented
+                    try diags.report(.err, t.line, "cannot load {s}: this encryption variant is not supported", .{path});
+                    try lib.markKeyFailure(t.text, attempt_tag);
+                    break;
+                },
+                error.Unsupported => {
+                    if (sas.io.endsWithIgnoreCase(path, ".sas7bdat")) {
+                        sas.diag.markGap(); // valid SAS feature (layout/endian/etc.) we do not support
+                        try diags.report(.err, t.line, "cannot load {s}: the file uses an unsupported SAS7BDAT feature", .{path});
+                    } else {
+                        try diags.report(.err, t.line, "cannot load {s}: the file exists but is damaged or truncated", .{path});
+                    }
+                    try damaged.put(t.text, {});
+                    break;
+                },
                 else => {
                     try diags.report(.err, t.line, "cannot load {s} ({t}): the file exists but is damaged or truncated", .{ path, e });
                     try damaged.put(t.text, {});
@@ -1219,7 +1328,15 @@ fn writeLibOutputs(a: std.mem.Allocator, io: Io, lib: *sas.exec.Library, librefs
         // replaced by a `data lib.x;`) is not persisted — writing it back is stray
         // churn that shadows an edited source (E-sas7write-noreadback).
         if (!shouldPersist(lib.sets.items[i], loaded_ro)) continue;
-        try writeMember(a, io, two.lr, two.ds, lib.sets.items[i]);
+        var intent = lib.takeOutputIntent(nm);
+        defer {
+            if (intent) |*in| in.deinit();
+        }
+        if (intent) |in| if (in.blocked) continue;
+        if (lib.sets.items[i].write_blocked) continue;
+        var intent_ptr: ?*const sas.io.EncryptionIntent = null;
+        if (intent) |*in| intent_ptr = in;
+        try writeMemberWithIntent(a, io, two.lr, two.ds, lib.sets.items[i], intent_ptr);
     }
 }
 
@@ -1228,6 +1345,23 @@ fn writeLibOutputs(a: std.mem.Allocator, io: Io, lib: *sas.exec.Library, librefs
 /// write through the binding CURRENT at copy time — the end-of-run pass only
 /// sees the libref's FINAL binding.
 fn writeMember(a: std.mem.Allocator, io: Io, lr: Libref, ds_name: []const u8, ds: *sas.dataset.Dataset) sas.diag.Error!void {
+    return writeMemberWithIntent(a, io, lr, ds_name, ds, null);
+}
+
+fn writeMemberWithIntent(a: std.mem.Allocator, io: Io, lr: Libref, ds_name: []const u8, ds: *sas.dataset.Dataset, intent: ?*const sas.io.EncryptionIntent) sas.diag.Error!void {
+    if (ds.write_blocked) return;
+    const encrypted = if (intent) |in| in.algorithm != .none else false;
+    if (encrypted) {
+        const in = intent.?;
+        if (in.blocked or in.credential == null) {
+            failLoud("SAS7BDAT encryption for {s}/{s} is blocked: no file was written", .{ lr.dir, ds_name });
+            return;
+        }
+        if (sas.io.endsWithIgnoreCase(lr.dir, ".xpt") or sas.io.endsWithIgnoreCase(lr.dir, ".sas7bdat")) {
+            failLoud("ENCRYPT= is only supported for directory .sas7bdat members; {s} was not written", .{lr.dir});
+            return;
+        }
+    }
     // `libname o xport "f.xpt"` writes the member out as XPORT v5 to that file
     // (CLIN-xptwrite). ONE member per .xpt (multi-member append unsupported —
     // F7(a)): before overwriting an existing file, compare the member stamped
@@ -1272,6 +1406,27 @@ fn writeMember(a: std.mem.Allocator, io: Io, lr: Libref, ds_name: []const u8, ds
     if (Io.Dir.cwd().access(io, xpt, .{})) |_| return else |_| {}
 
     Io.Dir.cwd().createDirPath(io, lr.dir) catch {};
+    if (encrypted) {
+        if (ds.columns.items.len == 0) {
+            failLoud("SAS7BDAT encryption: {s}/{s}.sas7bdat NOT written — a 0-variable data set has no native representation", .{ lr.dir, ds_name });
+            return;
+        }
+        const in = intent.?;
+        var wopts: sas.sas7bdat.WriteOptions = .{ .encryption = in.algorithm };
+        if (in.credential) |*c| wopts.credential = c;
+        const s7bytes = sas.io.writeSas7bdatWithOptions(a, ds, wopts) catch |e| switch (e) {
+            error.OutOfMemory => return error.OutOfMemory,
+            error.KeyRequired, error.WrongKey, error.UnsupportedEncryption, error.PasswordRequired, error.Unsupported, error.NotSas7bdat, error.Damaged => {
+                failLoud("SAS7BDAT encryption for {s}/{s} failed — no encrypted or plaintext file was written", .{ lr.dir, ds_name });
+                return;
+            },
+        };
+        if (s7bytes.len > 0) {
+            const s7 = try std.fmt.allocPrint(a, "{s}/{s}.sas7bdat", .{ lr.dir, ds_name });
+            Io.Dir.cwd().writeFile(io, .{ .sub_path = s7, .data = s7bytes }) catch {};
+        }
+        return; // encrypted members have no CSV/labels sidecars
+    }
     // E-sas7write-hookup: persist a directory-LIBNAME member as native
     // `.sas7bdat` — the AUTHORITATIVE reload format (io.member_exts prefers it),
     // so variable type/length survive a TARGET reload that CSV re-guessed
@@ -1314,6 +1469,10 @@ fn writeMember(a: std.mem.Allocator, io: Io, lr: Libref, ds_name: []const u8, ds
         error.NotSas7bdat, error.Damaged => blk: { // reader-side tags; fail loud if the writer ever raises one
             failLoud("SAS7BDAT write of {s}/{s} failed", .{ lr.dir, ds_name });
             break :blk "";
+        },
+        error.KeyRequired, error.WrongKey, error.UnsupportedEncryption, error.PasswordRequired => {
+            failLoud("SAS7BDAT write of {s}/{s} failed — no unencrypted copy was created", .{ lr.dir, ds_name });
+            return;
         },
     };
     if (s7bytes.len > 0) {
@@ -2803,7 +2962,14 @@ fn runStep(a: std.mem.Allocator, out: *std.ArrayList(u8), lib: *sas.exec.Library
             const master: ?*sas.dataset.Dataset = if (res.modify_master) |mm| lib.find(mm) else null;
             if (opt_toks.len > 0 and (step_ok or res.wasCreated(name))) if (lib.find(name)) |ds| {
                 const toks_out = if (master != null and master.? == ds) try stripMasterOptions(a, opt_toks) else opt_toks;
-                try sas.io.applyDatasetOptionsRefs(a, ds, toks_out, diags, false, res.refs); // OUTPUT dataset options: DKROCOND=WARN
+                var enc = try sas.io.parseEncryptionOptions(toks_out, diags, true);
+                defer enc.intent.deinit();
+                const apply_toks = try sas.io.stripEncryptionOptions(a, toks_out);
+                try sas.io.applyDatasetOptionsRefs(a, ds, apply_toks, diags, false, res.refs); // OUTPUT dataset options: DKROCOND=WARN
+                if (enc.intent.blocked) ds.write_blocked = true;
+                if (enc.intent.algorithm != .none or enc.intent.blocked) {
+                    try lib.setOutputIntent(name, enc.intent);
+                }
             };
             // The extras are NOT exempt: `data master other(drop=y); modify master;`
             // creates `other` fresh, so it takes the ordinary full-PDV schema —
@@ -2812,7 +2978,14 @@ fn runStep(a: std.mem.Allocator, out: *std.ArrayList(u8), lib: *sas.exec.Library
             // is frozen, which the pointer test below still catches.
             for (extras.items) |x| if (x.opt_toks.len > 0 and (step_ok or res.wasCreated(x.name))) if (lib.find(x.name)) |ds| {
                 const toks_out = if (master != null and master.? == ds) try stripMasterOptions(a, x.opt_toks) else x.opt_toks;
-                try sas.io.applyDatasetOptionsRefs(a, ds, toks_out, diags, false, res.refs);
+                var enc = try sas.io.parseEncryptionOptions(toks_out, diags, true);
+                defer enc.intent.deinit();
+                const apply_toks = try sas.io.stripEncryptionOptions(a, toks_out);
+                try sas.io.applyDatasetOptionsRefs(a, ds, apply_toks, diags, false, res.refs);
+                if (enc.intent.blocked) ds.write_blocked = true;
+                if (enc.intent.algorithm != .none or enc.intent.blocked) {
+                    try lib.setOutputIntent(x.name, enc.intent);
+                }
             };
         }
     } else {
@@ -9097,6 +9270,14 @@ fn diagHas(d: *const sas.diag.Diagnostics, needle: []const u8) bool {
     return false;
 }
 
+fn diagCount(d: *const sas.diag.Diagnostics, needle: []const u8) usize {
+    var n: usize = 0;
+    for (d.list.items) |it| {
+        if (std.mem.indexOf(u8, it.message, needle) != null) n += 1;
+    }
+    return n;
+}
+
 test "FILE libref serves only the file's own member name + applies sibling .labels (BUG-filelibrefmember)" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
@@ -9486,6 +9667,191 @@ test "NOTE-truncreadmsg: a truncated sas7bdat/xpt member reports 'damaged or tru
         try std.testing.expect(d.hasErrors());
         try std.testing.expect(diagHas(&d, "does not exist"));
         try std.testing.expect(!diagHas(&d, "damaged or truncated"));
+    }
+}
+
+test "AES CLI: encrypted read/write, single key diagnostics, cache guard, stale-CSV refusal" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const io_ = std.Io.Threaded.global_single_threaded.io();
+    const reg_path = "/tmp/opensas_aes_reg.sas7bdat";
+    const stale_path = "/tmp/opensas_aes_stale.sas7bdat";
+    const stale_csv = "/tmp/opensas_aes_stale.csv";
+    const enc_path = "/tmp/opensas_enc_out.sas7bdat";
+    const enc_csv = "/tmp/opensas_enc_out.csv";
+    const enc_labels = "/tmp/opensas_enc_out.labels";
+    const yes_path = "/tmp/opensas_yes.sas7bdat";
+    const unknown_path = "/tmp/opensas_aes_unknown.sas7bdat";
+    const pw_path = "/tmp/opensas_aes_pw.sas7bdat";
+    const proc_path = "/tmp/opensas_proc_sorted.sas7bdat";
+    inline for (.{ reg_path, stale_path, stale_csv, enc_path, enc_csv, enc_labels, yes_path, unknown_path, pw_path, proc_path }) |path| {
+        Io.Dir.cwd().deleteFile(io_, path) catch {};
+    }
+    defer {
+        inline for (.{ reg_path, stale_path, stale_csv, enc_path, enc_csv, enc_labels, yes_path, unknown_path, pw_path, proc_path }) |path| {
+            Io.Dir.cwd().deleteFile(io_, path) catch {};
+        }
+    }
+
+    // A public-key AES fixture generated by this code (no vendor bytes).
+    const ed = try a.create(sas.dataset.Dataset);
+    ed.* = sas.dataset.Dataset.init(a, "opensas_aes_reg");
+    _ = try ed.addColumn("x", .num);
+    _ = try ed.addColumn("y", .char);
+    ed.setLen("y", 8);
+    var row = [_]sas.Value{ .{ .num = 7 }, .{ .str = "alpha" } };
+    try ed.appendRow(&row);
+    ed.crdate = 2113284372.75;
+    ed.modate = 2113284372.75;
+    var cred = try sas.sas7bdat.Credential.init("DemoKey42");
+    defer cred.deinit();
+    const aes_bytes = try sas.sas7bdat.writeWithOptions(a, ed, .{ .encryption = .aes, .credential = &cred });
+    try std.testing.expect(sas.io.isEncryptedSas7bdat(aes_bytes));
+    try std.testing.expect(sas.io.writeFileRaw(reg_path, aes_bytes));
+
+    // 1) Correct key: the file-libref read produces the rows.
+    {
+        var out: std.ArrayList(u8) = .empty;
+        var d = sas.diag.Diagnostics.init(a);
+        try interpret(a, &out, &d,
+            "libname e \"/tmp/opensas_aes_reg.sas7bdat\";\n" ++
+            "data dd; set e.opensas_aes_reg(encryptkey=\"DemoKey42\"); run;\n" ++
+            "proc print data=dd noobs; run;\n", io_);
+        try std.testing.expect(!d.hasErrors());
+        try std.testing.expect(std.mem.indexOf(u8, out.items, "alpha") != null);
+        try std.testing.expectEqual(@as(u8, 0), processExitCode(&d));
+    }
+
+    // 2) Missing and wrong keys: each distinct attempt is reported ONCE (the
+    //    loader's up-front and per-step passes must not duplicate it).
+    {
+        var out: std.ArrayList(u8) = .empty;
+        var d = sas.diag.Diagnostics.init(a);
+        try interpret(a, &out, &d,
+            "libname e \"/tmp/opensas_aes_reg.sas7bdat\";\n" ++
+            "data d1; set e.opensas_aes_reg; run;\n" ++
+            "data d2; set e.opensas_aes_reg(encryptkey=\"WrongKey1\"); run;\n", io_);
+        try std.testing.expect(d.hasErrors());
+        try std.testing.expectEqual(@as(usize, 1), diagCount(&d, "ENCRYPTKEY= is required"));
+        try std.testing.expectEqual(@as(usize, 1), diagCount(&d, "ENCRYPTKEY= value is not correct"));
+        try std.testing.expect(!diagHas(&d, "does not exist"));
+        try std.testing.expectEqual(@as(u8, 1), processExitCode(&d));
+    }
+
+    // 3) A correct first read cannot make a later keyless reference reuse the
+    //    cached member: the cache guard rejects it.
+    {
+        var out: std.ArrayList(u8) = .empty;
+        var d = sas.diag.Diagnostics.init(a);
+        try interpret(a, &out, &d,
+            "libname e \"/tmp/opensas_aes_reg.sas7bdat\";\n" ++
+            "data d1; set e.opensas_aes_reg(encryptkey=\"DemoKey42\"); run;\n" ++
+            "data d2; set e.opensas_aes_reg; run;\n", io_);
+        try std.testing.expect(d.hasErrors());
+        try std.testing.expectEqual(@as(usize, 1), diagCount(&d, "ENCRYPTKEY= is required"));
+        try std.testing.expect(!diagHas(&d, "does not exist"));
+        try std.testing.expectEqual(@as(u8, 1), processExitCode(&d));
+    }
+
+    // 4) An encrypted .sas7bdat plus a same-name stale CSV: no key must fail on
+    //    the sas7bdat, never fall through to the CSV.
+    {
+        try std.testing.expect(sas.io.writeFileRaw(stale_path, aes_bytes));
+        try std.testing.expect(sas.io.writeFileRaw(stale_csv, "x,y\n999,SENTINEL_STALE_CSV\n"));
+        var out: std.ArrayList(u8) = .empty;
+        var d = sas.diag.Diagnostics.init(a);
+        try interpret(a, &out, &d,
+            "libname t \"/tmp\";\n" ++
+            "data d; set t.opensas_aes_stale; run;\n" ++
+            "proc print data=d noobs; run;\n", io_);
+        try std.testing.expect(d.hasErrors());
+        try std.testing.expectEqual(@as(usize, 1), diagCount(&d, "ENCRYPTKEY= is required"));
+        try std.testing.expect(std.mem.indexOf(u8, out.items, "SENTINEL_STALE_CSV") == null);
+        try std.testing.expect(!diagHas(&d, "does not exist"));
+        try std.testing.expectEqual(@as(u8, 1), processExitCode(&d));
+    }
+
+    // 5) DATA-step output ENCRYPT= writes only the encrypted sas7bdat — no
+    //    plaintext CSV/labels sidecars.
+    {
+        var out: std.ArrayList(u8) = .empty;
+        var d = sas.diag.Diagnostics.init(a);
+        try interpret(a, &out, &d,
+            "libname out \"/tmp\";\n" ++
+            "data out.opensas_enc_out(encrypt=aes encryptkey=\"DemoKey42\");\n" ++
+            "  x = 1; y = \"alpha\"; output;\n" ++
+            "run;\n", io_);
+        try std.testing.expect(!d.hasErrors());
+        const enc_bytes = try Io.Dir.cwd().readFileAlloc(io_, enc_path, a, max_file);
+        try std.testing.expect(sas.io.isEncryptedSas7bdat(enc_bytes));
+        try std.testing.expectError(error.FileNotFound, Io.Dir.cwd().readFileAlloc(io_, enc_csv, a, max_file));
+        try std.testing.expectError(error.FileNotFound, Io.Dir.cwd().readFileAlloc(io_, enc_labels, a, max_file));
+        try std.testing.expectEqual(@as(u8, 0), processExitCode(&d));
+    }
+
+    // 6) ENCRYPT=YES is valid SAS we do not implement: D-009 gap (exit 2),
+    //    and no target (nor plaintext fallback) is written.
+    {
+        var out: std.ArrayList(u8) = .empty;
+        var d = sas.diag.Diagnostics.init(a);
+        try interpret(a, &out, &d,
+            "libname out \"/tmp\";\n" ++
+            "data out.opensas_yes(encrypt=yes encryptkey=\"DemoKey42\");\n" ++
+            "  x = 1; output;\n" ++
+            "run;\n", io_);
+        try std.testing.expect(d.hasErrors());
+        try std.testing.expect(diagHas(&d, "ENCRYPT=YES"));
+        try std.testing.expectEqual(@as(u8, 2), processExitCode(&d));
+        try std.testing.expectError(error.FileNotFound, Io.Dir.cwd().readFileAlloc(io_, yes_path, a, max_file));
+    }
+
+    // 7) An unknown encryption marker is an unsupported variant (gap 2), not
+    //    a wrong key or plaintext.
+    {
+        var unknown = try a.dupe(u8, aes_bytes);
+        @memcpy(unknown[0x140..0x148], "AESX    ");
+        try std.testing.expect(sas.io.writeFileRaw(unknown_path, unknown));
+        var out: std.ArrayList(u8) = .empty;
+        var d = sas.diag.Diagnostics.init(a);
+        try interpret(a, &out, &d,
+            "libname e \"/tmp/opensas_aes_unknown.sas7bdat\";\n" ++
+            "data d; set e.opensas_aes_unknown(encryptkey=\"DemoKey42\"); run;\n", io_);
+        try std.testing.expect(d.hasErrors());
+        try std.testing.expect(diagHas(&d, "this encryption variant is not supported"));
+        try std.testing.expect(!diagHas(&d, "ENCRYPTKEY= value is not correct"));
+        try std.testing.expectEqual(@as(u8, 2), processExitCode(&d));
+    }
+
+    // 8) A non-default password check block is the unimplemented password mode
+    //    (gap 2), not a wrong key.
+    {
+        var pwb = try a.dupe(u8, aes_bytes);
+        pwb[0x128] ^= 0xFF;
+        try std.testing.expect(sas.io.writeFileRaw(pw_path, pwb));
+        var out: std.ArrayList(u8) = .empty;
+        var d = sas.diag.Diagnostics.init(a);
+        try interpret(a, &out, &d,
+            "libname e \"/tmp/opensas_aes_pw.sas7bdat\";\n" ++
+            "data d; set e.opensas_aes_pw(encryptkey=\"DemoKey42\"); run;\n", io_);
+        try std.testing.expect(d.hasErrors());
+        try std.testing.expect(diagHas(&d, "password-protected encrypted members are not supported"));
+        try std.testing.expectEqual(@as(u8, 2), processExitCode(&d));
+    }
+
+    // 9) ENCRYPT= on a procedure output is a valid SAS feature we do not yet
+    //    implement: gap 2, blocked target, never plaintext.
+    {
+        var out: std.ArrayList(u8) = .empty;
+        var d = sas.diag.Diagnostics.init(a);
+        try interpret(a, &out, &d,
+            "libname out \"/tmp\";\n" ++
+            "data src; x = 1; output; run;\n" ++
+            "proc sort data=src out=out.opensas_proc_sorted(encrypt=aes encryptkey=\"DemoKey42\"); by x; run;\n", io_);
+        try std.testing.expect(d.hasErrors());
+        try std.testing.expect(diagHas(&d, "only supported on a DATA statement's output data set"));
+        try std.testing.expectEqual(@as(u8, 2), processExitCode(&d));
+        try std.testing.expectError(error.FileNotFound, Io.Dir.cwd().readFileAlloc(io_, proc_path, a, max_file));
     }
 }
 
