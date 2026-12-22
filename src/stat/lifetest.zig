@@ -1477,9 +1477,16 @@ fn strataColumn(cx: proc.ProcCtx, s: Spec, sel: Selected, v: usize, multi: bool)
             const spec = format.parseSpec(info.format.?);
             var user = false;
             for (format.userFormats()) |uf| user = user or (uf.is_char and std.ascii.eqlIgnoreCase(uf.name, spec.name));
-            const fw = if (user) format.putDefaultWidth(info.format.?, len, false) else null;
+            // GAP-lifetestwide (SAS runs, $3/$8/$12 variables): a plain `$w.`
+            // is w wide (3 minimum, the name); `$CHAR`/`$UPCASE` take max(8, w),
+            // without a width max(8, variable length). The rank table level
+            // column is that rounded up to a multiple of 8 (or the name).
+            const builtin = !user and spec.is_char and (spec.name.len == 0 or std.ascii.eqlIgnoreCase(spec.name, "char") or std.ascii.eqlIgnoreCase(spec.name, "upcase"));
+            const fw: ?usize = if (user)
+                format.putDefaultWidth(info.format.?, len, false)
+            else if (builtin) (if (spec.name.len == 0) (if (spec.w > 0) spec.w else null) else @max(8, if (spec.w > 0) spec.w else len)) else null;
             const fmt_w = fw orelse return gap(cx, 0, "STRATA columns for a character variable under this format are not verified", .{});
-            w = @max(@max(len, fmt_w), info.name.len);
+            w = if (builtin) @max(fmt_w, info.name.len) else @max(@max(len, fmt_w), info.name.len);
             rank_w = @max((fmt_w + 7) / 8 * 8, info.name.len);
             for (labels) |label| if (label.len > fmt_w) return gap(cx, 0, "formatted STRATA levels wider than the format are not verified", .{});
         }
