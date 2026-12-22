@@ -546,3 +546,14 @@ header or function comment), with its guard and its check.
   without waiting, so DATETIME() and TIME() see no elapsed time where SAS waits.
   Reasons: test runtime, and wasm cannot block. A real wait is a possible future
   opt-in (native only), not the default.
+
+- D-039 **A w.d FIELD WITH NO ROOM FOR THE 0 BEFORE THE POINT: THE 16TH DIGIT MAY
+  DIFFER BY ONE** [files: src/format.zig] When w = d+1 (`32.31`, `31.30`; COMMA,
+  DOLLAR, EURO and EUROX alike) SAS 9.4 prints some values below 1 with one unit
+  in the 16th significant digit: 0.05 under `32.31` is
+  `.0500000000000000100000000000000`, where opensas writes zeros after the 5.
+  Measured on 67 values: 13 show it (0.035, 0.047 to 0.061, 0.0005, 0.00005), 0.04,
+  0.045, 0.065, 0.07 and 0.005 do not, and `32.25` to `32.30` and `comma32.30` are
+  clean. It is not the exact expansion of the double (0.05 is 0.0500000000000000027...)
+  and none of about 150 floating-point recipes reproduces it. Accepted difference:
+  do not chase it.
