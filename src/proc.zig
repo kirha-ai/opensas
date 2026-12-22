@@ -5200,7 +5200,7 @@ pub fn runReport(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) diag
             return;
         }
     }
-    if (needs_break and gcols.items.len == 0 and okeys.items.len == 0) {
+    if (needs_break and gcols.items.len == 0 and okeys.items.len == 0 and (break_after != null or break_before != null)) {
         unsupported("PROC REPORT BREAK/RBREAK requires a GROUP or ORDER column");
         return;
     }
@@ -5418,6 +5418,12 @@ pub fn runReport(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) diag
                 texts[j] = try rptCell(arena, v, meta[j], ds.columns.items[ix]);
             }
             try body.append(arena, .{ .cells = texts });
+            // RBREAK on the one-row summary sums the same rows again (SAS 9.4
+            // M9: the summary line repeats the row).
+            if (needs_break and rows.len > 0) {
+                try body_under.append(arena, rows);
+                try body_rep.append(arena, rows[0]);
+            }
             if (out_name != null) {
                 // SAS 9.4M9 run: the one summary row, each variable its statistic
                 const vals = try arena.alloc(Value, n + 1);
@@ -6196,7 +6202,8 @@ fn parseComputeStmt(arena: std.mem.Allocator, diags: *diag.Diagnostics, pdv: *Pd
         }
         const ctoks = try arena.dupe(Token, body[cstart..ce]);
         for (ctoks) |*tok| switch (tok.tag) {
-            .number, .string, .plus, .minus, .star, .slash, .lparen, .rparen, .eq, .ne, .lt, .le, .gt, .ge, .amp, .pipe, .caret => {},
+            // `.dot` is the numeric missing literal (`if k = . then …`, `.A`)
+            .number, .string, .dot, .plus, .minus, .star, .slash, .lparen, .rparen, .eq, .ne, .lt, .le, .gt, .ge, .amp, .pipe, .caret => {},
             .name => if (!isCmpWord(tok.text) and pdv.indexOf(tok.text) == null) {
                 if (resolveCn(tok.text, env.pdv_names)) |nm| {
                     tok.text = nm;
@@ -6282,7 +6289,8 @@ fn parseComputeStmt(arena: std.mem.Allocator, diags: *diag.Diagnostics, pdv: *Pd
         // numeric column — this is what makes an unresolvable reference or an
         // unsupported form fail LOUD rather than bind to silent missing.
         for (etoks) |*tok| switch (tok.tag) {
-            .number, .plus, .minus, .star, .slash, .lparen, .rparen => {},
+            // `.dot` is the numeric missing literal (`m = .;`)
+            .number, .dot, .plus, .minus, .star, .slash, .lparen, .rparen => {},
             .name => if (!pdvIsNum(pdv, tok.text)) {
                 // `_c<n>_` absolute column ref → the Nth COLUMN's numeric value
                 // (FEAT-procreport rest4). Rewrite to that column's PDV name so
@@ -19582,7 +19590,6 @@ test "proc report: BREAK/RBREAK and proc options fail loud, nothing emitted (FEA
 
     inline for (.{
         "proc report data=d nowd; column a; break after a / summarize; run;",
-        "proc report data=d nowd; column a; rbreak after / summarize; run;",
         "proc report data=d nowd ls=80; column a; run;",
         "proc report data=d nowd panels=2; column a; run;",
         // a data set option group on DATA= is accepted, the layout option after it is not
