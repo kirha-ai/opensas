@@ -729,6 +729,11 @@ pub const Evaluator = struct {
         // 11 bytes; CATS / CATT / CATX trim, so they are left alone).
         if (eqi(name, "index") or eqi(name, "find") or eqi(name, "findw") or eqi(name, "indexc") or
             eqi(name, "findc") or eqi(name, "count") or eqi(name, "countc")) return ai <= 1;
+        // GAP-findwmore: SCAN and COUNTW read their string at full width too, so
+        // the trailing blanks of a variable are a word of their own when blank
+        // is no delimiter (SAS 9.4: `length x $10; x='a,b,';` gives
+        // countw(x,',') = 3 and a blank scan(x,-1,',')).
+        if (eqi(name, "scan") or eqi(name, "countw")) return ai == 0;
         return eqi(name, "verify") or eqi(name, "cat");
     }
 
