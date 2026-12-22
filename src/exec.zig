@@ -7158,29 +7158,51 @@ pub const Executor = struct {
         }
         const s0 = try self.callArgStr(c.args[0]);
         const nf = toF64(try self.ev.eval(&c.args[1]));
+        // Evaluate the arguments even on an invalid count. A delimiter
+        // such as LAG(sep) must advance its queue on every call.
+        const default: []const u8 = if (scanq) fns.scanq_delims else fns.word_delims;
+        const list = if (c.args.len >= 5) try self.callArgStr(c.args[4]) else default;
+        const mods = if (scanq) "q" else if (c.args.len >= 6) try self.callArgStr(c.args[5]) else "";
+        const routine = if (scanq) "SCANQ" else "SCAN";
+        const spec_opt = try fns.wordSpec(self.ev, routine, list, mods);
         var pos: f64 = 0;
         var len: f64 = 0;
-        if (!std.math.isNan(nf) and @abs(nf) < 1e15) {
-            const default: []const u8 = if (scanq) fns.scanq_delims else fns.word_delims;
-            const list = if (c.args.len >= 5) try self.callArgStr(c.args[4]) else default;
-            const mods = if (scanq) "q" else if (c.args.len >= 6) try self.callArgStr(c.args[5]) else "";
-            // null → a gap, already reported; leave 0/0
-            if (try fns.wordSpec(self.ev, if (scanq) "SCANQ" else "SCAN", list, mods)) |spec| {
-                const s = if (spec.trim) std.mem.trimEnd(u8, s0, " ") else s0;
-                const n: i64 = @intFromFloat(@trunc(nf));
-                if (try fns.nthWord(self.arena, s, &spec, n)) |word| {
-                    var w = word;
-                    if (spec.strip) {
-                        const t2 = std.mem.trim(u8, w, " ");
-                        w = if (t2.len == 0) w[0..0] else t2;
-                    }
-                    pos = @floatFromInt(@intFromPtr(w.ptr) - @intFromPtr(s.ptr) + 1);
-                    len = @floatFromInt(w.len);
+        var write_vars = true;
+        // SAS 9.4 accepts signed 32-bit word counts. SCANQ also accepts
+        // zero and returns the same 0/0 as a word past the end.
+        const outside = nf < std.math.minInt(i32) or nf > std.math.maxInt(i32);
+        if (outside or !std.math.isFinite(nf) or nf != @trunc(nf) or (!scanq and nf == 0)) {
+            if (outside)
+                try self.diags.note(0, "Invalid argument to function {s}.", .{routine})
+            else
+                try self.diags.note(0, "Argument 2 to function {s} is invalid.", .{routine});
+            try self.ev.setError();
+            // SAS leaves position and length unchanged when the count is
+            // outside the signed 32-bit range; the other invalid counts set
+            // both to missing.
+            if (outside) {
+                write_vars = false;
+            } else {
+                pos = Value.missing.num;
+                len = Value.missing.num;
+            }
+        } else if (spec_opt) |spec| {
+            const s = if (spec.trim) std.mem.trimEnd(u8, s0, " ") else s0;
+            const n: i64 = @intFromFloat(nf);
+            if (try fns.nthWord(self.arena, s, &spec, n)) |word| {
+                var w = word;
+                if (spec.strip) {
+                    const t2 = std.mem.trim(u8, w, " ");
+                    w = if (t2.len == 0) w[0..0] else t2;
                 }
+                pos = @floatFromInt(@intFromPtr(w.ptr) - @intFromPtr(s.ptr) + 1);
+                len = @floatFromInt(w.len);
             }
         }
-        if (c.args[2] == .variable) try self.pdv.set(c.args[2].variable, .{ .num = pos });
-        if (c.args[3] == .variable) try self.pdv.set(c.args[3].variable, .{ .num = len });
+        if (write_vars) {
+            if (c.args[2] == .variable) try self.pdv.set(c.args[2].variable, .{ .num = pos });
+            if (c.args[3] == .variable) try self.pdv.set(c.args[3].variable, .{ .num = len });
+        }
     }
 
     /// CALL CATS/CATT(result, item …): append the stripped (CATS) / trailing-

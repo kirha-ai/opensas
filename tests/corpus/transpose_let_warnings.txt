@@ -1,0 +1,13 @@
+# corpus assertions
+log-row GROUPED g=A _NAME_=v pX=30 pY=50
+log-row GROUPED g=B _NAME_=v pX=70 pY=.
+log-row GROUPED g=C _NAME_=v pX=. pY=.
+log-row PLAIN _NAME_=v pX=70
+stderr-count 1 GROUPED_STATUS=4
+stderr-count 1 PLAIN_STATUS=4
+stderr-count 3 The ID value "pX" occurs twice in the same BY group.
+stderr-count 1 The ID value "pY" occurs twice in the same BY group.
+stderr-count 1 The ID value "pX" occurs twice in the input data set.
+stderr-count 1 2 observations omitted due to missing ID values.
+stderr-count 6 WARNING:
+stderr-count 0 ERROR:

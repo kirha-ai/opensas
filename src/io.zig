@@ -329,7 +329,8 @@ fn listCharValue(pdv: *Pdv, slot: usize, informat: ?[]const u8, tok: []const u8)
     // BUG-inputcharperiod: the $w. informat (and bare `$` list input) reads a
     // field that is a single period as a blank (missing) value; only
     // $CHARw. keeps the period verbatim.
-    if (std.mem.eql(u8, field, ".") and !eqi(name, "char")) return "";
+    const period_field = if (name.len == 0) std.mem.trimEnd(u8, field, " ") else field;
+    if (!eqi(name, "char") and std.mem.eql(u8, period_field, ".")) return "";
     if (w > 0) return if (field.len > w) field[0..w] else field;
     return field;
 }
