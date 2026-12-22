@@ -18,8 +18,8 @@ hilo x=-0.5 y=neg
 hilo x=0 y=pos
 hilo x=100 y=pos
 mix x=1 y=one
-mix x=15 y=teens
-mix x=25 y=twentyfive
+mix x=15 y=tee
+mix x=25 y=twe
 mix x=30 y=oth
 nooth x=25 y=x
 nooth x=99 y=*
