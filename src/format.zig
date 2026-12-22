@@ -2891,7 +2891,12 @@ fn eMantissa(ax: f64, exp: i32) f64 {
     return m;
 }
 
-fn renderE(arena: std.mem.Allocator, x: f64, w: usize, d_in: usize) Error![]const u8 {
+fn renderE(arena: std.mem.Allocator, x: f64, w: usize, d_requested: usize) Error![]const u8 {
+    // GAP-fmtdecimalsmore: SAS 9.4 M9 IGNORES the `d` of Ew.d — the mantissa takes
+    // every column the width leaves (put(1234.5678,e12.3) is `1.23457E+03`, e20.1
+    // of 5 is `5.0000000000000E+00`, e12.4 of 12345.678 is ` 1.23457E+04`).
+    _ = d_requested;
+    const d_in: usize = 0;
     // A special missing writes its letter (SAS 9.4: `.B` under E10. is `         B`).
     if (std.math.isNan(x)) return justRight(arena, try arena.dupe(u8, &[_]u8{missChar(x)}), w);
     if (!std.math.isFinite(x)) return justRight(arena, ".", w);
@@ -2909,7 +2914,7 @@ fn renderE(arena: std.mem.Allocator, x: f64, w: usize, d_in: usize) Error![]cons
     // (SAS 9.4: `put(1.5,e12.)` is ` 1.50000E+00`, `-1.5` gives `-1.50000E+00`),
     // except at the narrowest width where only the positive value gains a decimal
     // from it (`e7.`: `1.5E+00`, `-2.E+00`).
-    const overhead = 1 + 2 + 2 + exp_digits; // sign + "d." + "E±" + exp
+    const overhead = 1 + 2 + 2 + 2; // sign + "d." + "E±" + exp; a 3-digit exponent does not change it (SAS: e10. of 1e-100 is 1.000E-100)
     const narrow_pos = !neg and d_in == 0 and w == overhead;
     var d: usize = if (d_in > 0) @min(d_in, 15) else if (narrow_pos) 1 else (if (w > overhead) w - overhead else 0);
     if (d_in == 0 and d == 0 and w == overhead) {
@@ -2923,6 +2928,10 @@ fn renderE(arena: std.mem.Allocator, x: f64, w: usize, d_in: usize) Error![]cons
     // `w`; still too wide → asterisk-fill like SAS, never overflow the field.
     while (true) : (d -= 1) {
         const body = try buildEBody(arena, ax, exp, exp_digits, neg, d);
+        if (d == 0) if (std.mem.indexOfScalar(u8, body, 'E')) |e_at| { // `1.E-100`: keep the point when it fits
+            const dotted = try std.mem.concat(arena, u8, &.{ body[0..e_at], ".", body[e_at..] });
+            if (w == 0 or dotted.len <= w) return justRight(arena, dotted, w);
+        };
         if (w == 0 or body.len <= w) return justRight(arena, body, w);
         if (d == 0) break;
     }
@@ -3053,16 +3062,30 @@ fn renderNlpcti(arena: std.mem.Allocator, x: f64, w: usize, d_in: usize) Error![
     if (std.math.isNan(x)) return justLeft(arena, missStr(x), w);
     const scaled = x * 100.0;
     const neg = scaled < 0;
+    const sign: []const u8 = if (neg) "-" else "";
+    // SAS 9.4 M9 ladder (GAP-fmtdecimalsmore, measured): the grouped form with all
+    // `d` decimals; when it is too wide the GROUPING goes first (all `d` decimals,
+    // then fewer) — `nlpcti16.12` of -123456.78/100*100 is `-123456.7800000%`,
+    // not `-123,456.780000%`; then BESTw of the number.
     var d: usize = @min(d_in, 31);
+    if (try buildFixed(arena, @abs(scaled), d, true, false)) |num| {
+        const body = try std.fmt.allocPrint(arena, "{s}{s}%", .{ sign, num });
+        if (w == 0 or body.len <= w) return justLeft(arena, body, w);
+    }
     while (true) : (d -= 1) {
-        if (try buildFixed(arena, @abs(scaled), d, true, false)) |num| {
-            var body: std.ArrayList(u8) = .empty;
-            if (neg) try body.append(arena, '-');
-            try body.appendSlice(arena, num);
-            try body.append(arena, '%');
-            if (w == 0 or body.items.len <= w) return justLeft(arena, body.items, w);
-        } else break; // too big for the integer path → asterisks below
+        if (try buildFixed(arena, @abs(scaled), d, false, false)) |num| {
+            const body = try std.fmt.allocPrint(arena, "{s}{s}%", .{ sign, num });
+            if (w == 0 or body.len <= w) return justLeft(arena, body, w);
+            if (std.mem.startsWith(u8, num, "0.") and body.len == w + 1) // the `0` before the point goes first
+                return justLeft(arena, try std.fmt.allocPrint(arena, "{s}{s}%", .{ sign, num[1..] }), w);
+        } else break; // too big for the integer path → BEST / asterisks below
         if (d == 0) break;
+    }
+    if (w > @as(usize, 2) + @intFromBool(neg)) {
+        const best = try bestNumW(arena, @abs(scaled), w - 1 - @intFromBool(neg));
+        const bt = std.mem.trim(u8, best, " ");
+        const body = try std.fmt.allocPrint(arena, "{s}{s}%", .{ sign, bt });
+        if (body.len <= w) return justLeft(arena, body, w);
     }
     return stars(arena, w);
 }
@@ -3079,17 +3102,29 @@ fn renderNlpctn(arena: std.mem.Allocator, x: f64, w: usize, d_in: usize) Error![
     if (std.math.isNan(x)) return justRight(arena, missStr(x), w);
     const scaled = x * 100.0;
     const neg = scaled < 0;
+    // SAS 9.4 M9 (GAP-fmtdecimalsmore, measured): the field always reserves the
+    // minus slot, the `%` and the trailing blank, so a positive value also gets
+    // w-3 columns for its digits (nlpctn16.15 of 0.5 is `50.0000000000%`, 13
+    // digit columns); too wide → fewer decimals, then BESTw of the number.
     var d: usize = @min(d_in, 31);
     while (true) : (d -= 1) {
         if (try buildFixed(arena, @abs(scaled), d, false, false)) |num| {
-            var body: std.ArrayList(u8) = .empty;
-            if (neg) try body.append(arena, '-');
-            try body.appendSlice(arena, num);
-            try body.append(arena, '%');
-            try body.append(arena, ' '); // documented trailing blank (p.418 Tip)
-            if (w == 0 or body.items.len <= w) return justRight(arena, body.items, w);
-        } else break; // too big for the integer path → asterisks below
+            if (w == 0 or num.len + 3 <= w) {
+                const body = try std.fmt.allocPrint(arena, "{s}{s}% ", .{ if (neg) "-" else "", num });
+                return justRight(arena, body, w);
+            }
+            if (std.mem.startsWith(u8, num, "0.") and num.len + 3 == w + 1) // the `0` before the point goes first
+                return justRight(arena, try std.fmt.allocPrint(arena, "{s}{s}% ", .{ if (neg) "-" else "", num[1..] }), w);
+        } else break; // too big for the integer path → BEST / asterisks below
         if (d == 0) break;
+    }
+    if (w > 3) {
+        const best = try bestNumW(arena, @abs(scaled), w - 3);
+        const bt = std.mem.trim(u8, best, " ");
+        if (bt.len + 3 <= w) {
+            const body = try std.fmt.allocPrint(arena, "{s}{s}% ", .{ if (neg) "-" else "", bt });
+            return justRight(arena, body, w);
+        }
     }
     return stars(arena, w);
 }
@@ -3106,32 +3141,40 @@ fn renderNlpctn(arena: std.mem.Allocator, x: f64, w: usize, d_in: usize) Error![
 /// EUROX) → asterisks (GAP-fmtwrite-unimpl).
 fn renderEuro(arena: std.mem.Allocator, x: f64, w: usize, d_in: usize, swap: bool) Error![]const u8 {
     if (std.math.isNan(x)) return missingAtPoint(arena, missChar(x), w, d_in, 0);
-    var d: usize = @min(d_in, 31);
-    while (true) : (d -= 1) {
-        if (try euroBody(arena, x, d, true, true, swap)) |body|
-            if (w == 0 or body.len <= w) return justRight(arena, body, w);
-        if (d == 0) break;
-    }
-    if (try euroBody(arena, x, 0, true, false, swap)) |body| // drop the E, keep grouping
+    // SAS 9.4 M9 ladder (GAP-fmtdecimalsmore, measured): the sign follows the `E`
+    // (`E-1,234.57`); the full form is `E`, grouping and all `d` decimals; then
+    // `E` without grouping at all `d` decimals; then the plain w.d form (decimals
+    // reduce, no `E`, no grouping; EUROX swaps its separators too). The manual's
+    // "drop the E, keep grouping" rung (p.217) does not occur: euro6.0 of 55555.55
+    // is `E55556`, euro6.2 is `55556`.
+    const d: usize = @min(d_in, 31);
+    if (try euroBody(arena, x, d, true, swap)) |body|
         if (w == 0 or body.len <= w) return justRight(arena, body, w);
-    if (try euroBody(arena, x, 0, false, false, swap)) |body| // drop grouping too
+    if (try euroBody(arena, x, d, false, swap)) |body|
         if (w == 0 or body.len <= w) return justRight(arena, body, w);
-    const best = try bestNumW(arena, x, w); // BESTw: no E, separators NOT swapped (p.220)
-    if (w == 0 or best.len <= w) return justRight(arena, best, w);
-    return stars(arena, w);
+    const plain = try renderNum(arena, x, w, d, false, false, false);
+    if (!swap or std.mem.indexOfScalar(u8, plain, 'E') != null or std.mem.indexOfScalar(u8, plain, '*') != null) return plain;
+    // Measured: EUROX swaps the decimal point only while the plain form still has
+    // all `d` decimals (eurox8.2 of 55555.55 is `55555,55`, eurox7.2 `55555.6`).
+    const dot = std.mem.indexOfScalar(u8, plain, '.') orelse return plain;
+    if (plain.len - dot - 1 != d) return plain;
+    const m = try arena.dupe(u8, plain);
+    for (m) |*c| if (c.* == '.') {
+        c.* = ',';
+    };
+    return m;
 }
 
-/// The fixed EURO/EUROX body via buildFixed: `$`→`E`, then for EUROX swap the
-/// separator roles (`,`↔`.`). Null when too big for the integer path (caller
-/// falls to BESTw, whose separators stay put).
-fn euroBody(arena: std.mem.Allocator, x: f64, d: usize, commas: bool, symbol: bool, swap: bool) Error!?[]const u8 {
-    const s = (try buildFixed(arena, x, d, commas, symbol)) orelse return null;
-    const m = try arena.dupe(u8, s); // dupe → mutable; each apply call is a fresh arena
-    for (m) |*c| c.* = switch (c.*) {
-        '$' => 'E',
+/// The fixed EURO/EUROX body via buildFixed: `E` before the sign, then for EUROX
+/// swap the separator roles (`,`↔`.`). Null when too big for the integer path.
+fn euroBody(arena: std.mem.Allocator, x: f64, d: usize, commas: bool, swap: bool) Error!?[]const u8 {
+    const s = (try buildFixed(arena, x, d, commas, false)) orelse return null;
+    const m = try arena.alloc(u8, s.len + 1);
+    m[0] = 'E';
+    for (s, 0..) |c, i| m[i + 1] = switch (c) {
         ',' => if (swap) '.' else ',',
         '.' => if (swap) ',' else '.',
-        else => c.*,
+        else => c,
     };
     return m;
 }
@@ -3349,8 +3392,8 @@ fn renderNegParen(arena: std.mem.Allocator, x: f64, w: usize, d_in: usize) Error
     // writes COMMAw.d instead, for either sign (`negparen6.` of -1234.5 is
     // `-1,235` and of 1234.5678 ` 1,235`; `negparen9.2` of -1234.5 is
     // `-1,234.50`).
-    if (w > 0) if (try buildFixed(arena, @abs(x), @min(d_in, 15), true, false)) |mag| {
-        if (mag.len + 2 > w) return renderNum(arena, x, w, d_in, true, false, false);
+    if (w > 0) if (try buildFixed(arena, @abs(x), @min(d_in, 31), true, false)) |mag| {
+        if (mag.len + 2 > w) return renderCommaDollar(arena, x, w, d_in, false);
     };
     // Fit ladder (BUG-percentfit): reduce decimals until the parenthesized /
     // blank-padded body fits `w`; then BESTw/Ew like renderNum; still too wide
