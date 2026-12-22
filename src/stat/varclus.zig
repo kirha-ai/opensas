@@ -411,14 +411,16 @@ fn split(a: A, r: []const f64, p: usize, group: []usize, c: usize, k: usize) !vo
         side[i] = (s2 * s2) / q2 > (s1 * s1) / q1;
     }
     for (m, side) |x, sd| group[x] = if (sd) k else c;
-    // The part whose component explains more variance keeps the old cluster
-    // number (SAS listings: {SL,PL,PW} -> {PL,PW} stays cluster 1, {SL} is
-    // the new cluster 3). On a tie the first member moves to the new cluster
-    // (SAS listing, PROPORTION=1: {PL,PW} -> PW stays cluster 1, PL is the
-    // new cluster 4). ponytail: one verified tie; the rule is not documented.
+    // The members on the first rotated component keep the old cluster number
+    // (SAS listings: {SL,PL,PW} -> {PL,PW} stays cluster 1, {SL} is the new
+    // cluster 3; {a,b,e,f} -> {a,b} stays cluster 1 although {e,f} explains
+    // more variance, corpus stat_ods_output_dendrogram_data). On a tie the
+    // first member moves to the new cluster (SAS listing, PROPORTION=1:
+    // {PL,PW} -> PW stays cluster 1, PL is the new cluster 4).
+    // ponytail: one verified tie; the rule is not documented.
     const keep = try component(a, r, p, group, c);
     const moved = try component(a, r, p, group, k);
-    if (moved.explained > keep.explained + 1e-12 or (@abs(moved.explained - keep.explained) <= 1e-12 and !side[0]))
+    if (@abs(moved.explained - keep.explained) <= 1e-12 and !side[0])
         for (m, side) |x, sd| {
             group[x] = if (sd) c else k;
         };
