@@ -178,11 +178,17 @@ fn procInputWith(arena: std.mem.Allocator, ds: *Dataset, opts: []const Token, ws
     // ("…never been referenced", .err because input=true) stays silent.
     // ponytail: message-text filter — the only other `.err` this sink can hold;
     // a severity/sink split in io.zig would touch exec.zig's paths for no gain.
+    // GAP-appendmsgs: a strict caller (PROC APPEND) shows EVERY option diagnostic
+    // before aborting — SAS follows "never been referenced" with "Invalid DROP,
+    // KEEP, or RENAME option on file WORK.D." — instead of stopping at the first.
+    var opt_failed = false;
     for (optdiags.list.items) |d|
         if (d.severity == .err and (strict or std.mem.indexOf(u8, d.message, "never been referenced") == null)) {
             try diags.report(.err, d.line, "{s}", .{d.message});
-            return error.ParseError;
+            if (!strict) return error.ParseError;
+            opt_failed = true;
         } else if (strict) try diags.report(d.severity, d.line, "{s}", .{d.message});
+    if (opt_failed) return error.ParseError;
     // WHERE STATEMENT (BUG-procwherestmtsilent): a malformed predicate must fail
     // LOUD and ABORT the step, never silently run on the full table. io.applyWhere
     // records the parse error but swallows the Zig error, so we route it through
@@ -14684,7 +14690,7 @@ test "PROC COMPARE data set options: loud where not established or invalid (GAP-
         .{ "proc compare base=d(in=k) compare=d noprint; run;", "Invalid option name IN." },
         .{ "proc compare base=d(keep=x nosuch) compare=d noprint; run;", "The variable nosuch in the DROP, KEEP, or RENAME list has never been referenced" },
         .{ "proc compare base=d(obs=1 compare=d noprint; run;", "PROC COMPARE: unbalanced parenthesis in the data set options" },
-        .{ "proc compare base=d compare=d(keep=x where=(y>0)) noprint; run;", "Variable y is not on file d" },
+        .{ "proc compare base=d compare=d(keep=x where=(y>0)) noprint; run;", "Variable y is not on file WORK.D." },
     }) |case| {
         var diags = diag.Diagnostics.init(a);
         var out: std.ArrayList(u8) = .empty;

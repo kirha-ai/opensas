@@ -1,0 +1,2 @@
+ERROR: The variable zz in the DROP, KEEP, or RENAME list has never been referenced
+ERROR: Invalid DROP, KEEP, or RENAME option on file WORK.D.

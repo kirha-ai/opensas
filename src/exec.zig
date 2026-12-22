@@ -5516,7 +5516,8 @@ pub const Executor = struct {
         switch (e.*) {
             .variable => |name| {
                 for (src.columns.items) |c| if (std.ascii.eqlIgnoreCase(c.name, name)) return true;
-                self.diags.report(.err, 0, "Variable {s} is not on file {s}", .{ name, src.name }) catch {};
+                var lb: [256]u8 = undefined;
+                self.diags.report(.err, 0, "Variable {s} is not on file {s}.", .{ name, io.fileLabel(&lb, src.name) }) catch {};
                 return false;
             },
             .unary => |u| return self.checkWhereVars(u.operand, src),

@@ -2503,9 +2503,10 @@ pub fn applyDatasetOptionsObs(a: std.mem.Allocator, ds: *Dataset, opt_toks: []co
         if (!removed or lvl == .nowarn) continue;
         if (input) {
             const sev: diag.Severity = if (lvl == .err) .err else .warning;
-            try diags.report(sev, 0, "Variable {s} is not on file {s}", .{ name, ds.name });
+            var lb: [256]u8 = undefined;
+            try diags.report(sev, 0, "Variable {s} is not on file {s}.", .{ name, fileLabel(&lb, ds.name) });
             if (lvl == .err) {
-                try diags.report(.err, 0, "Invalid DROP, KEEP, or RENAME option on file {s}", .{ds.name});
+                try diags.report(.err, 0, "Invalid DROP, KEEP, or RENAME option on file {s}.", .{fileLabel(&lb, ds.name)});
             } else {
                 try diags.report(.warning, 0, "The variable {s} in the DROP, KEEP, or RENAME list has never been referenced", .{name});
             }
@@ -2594,6 +2595,12 @@ fn reportUnreferenced(ds: *const Dataset, name: []const u8, diags: *diag.Diagnos
     // name the step held but did not write (end=/in= temp, statement-dropped).
     // SAS 9.4 prints the name as written (`zz`, `e`, `i` in the runs).
     try diags.report(if (lvl == .err) .err else .warning, 0, "The variable {s} in the DROP, KEEP, or RENAME list has never been referenced", .{name});
+    // GAP-appendmsgs: on an INPUT data set at DKRICOND=ERROR SAS follows with a
+    // second ERROR naming the file (real SAS: `proc append ... data=d(keep=zz)`).
+    if (input and lvl == .err) {
+        var lb: [256]u8 = undefined;
+        try diags.report(.err, 0, "Invalid DROP, KEEP, or RENAME option on file {s}.", .{fileLabel(&lb, ds.name)});
+    }
     return true;
 }
 
@@ -2666,6 +2673,17 @@ fn applyWhere(a: std.mem.Allocator, ds: *Dataset, opt_toks: []const lex.Token, r
     if (obs_out) |t| t.* = kept_obs.items;
 }
 
+/// SAS names a data set in these messages as LIBREF.NAME in upper case
+/// (`on file WORK.D.`), never the bare name (GAP-appendmsgs, real SAS run).
+/// Formats into the caller's buffer; falls back to the bare name if it does not fit.
+pub fn fileLabel(buf: []u8, name: []const u8) []const u8 {
+    const q = if (std.mem.indexOfScalar(u8, name, '.') == null) "WORK." else "";
+    if (q.len + name.len > buf.len) return name;
+    @memcpy(buf[0..q.len], q);
+    for (name, 0..) |c, i| buf[q.len + i] = std.ascii.toUpper(c);
+    return buf[0 .. q.len + name.len];
+}
+
 /// Every variable a where=(…) predicate references must be a column of `ds` (or a
 /// rename= NEW name, which applyWhere exposes to the PDV). Mirrors
 /// exec.checkWhereVars for the dataset-OPTION path (BUG-whereoptunknownvar):
@@ -2675,7 +2693,8 @@ fn whereVarOnDataset(e: *const ast.Expr, ds: *const Dataset, rn_new: []const []c
         .variable => |name| {
             for (ds.columns.items) |c| if (eqiTok(c.name, name)) return true;
             for (rn_new) |n| if (eqiTok(n, name)) return true;
-            diags.report(.err, 0, "Variable {s} is not on file {s}", .{ name, ds.name }) catch {};
+            var lb: [256]u8 = undefined;
+            diags.report(.err, 0, "Variable {s} is not on file {s}.", .{ name, fileLabel(&lb, ds.name) }) catch {};
             return false;
         },
         .unary => |u| whereVarOnDataset(u.operand, ds, rn_new, diags),
