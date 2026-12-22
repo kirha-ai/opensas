@@ -5273,12 +5273,13 @@ pub fn runReport(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) diag
         }
     }
 
-    // OUT= (GAP-emptyoutputmore): the report's rows as a data set — one variable
-    // per COLUMN item, in COLUMN order, then `_BREAK_` ($32, blank on a row
-    // that is not a break line). Only the shapes whose data set was compared
-    // with SAS 9.4M9 are built: a detail report and the one-row summary of an
-    // all-analysis report, over data set variables. Anything that adds rows or
-    // values of its own fails loud rather than write a guessed data set.
+    // OUT= (GAP-emptyoutputmore, GAP-emptyrest): the report's rows as a data set
+    // — one variable per COLUMN item, in COLUMN order, then `_BREAK_` ($32,
+    // blank on a row that is not a break line). Only the shapes whose data set
+    // was compared with SAS 9.4M9 are built: a detail report, a GROUP report and
+    // the one-row summary of an all-analysis report, over data set variables,
+    // with BREAK/RBREAK SUMMARIZE lines (`_BREAK_` is the break variable's name
+    // or `_RBREAK_`). Anything else fails loud rather than write a guessed data set.
     if (out_name != null) {
         var why: ?[]const u8 = null;
         if (rows.len == 0) why = "an input without observations";
@@ -5291,10 +5292,8 @@ pub fn runReport(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) diag
             };
         }
         if (has_computed or computes.items.len > 0 or after_computes.items.len > 0) why = "a COMPUTE block or a computed column";
-        if (any_break) why = "BREAK/RBREAK";
-        if (gcols.items.len > 0) why = "a GROUP report";
         if (why) |w| {
-            unsupported(try std.fmt.allocPrint(arena, "PROC REPORT: OUT= with {s} is not supported (only a detail or one-row summary report of data set variables)", .{w}));
+            unsupported(try std.fmt.allocPrint(arena, "PROC REPORT: OUT= with {s} is not supported (only a detail, GROUP or one-row summary report of data set variables, with SUMMARIZE breaks)", .{w}));
             return;
         }
     }
@@ -5382,6 +5381,17 @@ pub fn runReport(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) diag
             }
             prev_rep = g.rep;
             try body.append(arena, .{ .cells = texts });
+            if (out_name != null) {
+                // SAS 9.4M9 run: one row per group — GROUP values never blanked,
+                // each analysis column its statistic over the group.
+                const vals = try arena.alloc(Value, n + 1);
+                for (src.items, 0..) |maybe_ix, j| {
+                    const ix = maybe_ix.?;
+                    vals[j] = if (meta[j].order or meta[j].group or !is_num[j]) g.rep[ix] else rptAnalysisValue(meta[j], g.rows, ix, false);
+                }
+                vals[n] = .{ .str = "" };
+                try out_rows.append(arena, vals);
+            }
             if (needs_break) {
                 try body_under.append(arena, g.rows);
                 try body_rep.append(arena, g.rep);
@@ -5516,10 +5526,20 @@ pub fn runReport(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) diag
 
         var final: std.ArrayList(Row) = .empty;
         var accum: std.ArrayList([]const Value) = .empty; // raw rows since the last break line
+        // OUT=: the break lines as rows, interleaved like `final`. SAS 9.4M9 runs
+        // cover a break on the LEFTMOST group/order variable only (its value,
+        // the other character columns blank, the statistics); a nested break
+        // variable is not established — loud.
+        var out_final: std.ArrayList([]const Value) = .empty;
+        if (out_name != null) for ([_]?BreakKey{ after_bk, before_bk }) |mb| if (mb) |bk| if (bk.key.len != 1) {
+            unsupported("PROC REPORT: OUT= with a BREAK on a variable that is not the leftmost GROUP/ORDER variable is not supported");
+            return;
+        };
         // RBREAK BEFORE: grand total (and its LINE lines) before all detail rows.
         if (rbreak_before and body.items.len > 0) {
             try final.append(arena, .{ .cells = try reportSummary(arena, src.items, meta, onames.items, is_num, ds, rows, null, null, afterAssigns(after_blocks, null, true), "_RBREAK_", sc) });
             for (afterLines(after_blocks, null, true)) |ls| try final.append(arena, .{ .line = try renderLine(arena, ls, pdv_p.?) });
+            if (out_name != null) try out_final.append(arena, try rptOutSummary(arena, src.items, meta, is_num, rows, null, null, "_RBREAK_"));
         }
         for (body.items, 0..) |texts, a| {
             // BREAK BEFORE <var>: at the START of a run, summarize the whole run first.
@@ -5532,15 +5552,18 @@ pub fn runReport(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) diag
                         try run_rows.appendSlice(arena, body_under.items[b]);
                     try final.append(arena, .{ .cells = try reportSummary(arena, src.items, meta, onames.items, is_num, ds, run_rows.items, src.items[bk.j].?, body_rep.items[a], afterAssigns(after_blocks, break_before, true), break_before.?, sc) });
                     for (afterLines(after_blocks, break_before, true)) |ls| try final.append(arena, .{ .line = try renderLine(arena, ls, pdv_p.?) });
+                    if (out_name != null) try out_final.append(arena, try rptOutSummary(arena, src.items, meta, is_num, run_rows.items, src.items[bk.j].?, body_rep.items[a], break_before.?));
                 }
             }
             try final.append(arena, texts);
+            if (out_name != null) try out_final.append(arena, out_rows.items[a]);
             try accum.appendSlice(arena, body_under.items[a]);
             if (after_bk) |bk| {
                 const boundary = a + 1 == body.items.len or !byEqual(body_rep.items[a], body_rep.items[a + 1], bk.key);
                 if (boundary) {
                     try final.append(arena, .{ .cells = try reportSummary(arena, src.items, meta, onames.items, is_num, ds, accum.items, src.items[bk.j].?, body_rep.items[a], afterAssigns(after_blocks, break_after, false), break_after.?, sc) });
                     for (afterLines(after_blocks, break_after, false)) |ls| try final.append(arena, .{ .line = try renderLine(arena, ls, pdv_p.?) });
+                    if (out_name != null) try out_final.append(arena, try rptOutSummary(arena, src.items, meta, is_num, accum.items, src.items[bk.j].?, body_rep.items[a], break_after.?));
                     accum.clearRetainingCapacity();
                 }
             }
@@ -5551,8 +5574,10 @@ pub fn runReport(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) diag
         if (rbreak_after and body.items.len > 0) {
             try final.append(arena, .{ .cells = try reportSummary(arena, src.items, meta, onames.items, is_num, ds, rows, null, null, afterAssigns(after_blocks, null, false), "_RBREAK_", sc) });
             for (afterLines(after_blocks, null, false)) |ls| try final.append(arena, .{ .line = try renderLine(arena, ls, pdv_p.?) });
+            if (out_name != null) try out_final.append(arena, try rptOutSummary(arena, src.items, meta, is_num, rows, null, null, "_RBREAK_"));
         }
         body = final;
+        if (out_name != null) out_rows = out_final;
     }
 
     // NOPRINT (tick240 F4): a `/ noprint` column is still computed and used for
@@ -5941,6 +5966,24 @@ fn reportSummary(arena: std.mem.Allocator, src: []const ?usize, meta: []const De
         }
     }
     return texts;
+}
+
+/// The OUT= row of a BREAK/RBREAK SUMMARIZE line (SAS 9.4M9 runs): each
+/// analysis column its statistic over `accum`, the break variable its value
+/// (`bix`/`rep`, null for RBREAK), every other column blank or missing, and
+/// `_BREAK_` the break variable's name or `_RBREAK_`.
+fn rptOutSummary(arena: std.mem.Allocator, src: []const ?usize, meta: []const Define, is_num: []const bool, accum: []const []const Value, bix: ?usize, rep: ?[]const Value, brk: []const u8) ![]const Value {
+    const vals = try arena.alloc(Value, src.len + 1);
+    for (src, 0..) |maybe_ix, j| {
+        const ix = maybe_ix.?; // OUT= is refused for a column that is no data set variable
+        vals[j] = if (rptAnalysis(meta[j], is_num[j]))
+            .{ .num = statValue(meta[j].stat orelse .sum, computeStats(accum, ix, null)) }
+        else if (bix != null and ix == bix.? and rep != null)
+            rep.?[ix]
+        else if (is_num[j]) Value.missing else .{ .str = "" };
+    }
+    vals[src.len] = .{ .str = brk };
+    return vals;
 }
 
 /// The printed width of a report column: WIDTH=, else the width of its format
