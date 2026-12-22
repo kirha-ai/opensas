@@ -1339,8 +1339,13 @@ test "GAP-graphodsoutput SurvivalPlot= Stratum length and fail-loud shapes" {
         try expectEqual(@as(f64, 6), ds.rows.items[0][ds.indexOf("AtRisk").?].num);
     }
     // Shapes without a SAS run stop the step instead of creating a data set.
+    // Noninteger weights have a SAS run now (GAP-lifetestmore).
+    {
+        const r = try plotData(&fx, "proc lifetest data=pl noprint; time t*c(1); strata s3; weight w;");
+        try expectEqual(@as(u8, 0), r.rc);
+        try expect(r.ds != null);
+    }
     for ([_][]const u8{
-        "proc lifetest data=pl noprint; time t*c(1); strata s3; weight w;",
         "proc lifetest data=pl noprint; time t*c(1); strata s3 h;",
     }) |source| {
         const r = try plotData(&fx, source);
