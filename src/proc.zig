@@ -12857,6 +12857,7 @@ pub fn runExport(cx: ProcCtx, toks: []const Token) diag.Error!void {
     var dbms_opt: ?[]const u8 = null;
     var putnames = true; // SAS default YES: header row written
     var label_opt = false; // LABEL: the header record holds the labels
+    var replace = false; // REPLACE: an existing output file may be overwritten
     var delim_opt: ?u8 = null; // DELIMITER= statement
     var i: usize = 2;
     while (i < toks.len and toks[i].tag != .semicolon) {
@@ -12876,10 +12877,9 @@ pub fn runExport(cx: ProcCtx, toks: []const Token) diag.Error!void {
             putnames = !eqi(v, "no");
             i += 3;
         } else if (tkKw(toks[i], "replace")) {
-            // REPLACE: SAS's overwrite consent. The CSV writer overwrites
-            // unconditionally (long-standing behavior), so REPLACE is already
-            // exactly what happens — enumerate it (every export fixture passes
-            // it) instead of silently skipping the token (GAP-procopts).
+            // REPLACE: SAS's overwrite consent — without it an existing output
+            // file is kept and the step stops (BUG-exportnoreplace, below).
+            replace = true;
             i += 1;
         } else if (toks[i].tag == .lparen) {
             // data=x(keep=…): the option list is EXTRACTED and APPLIED below via
@@ -12969,6 +12969,16 @@ pub fn runExport(cx: ProcCtx, toks: []const Token) diag.Error!void {
     const is_csv = eqi(dbms, "csv");
     if (!is_csv and !eqi(dbms, "tab") and !eqi(dbms, "dlm")) {
         unsupported(try std.fmt.allocPrint(arena, "PROC EXPORT: DBMS={s} is not supported (CSV, TAB and DLM are)", .{try std.ascii.allocUpperString(arena, dbms)}));
+        return;
+    }
+    // BUG-exportnoreplace: without REPLACE an existing output file is never
+    // overwritten (it was, silently — data loss). SAS 9.4M9 run: "NOTE: Export
+    // cancelled.  Output file <path> already exists. Specify REPLACE option to
+    // overwrite it.", the step stops with errors (&SYSERR 1012) and the file
+    // is untouched. ponytail: SAS logs that line as a NOTE; here it is the
+    // step's ERROR line, as for PROC IMPORT without REPLACE.
+    if (!replace and io.fileExistsRaw(path)) {
+        diags.report(.err, toks[0].line, "Export cancelled.  Output file {s} already exists. Specify REPLACE option to overwrite it.", .{path}) catch {};
         return;
     }
     const base_delim: u8 = if (is_csv) ',' else if (eqi(dbms, "tab")) '\t' else ' ';
