@@ -13401,10 +13401,25 @@ pub fn runFormat(cx: ProcCtx, toks: []const Token) diag.Error!void {
             {
                 parseNumRange(toks, &i, &e);
             } else if (atTag(toks, i, .dot)) {
-                // `.` (numeric missing) as a VALUE key is valid SAS — the gap the
-                // else message used to name; split out so a garbage entry below
-                // stays the user's rc 1.
-                return failGap(diags, toks[i].line, "PROC FORMAT: a '.' missing VALUE key is not supported", .{});
+                // `.` / `.A`-`.Z` / `._` (numeric missing) as a VALUE key. The entry
+                // holds the NaN bits of exactly that missing (lo == hi), the way a
+                // .sas7bcat catalog loads it; numEntryFor matches it bit for bit.
+                // SAS 9.4: put(.A, v.) finds `.A=` only, `.=` matches plain `.`.
+                // A missing RANGE (`.-.Z`, `low-.`) stays unsupported.
+                i += 1;
+                var letter: u8 = '.';
+                if (i < toks.len and toks[i].tag == .name and toks[i].text.len == 1 and
+                    toks[i].line == toks[i - 1].line and !atTag(toks, i + 1, .minus) and
+                    (std.ascii.isAlphabetic(toks[i].text[0]) or toks[i].text[0] == '_'))
+                {
+                    letter = toks[i].text[0];
+                    i += 1;
+                }
+                if (atTag(toks, i, .minus))
+                    return failGap(diags, toks[i].line, "PROC FORMAT: a missing-value RANGE in VALUE ('.-.Z') is not supported", .{});
+                const mv = if (letter == '.') Value.missing else Value.specialMissing(letter);
+                e.lo = mv.num;
+                e.hi = mv.num;
             } else {
                 return diags.fail(error.ParseError, toks[i].line, "PROC FORMAT: unsupported VALUE entry '{s}' (entries are number/low/high ranges or 'char' keys)", .{toks[i].text});
             }
