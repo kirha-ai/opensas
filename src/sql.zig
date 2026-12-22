@@ -4550,6 +4550,8 @@ fn execQuery(arena: std.mem.Allocator, lib: *Library, diags: *diag.Diagnostics, 
     } else {
         for (ds.rows.items, 0..) |_, ri| try kept.append(arena, ri);
     }
+    // an ORDER BY the asserted sort record already answers is not sorted
+    if (try trustAssertedOrder(arena, lib, diags, q, ds, kept.items)) q.order = &.{};
 
     const has_agg = !q.star and blk: {
         for (q.items) |it| {
@@ -4688,6 +4690,101 @@ fn orderKeys(arena: std.mem.Allocator, q: Query, cols: []const OutCol, order: []
 ///   they are selected; ORDER BY on a leading part of them keeps them all.
 /// Unpinned shapes record nothing (SELECT DISTINCT and the de-duplicating set
 /// operators among them: the row order there differs from SAS).
+/// True when every ORDER BY key of `q` is the key of the sort record `sk` at
+/// the same position, same direction. A key names its source column by
+/// position, by name, or by the alias a plain column was selected under; a
+/// computed key (or the alias of a computed item) is not a record key.
+fn orderIsRecord(q: Query, ds: *const Dataset, sk: []const SortedKey) bool {
+    for (q.order, 0..) |o, i| {
+        if (o.case_toks != null or o.expr_toks != null or o.desc != sk[i].desc) return false;
+        var name: []const u8 = unqualify(o.col);
+        if (o.idx) |k| {
+            if (q.star and q.items.len == 0) {
+                if (k >= ds.columns.items.len) return false;
+                name = ds.columns.items[k].name;
+            } else {
+                if (k >= q.items.len or q.items[k].col == null or q.items[k].agg != null or q.items[k].expr_toks != null or q.items[k].case_toks != null) return false;
+                name = unqualify(q.items[k].col.?);
+            }
+        } else for (q.items) |it| {
+            if (it.alias) |al| if (eqi(al, name)) {
+                if (it.col == null or it.agg != null or it.expr_toks != null or it.case_toks != null) return false;
+                name = unqualify(it.col.?);
+            };
+        }
+        if (!eqi(name, sk[i].name)) return false;
+    }
+    return true;
+}
+
+/// A sort record the SORTEDBY= data set option asserted (Validated NO) is
+/// trusted by PROC SQL (SAS 9.4 M9 runs, GAP-sortedbymore). On one table,
+/// without DISTINCT:
+///   - an ORDER BY of the record's keys or its leading keys, same directions
+///     (`order by g` over SORTEDBY=g or g x; `order by 1`; `order by t.g`),
+///     is NOT sorted: the rows come out in the order they are in, and the
+///     result keeps the record with Validated NO. Returns true for it — the
+///     caller then drops the ORDER BY;
+///   - when the select list is `*` and plain columns (aliases allowed) and
+///     the WHERE holds no subquery, SAS also checks the rows as it reads
+///     them and stops with "ERROR: The sort order validation of SQL table
+///     WORK.E failed." — no table, no listing — where the rows that pass the
+///     WHERE are not in the asserted order. With a computed or constant item
+///     in the list, or a subquery in the WHERE, there is no check: the
+///     unsorted rows are the result;
+///   - a GROUP BY of those keys is checked the same way, whatever the list.
+/// More ORDER BY keys than the record, another direction, DISTINCT and a set
+/// operation sort as usual.
+/// ponytail: SAS also stops for a join on the asserted key and for an inline
+/// view over the table (it depends on the join method it picks); those still
+/// run here and give the sorted result. SAS prints the rows of a plain SELECT
+/// up to the first one out of order; here nothing is printed.
+fn trustAssertedOrder(arena: std.mem.Allocator, lib: *Library, diags: *diag.Diagnostics, q: Query, ds: *Dataset, kept: []const usize) diag.Error!bool {
+    if (q.joins.len != 0 or q.from_sub != null or q.distinct) return false;
+    const src = lib.find(q.table) orelse return false;
+    // `ds` is the table as its data set options left it: `e(sortedby=_null_)`
+    // has no record to trust (SAS 9.4 M9: sorted, no error), `a(sortedby=g)` has one.
+    const sk = ds.sorted_by orelse return false;
+    if (ds.sorted_validated) return false;
+    var where_subq = false;
+    if (q.where) |w| for (w) |tk| {
+        if (tk.tag == .name and eqi(tk.text, "select")) where_subq = true;
+    };
+    var plain = true; // `*` and plain columns only
+    for (q.items) |it| {
+        if (it.is_star) continue;
+        if (it.case_toks != null or it.expr_toks != null or it.agg_arg != null or it.agg != null or it.col == null) plain = false;
+    }
+    const group_lean = q.group_exprs.len > 0 and q.group_exprs.len <= sk.len and for (q.group_exprs, 0..) |g, i| {
+        if (g.len != 1 or g[0].tag != .name or sk[i].desc or !eqi(unqualify(g[0].text), sk[i].name)) break false;
+    } else true;
+    const order_lean = q.group_exprs.len == 0 and q.order.len > 0 and q.order.len <= sk.len and orderIsRecord(q, ds, sk);
+    if (!group_lean and !order_lean) return false;
+    if (group_lean or (plain and !where_subq)) {
+        const kc = try arena.alloc(usize, sk.len);
+        const kd = try arena.alloc(bool, sk.len);
+        var mapped = true;
+        for (sk, 0..) |k, j| {
+            kc[j] = ds.indexOf(k.name) orelse {
+                mapped = false; // KEEP=/DROP=/RENAME= took a key away: not modelled
+                break;
+            };
+            kd[j] = k.desc;
+        }
+        const ling = ds.sortseq_linguistic orelse false;
+        if (mapped and kept.len > 1) for (kept[1..], kept[0 .. kept.len - 1]) |nx, cu| {
+            if (proc.byOrderViolation(ds.rows.items[nx], ds.rows.items[cu], kc, kd, ling) != null) {
+                var lb: [256]u8 = undefined;
+                const label = io.fileLabel(&lb, src.name);
+                if (q.alias) |al|
+                    return diags.fail(error.ExecError, 0, "The sort order validation of SQL table {s} (alias = {s}) failed.", .{ label, try std.ascii.allocUpperString(arena, al) });
+                return diags.fail(error.ExecError, 0, "The sort order validation of SQL table {s} failed.", .{label});
+            }
+        };
+    }
+    return order_lean;
+}
+
 /// Check: tests/corpus/sql_sortedby.sas.
 fn querySort(arena: std.mem.Allocator, lib: *Library, ds: *Dataset, q: Query, res: Result, has_agg: bool) !?SortInfo {
     if (g_opts.sortseq_ling orelse io.global_sortseq_linguistic) return null; // COLLATE= not modelled
@@ -4746,9 +4843,9 @@ fn querySort(arena: std.mem.Allocator, lib: *Library, ds: *Dataset, q: Query, re
     };
     // The input's record comes with its Validated state (SAS 9.4M9 run: a
     // table made by `select *` from a SORTEDBY= data set is Validated NO).
-    // ponytail: with an ORDER BY over such an unvalidated record SAS checks the
-    // rows and stops ("The sort order validation of SQL table ... failed");
-    // here the ORDER BY just sorts, so that result is a validated record.
+    // An ORDER BY that leans on such an unvalidated record was dropped
+    // (trustAssertedOrder): the result keeps the record, Validated NO. Any
+    // other ORDER BY sorts, so that result is a validated record.
     const from_valid = if (from.items.len > 0) lib.find(q.table).?.sorted_validated else true;
     if (q.order.len == 0) {
         var si = sortInfo(from.items, false) orelse return null;
