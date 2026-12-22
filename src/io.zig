@@ -424,7 +424,15 @@ fn checkInputInformats(pdv: *Pdv, items: []const ast.InputItem) diag.Error!void 
         // names keep their digits — `b8601da8.` is name "b8601da" + w 8, not "b".
         const nm = format.parseSpec(spec).name;
         const known = if (item.type == .char) format.isKnownCharInformat(nm) else format.isKnownInformat(nm);
-        if (!known and format.userInformatTyped(spec, item.type == .char) == null) {
+        if (format.userInformatTyped(spec, item.type == .char)) |ui| {
+            // SAS ERROR 499-185: a width outside the informat's MIN..MAX
+            if (!ui.widthOk(format.parseSpec(spec).w)) {
+                if (pdv.diags) |d| try d.report(.err, 0, "Width specified for informat {s} is invalid.", .{ui.name});
+                return error.ExecError;
+            }
+            continue;
+        }
+        if (!known) {
             // D-009 §5f: a documented-but-unimplemented informat is an opensas
             // gap (rc 2, "file an opensas issue"); a name the 9.4 dictionary
             // does not name is the user's typo and stays rc 1 — same message.
@@ -1243,6 +1251,9 @@ fn readNum(informat: ?[]const u8, field: []const u8) Value {
             user_read = .invalid; // a field too long to uppercase matches no key
             return Value.missing;
         };
+        // a `[informat]` result: that informat reads the field, and the
+        // standard invalid-data rule applies to it (user_read stays .none)
+        if (r.nested) |nsp| return readNum(nsp, field);
         user_read = if (r.invalid) .invalid else .ok;
         return r.value;
     }

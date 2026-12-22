@@ -172,7 +172,8 @@ pub const UserInfEntry = struct {
     hi: f64 = 0,
     lo_excl: bool = false,
     hi_excl: bool = false,
-    res: enum { num, str, same, err } = .num, // number / 'label' / _SAME_ / _ERROR_
+    // number / 'label' / _SAME_ / _ERROR_ / [informat] (its spec in `str`)
+    res: enum { num, str, same, err, nested } = .num,
     num: f64 = 0,
     str: []const u8 = "",
 };
@@ -184,8 +185,37 @@ pub const UserInformat = struct {
     just: bool = false, // (JUST): the field is left-aligned before the lookup
     fuzz: f64 = 0, // FUZZ= — SAS's default for an informat is 0
     default_w: usize, // the width a width-less reference reads
+    // MIN=/MAX= (0 → SAS's 1 and max(40, DEFAULT)): a reference whose width
+    // is outside them is SAS's "Width specified for informat X is invalid".
+    min_w: usize = 0,
+    max_w: usize = 0,
+    length: usize = 0, // CNTLOUT= LENGTH: the longest key (12 with a numeric key), DEFAULT= aside
+    notsorted: bool = false, // (NOTSORTED): CNTLOUT= keeps the definition order
     entries: []const UserInfEntry,
+
+    pub fn minW(ui: UserInformat) usize {
+        return if (ui.min_w != 0) ui.min_w else 1;
+    }
+    pub fn maxW(ui: UserInformat) usize {
+        return @max(if (ui.max_w != 0) ui.max_w else 40, ui.default_w);
+    }
+    /// A reference `name<w>.`: w 0 (width-less) or within MIN..MAX.
+    pub fn widthOk(ui: UserInformat, w: usize) bool {
+        return w == 0 or (w >= ui.minW() and w <= ui.maxW());
+    }
 };
+
+/// SAS's ERROR 499-185 for an INVALUE informat referenced with a width
+/// outside its MIN..MAX: loud like an unknown informat (the run fails), and
+/// the caller reads nothing.
+pub fn informatWidthInvalid(name: []const u8) void {
+    g_fmt_error = true;
+    if (@import("builtin").is_test) {
+        g_test_last_err = std.fmt.bufPrint(&g_test_err_buf, "Width specified for informat {s} is invalid.", .{name}) catch "informat-width-invalid";
+    } else {
+        std.debug.print("ERROR: Width specified for informat {s} is invalid.\n", .{name});
+    }
+}
 
 var user_informats: []const UserInformat = &.{};
 
@@ -227,7 +257,9 @@ pub fn informatWidth(spec_text: []const u8, is_char: bool) usize {
 /// What an INVALUE informat made of one field. `invalid` is SAS's invalid
 /// data: an `_ERROR_` result, or a `_SAME_` read of text that is no number.
 /// The caller reports it (NOTE + _ERROR_=1); `value` is then missing/blank.
-pub const UserRead = struct { value: Value, invalid: bool = false };
+/// `nested` is the spec of a `[informat]` result: the caller reads the same
+/// field with that informat (its own reader), `value` is not the answer.
+pub const UserRead = struct { value: Value, invalid: bool = false, nested: ?[]const u8 = null };
 
 /// Sort rank of a numeric missing for a missing RANGE: `._` < `.` < `.A` … `.Z`.
 fn missOrd(x: f64) u8 {
@@ -314,6 +346,7 @@ pub fn readUserInformat(arena: std.mem.Allocator, ui: *const UserInformat, field
         .num => return .{ .value = .{ .num = hit.?.num } },
         .str => return .{ .value = .{ .str = hit.?.str } },
         .err => return .{ .value = if (ui.is_char) .{ .str = "" } else Value.missing, .invalid = true },
+        .nested => return .{ .value = Value.missing, .nested = hit.?.str },
         .same => {
             if (ui.is_char) return .{ .value = .{ .str = f } };
             const txt = std.mem.trim(u8, f, " \t");

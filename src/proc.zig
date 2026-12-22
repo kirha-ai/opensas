@@ -7431,9 +7431,10 @@ fn testLine(arena: std.mem.Allocator, out: *std.ArrayList(u8), label: []const u8
     try out.append(arena, '\n');
 }
 
-/// A SAS listing p-value: missing → ".", below 0.0001 → "<.0001", else 4 decimals.
+/// A SAS listing p-value: missing → "." (OPTIONS MISSING= when one is set),
+/// below 0.0001 → "<.0001", else 4 decimals.
 fn pNum(arena: std.mem.Allocator, p: f64) ![]const u8 {
-    if (!std.math.isFinite(p)) return ".";
+    if (!std.math.isFinite(p)) return missingDot();
     if (p < 0.0001) return "<.0001";
     return std.fmt.allocPrint(arena, "{d:.4}", .{p});
 }
@@ -7622,7 +7623,8 @@ fn quantLine(arena: std.mem.Allocator, out: *std.ArrayList(u8), label: []const u
 /// to 8 significant figures (trailing zeros trimmed) — enough to match SAS's
 /// listing precision without its exact format-driven width.
 fn uNum(arena: std.mem.Allocator, x: f64) ![]const u8 {
-    if (!std.math.isFinite(x)) return ".";
+    // OPTIONS MISSING='X' shows in the listing (SAS 9.4 M9: Std Deviation X)
+    if (!std.math.isFinite(x)) return missingDot();
     if (x == @trunc(x) and @abs(x) < 1e15)
         return std.fmt.allocPrint(arena, "{d}", .{@as(i64, @intFromFloat(x))});
     const s = try std.fmt.allocPrint(arena, "{d:.8}", .{x});
@@ -13956,10 +13958,7 @@ pub fn runFormat(cx: ProcCtx, toks: []const Token) diag.Error!void {
         format.setUserInformats(try merged.toOwnedSlice(arena));
     }
     // CNTLOUT= — dump the (whole, merged) catalog to a control dataset.
-    // ponytail: SAS also writes each informat (TYPE 'I'/'J'); those rows are
-    // not written, so a catalog that holds one is refused, never cut short.
-    if (cntlout != null and format.userInformats().len > 0)
-        return failGap(diags, cntlout_line, "PROC FORMAT: CNTLOUT= cannot write INVALUE informats (TYPE 'I'/'J' rows; informat {s} is defined)", .{format.userInformats()[0].name});
+    // Informats follow the formats as TYPE 'I'/'J' rows (dumpCntlout).
     if (cntlout) |name| {
         var picked: std.ArrayList(format.UserFmt) = .empty;
         for (format.userFormats()) |uf| {
@@ -13968,7 +13967,14 @@ pub fn runFormat(cx: ProcCtx, toks: []const Token) diag.Error!void {
             } else false;
             if (sel_mode == null or hit == sel_mode.?) try picked.append(arena, uf);
         }
-        try dumpCntlout(arena, lib, diags, cntlout_line, name, picked.items);
+        var picked_inf: std.ArrayList(format.UserInformat) = .empty;
+        for (format.userInformats()) |ui| {
+            const hit = for (sel_names.items) |sn| {
+                if (sn.matchesInf(ui)) break true;
+            } else false;
+            if (sel_mode == null or hit == sel_mode.?) try picked_inf.append(arena, ui);
+        }
+        try dumpCntlout(arena, lib, diags, cntlout_line, name, picked.items, picked_inf.items);
     }
 }
 
@@ -13988,7 +13994,8 @@ pub fn runFormat(cx: ProcCtx, toks: []const Token) diag.Error!void {
 ///     longest result), or 12 when a key is numeric.
 ///   - a name SAS itself uses (BEST, $CHAR, E) is refused, as are a repeated
 ///     key and overlapping ranges.
-/// ponytail: MIN=/MAX= and a `[informat]` result are loud gaps.
+///   - MIN=/MAX= bound the width a reference may give; a `[informat]`
+///     result (numeric informats) hands the field to that informat.
 fn parseInvalue(arena: std.mem.Allocator, diags: *diag.Diagnostics, toks: []const Token, ip: *usize, out: *std.ArrayList(format.UserInformat)) diag.Error!void {
     var i = ip.* + 1; // past `invalue`
     var is_char = false;
@@ -14018,7 +14025,14 @@ fn parseInvalue(arena: std.mem.Allocator, diags: *diag.Diagnostics, toks: []cons
                 ui.just = true;
                 i += 1;
             } else if (tkKw(opt, "notsorted")) {
+                ui.notsorted = true;
                 i += 1;
+            } else if ((tkKw(opt, "min") or tkKw(opt, "max")) and atTag(toks, i + 1, .eq) and atTag(toks, i + 2, .number)) {
+                const wv = std.fmt.parseInt(usize, toks[i + 2].text, 10) catch 0;
+                if (wv < 1 or wv > 32767)
+                    return diags.fail(error.ParseError, opt.line, "PROC FORMAT: INVALUE {s}={s} is not a valid width", .{ opt.text, toks[i + 2].text });
+                if (tkKw(opt, "min")) ui.min_w = wv else ui.max_w = wv;
+                i += 3;
             } else if (tkKw(opt, "fuzz") and atTag(toks, i + 1, .eq)) {
                 ui.fuzz = try parseFuzzValue(diags, toks, &i);
             } else if (tkKw(opt, "default") and atTag(toks, i + 1, .eq) and atTag(toks, i + 2, .number)) {
@@ -14026,8 +14040,6 @@ fn parseInvalue(arena: std.mem.Allocator, diags: *diag.Diagnostics, toks: []cons
                 if (ui.default_w < 1 or ui.default_w > 32767)
                     return diags.fail(error.ParseError, opt.line, "PROC FORMAT: INVALUE DEFAULT={s} is not a valid width", .{toks[i + 2].text});
                 i += 3;
-            } else if (tkKw(opt, "min") or tkKw(opt, "max")) {
-                return failGap(diags, opt.line, "PROC FORMAT: INVALUE option ({s}=) is not supported", .{opt.text});
             } else return diags.fail(error.ParseError, opt.line, "PROC FORMAT: INVALUE option ({s}) is not supported", .{opt.text});
         }
         if (atTag(toks, i, .rparen)) i += 1;
@@ -14096,7 +14108,28 @@ fn parseInvalue(arena: std.mem.Allocator, diags: *diag.Diagnostics, toks: []cons
             res.res = .err;
             i += 1;
         } else if (atTag(toks, i, .lbrace)) {
-            return failGap(diags, toks[i].line, "PROC FORMAT: an INVALUE [informat] result is not supported", .{});
+            // `[informat]`: that informat reads the field (SAS 9.4 M9:
+            // `other=[date9.]`, `0-high=[comma10.]`); its width counts for
+            // the DEFAULT width.
+            // ponytail: for a `$` informat the DEFAULT SAS computes is not
+            // understood ($UPCASE8. gave 9), and a width-less `[date.]`
+            // becomes DATE40. there — both loud.
+            const br_line = toks[i].line;
+            if (is_char)
+                return failGap(diags, br_line, "PROC FORMAT: an [informat] result in the character informat ${s} is not supported", .{fname});
+            const nspec = try parseNestedSpec(arena, diags, toks, &i);
+            const nsp = format.parseSpec(nspec);
+            if (nsp.is_char or nsp.name.len == 0 and nsp.w == 0)
+                return diags.fail(error.ParseError, br_line, "PROC FORMAT: the [informat] result {s} of the numeric informat {s} is not a numeric informat", .{ nspec, fname });
+            if (!format.isKnownInformat(nsp.name)) {
+                if (format.isDocumentedInformat(nsp.name, false)) return failGap(diags, br_line, "PROC FORMAT: the informat {s} in an INVALUE [informat] result is not supported", .{nspec});
+                return diags.fail(error.ParseError, br_line, "PROC FORMAT: the informat {s} in an INVALUE [informat] result was not found", .{nspec});
+            }
+            if (nsp.w == 0)
+                return failGap(diags, br_line, "PROC FORMAT: an INVALUE [informat] result without a width ([{s}]) is not supported", .{nspec});
+            res.res = .nested;
+            res.str = nspec;
+            longest = @max(longest, nsp.w);
         } else if (atTag(toks, i, .string)) {
             if (!is_char)
                 return diags.fail(error.ParseError, toks[i].line, "PROC FORMAT: the quoted string '{s}' is not acceptable to a numeric format or informat", .{toks[i].text});
@@ -14163,7 +14196,19 @@ fn parseInvalue(arena: std.mem.Allocator, diags: *diag.Diagnostics, toks: []cons
         if (xlo < yhi and ylo < xhi)
             return diags.fail(error.ParseError, def_line, "PROC FORMAT: these two ranges of informat {s} overlap: {s}-{s} and {s}-{s}", .{ fname, try rangeEnd(diags.arena, x.lo), try rangeEnd(diags.arena, x.hi), try rangeEnd(diags.arena, y.lo), try rangeEnd(diags.arena, y.hi) });
     };
-    if (ui.default_w == 0) ui.default_w = if (numeric_key) 12 else longest;
+    // SAS 9.4 M9: "The NOTSORTED option cannot be used with numeric informats
+    // that have unquoted numeric data in ranges."
+    if (ui.notsorted and numeric_key)
+        return diags.fail(error.ParseError, def_line, "PROC FORMAT: the NOTSORTED option cannot be used with the numeric informat {s}, which has unquoted numeric data in ranges", .{fname});
+    // LENGTH is the longest key (12 with a numeric key); DEFAULT is that,
+    // raised to MIN= (SAS 9.4 M9: MIN=3 over a 1-byte key reads 3; MAX=3
+    // under a 6-byte key still reads 6 and CNTLOUT= shows MAX 6).
+    ui.length = if (numeric_key) 12 else longest;
+    if (ui.default_w == 0) ui.default_w = @max(ui.length, ui.minW());
+    if (ui.min_w > ui.maxW())
+        return diags.fail(error.ParseError, def_line, "PROC FORMAT: INVALUE {s}{s}: MIN= is greater than MAX=", .{ dollar, fname });
+    if (!ui.widthOk(ui.default_w))
+        return diags.fail(error.ParseError, def_line, "PROC FORMAT: INVALUE {s}{s}: DEFAULT= is outside MIN= to MAX=", .{ dollar, fname });
     ui.entries = try entries.toOwnedSlice(arena);
     try out.append(arena, ui);
     ip.* = i;
@@ -14314,6 +14359,41 @@ fn checkRangeOverlap(diags: *diag.Diagnostics, fname: []const u8, is_char: bool,
         n += 1;
     }
     const r = idx[0..n];
+    // Missing keys and missing ranges get the same check by the missing sort
+    // order ._ < . < .A … .Z (SAS 9.4 M9: `.A-.C` with `.B-.D` is "These two
+    // ranges overlap: A-C and B-D", `.A=` twice "This range is repeated";
+    // `.A-.C` then `.C-.E` is legal and .C belongs to the first).
+    if (!is_char) {
+        var mi: std.ArrayList(usize) = .empty;
+        for (entries, 0..) |e, k| {
+            if (!e.is_other and std.math.isNan(e.lo) and std.math.isNan(e.hi)) try mi.append(a, k);
+        }
+        const MissOrd = struct {
+            es: []const format.UserFmtEntry,
+            fn lt(c: @This(), x: usize, y: usize) bool {
+                const pl = Value.missingRank(c.es[x].lo);
+                const ql = Value.missingRank(c.es[y].lo);
+                if (pl != ql) return pl < ql;
+                const ph = Value.missingRank(c.es[x].hi);
+                const qh = Value.missingRank(c.es[y].hi);
+                return if (ph != qh) ph < qh else x < y;
+            }
+        };
+        std.mem.sort(usize, mi.items, MissOrd{ .es = entries }, MissOrd.lt);
+        var m: usize = 0;
+        while (m + 1 < mi.items.len) : (m += 1) {
+            const p = entries[mi.items[m]];
+            const c = &entries[mi.items[m + 1]];
+            const names = [4]u8{ Value.missingChar(p.lo), Value.missingChar(p.hi), Value.missingChar(c.lo), Value.missingChar(c.hi) };
+            const ph = Value.missingRank(p.hi);
+            const cl = Value.missingRank(c.lo);
+            if (Value.missingRank(p.lo) == cl and ph == Value.missingRank(c.hi))
+                return diags.fail(error.ParseError, def_line, "PROC FORMAT: for format {s}, this range is repeated, or values overlap: {c}-{c}", .{ fname, names[0], names[1] });
+            if (ph > cl)
+                return diags.fail(error.ParseError, def_line, "PROC FORMAT: these two ranges of format {s} overlap: {c}-{c} and {c}-{c} (only legal under the MULTILABEL option, which is not supported)", .{ fname, names[0], names[1], names[2], names[3] });
+            if (ph == cl and !p.hi_excl) c.lo_excl = true;
+        }
+    }
     const RangeOrd = struct {
         es: []const format.UserFmtEntry,
         is_char: bool,
@@ -14373,22 +14453,33 @@ const FmtSel = struct {
     name: []const u8,
     is_char: bool,
     prefix: bool,
+    informat: bool = false, // `@name` / `@$name`: an INVALUE informat
+    fn matchesInf(sn: FmtSel, ui: format.UserInformat) bool {
+        if (!sn.informat or sn.is_char != ui.is_char) return false;
+        if (sn.prefix) return ui.name.len >= sn.name.len and std.ascii.eqlIgnoreCase(ui.name[0..sn.name.len], sn.name);
+        return std.ascii.eqlIgnoreCase(ui.name, sn.name);
+    }
     fn matches(sn: FmtSel, uf: format.UserFmt) bool {
-        if (sn.is_char != uf.is_char) return false;
+        if (sn.informat or sn.is_char != uf.is_char) return false;
         if (sn.prefix) return uf.name.len >= sn.name.len and std.ascii.eqlIgnoreCase(uf.name[0..sn.name.len], sn.name);
         return std.ascii.eqlIgnoreCase(uf.name, sn.name);
     }
 };
 
 /// `SELECT|EXCLUDE entry … ;` at `i.*`; leaves `i.*` past the semicolon.
-/// Informat entries (`@name`) and ranges fail loud.
+/// `@name` / `@$name` name informats; ranges fail loud.
 fn parseFmtSelect(arena: std.mem.Allocator, diags: *diag.Diagnostics, toks: []const Token, i: *usize, out: *std.ArrayList(FmtSel)) diag.Error!void {
     const kw = toks[i.*];
     i.* += 1;
     const start = out.items.len;
     while (i.* < toks.len and toks[i.*].tag != .semicolon and toks[i.*].tag != .eof) {
         var is_char = false;
-        if (toks[i.*].tag == .dollar) {
+        var informat = false;
+        if (toks[i.*].tag == .at) { // `@name`: an informat
+            informat = true;
+            i.* += 1;
+        }
+        if (atTag(toks, i.*, .dollar)) {
             is_char = true;
             i.* += 1;
         }
@@ -14405,7 +14496,7 @@ fn parseFmtSelect(arena: std.mem.Allocator, diags: *diag.Diagnostics, toks: []co
             prefix = true;
             i.* += 1;
         }
-        try out.append(arena, .{ .name = name, .is_char = is_char, .prefix = prefix });
+        try out.append(arena, .{ .name = name, .is_char = is_char, .prefix = prefix, .informat = informat });
     }
     if (out.items.len == start) return diags.fail(error.ParseError, kw.line, "PROC FORMAT: {s} requires at least one entry", .{kw.text});
     if (atTag(toks, i.*, .semicolon)) i.* += 1;
@@ -14424,7 +14515,7 @@ fn parseFmtSelect(arena: std.mem.Allocator, diags: *diag.Diagnostics, toks: []co
 /// multiplier, 0 for a VALUE format), FILL, NOEDIT 0; TYPE N/C/P; SEXCL/EEXCL
 /// Y/N; HLO R(ound) L(ow) H(igh) O(ther) F(ormat label); DECSEP '.' and
 /// DIG3SEP ',' for a picture; DATATYPE/LANGUAGE blank (both unsupported).
-fn dumpCntlout(arena: std.mem.Allocator, lib: *Library, diags: *diag.Diagnostics, line_no: usize, name: []const u8, cats: []const format.UserFmt) diag.Error!void {
+fn dumpCntlout(arena: std.mem.Allocator, lib: *Library, diags: *diag.Diagnostics, line_no: usize, name: []const u8, cats: []const format.UserFmt, infs: []const format.UserInformat) diag.Error!void {
     const sorted = try arena.dupe(format.UserFmt, cats);
     std.mem.sort(format.UserFmt, sorted, {}, struct {
         fn lt(_: void, x: format.UserFmt, y: format.UserFmt) bool {
@@ -14452,7 +14543,7 @@ fn dumpCntlout(arena: std.mem.Allocator, lib: *Library, diags: *diag.Diagnostics
             fn lt(c: @This(), x: format.UserFmtEntry, y: format.UserFmtEntry) bool {
                 if (x.is_other != y.is_other) return y.is_other;
                 if (c.char) return cmpStr(x.skey, y.skey) == .lt;
-                return x.lo < y.lo;
+                return cntlNumLess(x.lo, y.lo);
             }
         };
         std.mem.sort(format.UserFmtEntry, entries, ByStart{ .char = uf.is_char }, ByStart.lt);
@@ -14473,11 +14564,11 @@ fn dumpCntlout(arena: std.mem.Allocator, lib: *Library, diags: *diag.Diagnostics
                 if (std.math.isInf(e.lo) and e.lo < 0) {
                     try hlo.append(arena, 'L');
                     start = "LOW";
-                } else start = try format.apply(arena, .{ .num = e.lo }, "best16.");
+                } else start = try cntlBound(arena, e.lo);
                 if (std.math.isInf(e.hi) and e.hi > 0) {
                     try hlo.append(arena, 'H');
                     end = "HIGH";
-                } else end = try format.apply(arena, .{ .num = e.hi }, "best16.");
+                } else end = try cntlBound(arena, e.hi);
             }
             if (e.nested) try hlo.append(arena, 'F');
             const label = if (e.nested) try std.ascii.allocUpperString(arena, e.label) else e.label;
@@ -14496,6 +14587,139 @@ fn dumpCntlout(arena: std.mem.Allocator, lib: *Library, diags: *diag.Diagnostics
             } });
         }
     }
+    // ── informats: TYPE 'I' (numeric) then 'J' (character), by name ───────
+    // (SAS 9.4 M9 runs.) START/END as for a format: a quoted key as written,
+    // a numeric key BEST16. right-aligned; LABEL a number as BESTw. right-
+    // aligned in the LABEL length w, a missing as `.`/`.A`, else _SAME_,
+    // _ERROR_ or the text; HLO U(pcase) J(ust) S (notsorted) I (a numeric
+    // key) L H O; MIN/MAX/DEFAULT the informat's, LENGTH its longest key.
+    // Rows: numeric keys (missings first), OTHER, then quoted keys — or the
+    // quoted keys then OTHER when there is no numeric key; NOTSORTED keeps
+    // the definition order.
+    const isorted = try arena.dupe(format.UserInformat, infs);
+    std.mem.sort(format.UserInformat, isorted, {}, struct {
+        fn lt(_: void, x: format.UserInformat, y: format.UserInformat) bool {
+            if (x.is_char != y.is_char) return !x.is_char;
+            return std.ascii.lessThanIgnoreCase(x.name, y.name);
+        }
+    }.lt);
+    // The LABEL length numbers are written in: the longest text label of the
+    // whole data set, or 40 when it holds none.
+    var any_text = rows.items.len > 0;
+    var any_num_label = false;
+    var any_miss_label = false;
+    for (isorted) |ui| for (ui.entries) |e| switch (e.res) {
+        .num => if (std.math.isNan(e.num)) {
+            any_miss_label = true;
+        } else {
+            any_num_label = true;
+        },
+        .same => {
+            any_text = true;
+            label_len = @max(label_len, 6);
+        },
+        .err => {
+            any_text = true;
+            label_len = @max(label_len, 7);
+        },
+        .str => {
+            any_text = true;
+            label_len = @max(label_len, e.str.len);
+        },
+        // ponytail: with a `[informat]` label SAS sizes LABEL differently
+        // (9 for DATE9. beside 6-byte texts) — not understood, loud
+        .nested => return failGap(diags, line_no, "PROC FORMAT: CNTLOUT= cannot write the [informat] result of informat {s}", .{ui.name}),
+    };
+    if (!any_text and (any_num_label or any_miss_label)) label_len = 40;
+    // ponytail: unmeasured LABEL layouts stay loud — a number in a LABEL
+    // shorter than 6, and a missing beside a text label of 25 or more (with
+    // no text label SAS writes the missing at column 25 of the 40).
+    if (any_text and any_num_label and label_len < 6)
+        return failGap(diags, line_no, "PROC FORMAT: CNTLOUT= cannot write numeric informat results beside labels shorter than 6 characters (LABEL layout not known)", .{});
+    if (any_text and any_miss_label and label_len >= 25)
+        return failGap(diags, line_no, "PROC FORMAT: CNTLOUT= cannot write a missing informat result beside a label of 25 or more characters (LABEL layout not known)", .{});
+    if (rows.items.len == 0) key_len = 1; // only informats: no 16-wide numeric bound unless one is written
+    for (isorted) |ui| {
+        const ty: []const u8 = if (ui.is_char) "J" else "I";
+        var has_num_key = false;
+        for (ui.entries) |e| {
+            if (!e.is_other and !e.is_str) has_num_key = true;
+        }
+        const entries = try arena.dupe(format.UserInfEntry, ui.entries);
+        if (!ui.notsorted) {
+            const ByKey = struct {
+                num_first: bool,
+                fn class(c: @This(), e: format.UserInfEntry) u8 {
+                    if (e.is_other) return if (c.num_first) 1 else 2;
+                    return if (e.is_str) (if (c.num_first) 2 else 0) else 0;
+                }
+                fn lt(c: @This(), x: format.UserInfEntry, y: format.UserInfEntry) bool {
+                    const cx = c.class(x);
+                    const cy = c.class(y);
+                    if (cx != cy) return cx < cy;
+                    if (x.is_other) return false;
+                    if (x.is_str) return cmpStr(x.skey, y.skey) == .lt;
+                    return cntlNumLess(x.lo, y.lo);
+                }
+            };
+            std.mem.sort(format.UserInfEntry, entries, ByKey{ .num_first = has_num_key }, ByKey.lt);
+        }
+        const fname = try std.ascii.allocUpperString(arena, ui.name);
+        for (entries) |e| {
+            var start: []const u8 = "";
+            var end: []const u8 = "";
+            var hlo: std.ArrayList(u8) = .empty;
+            if (ui.upcase) try hlo.append(arena, 'U');
+            if (ui.just) try hlo.append(arena, 'J');
+            if (ui.notsorted) try hlo.append(arena, 'S');
+            if (e.is_other) {
+                try hlo.append(arena, 'O');
+                start = "**OTHER**";
+                end = "**OTHER**";
+            } else if (e.is_str) {
+                start = e.skey;
+                end = e.skey_hi orelse e.skey;
+            } else {
+                try hlo.append(arena, 'I');
+                if (std.math.isInf(e.lo) and e.lo < 0) {
+                    try hlo.append(arena, 'L');
+                    start = "LOW";
+                } else start = try cntlBound(arena, e.lo);
+                if (std.math.isInf(e.hi) and e.hi > 0) {
+                    try hlo.append(arena, 'H');
+                    end = "HIGH";
+                } else end = try cntlBound(arena, e.hi);
+                key_len = @max(key_len, 16);
+            }
+            const label: []const u8 = switch (e.res) {
+                .same => "_SAME_",
+                .err => "_ERROR_",
+                .str => e.str,
+                .nested => unreachable, // refused above
+                .num => if (std.math.isNan(e.num)) blk: {
+                    const c = Value.missingChar(e.num);
+                    const txt: []const u8 = if (c == '.') "." else try std.fmt.allocPrint(arena, ".{c}", .{c});
+                    break :blk if (any_text) txt else try std.fmt.allocPrint(arena, "{s}{s}", .{ " " ** 24, txt });
+                } else blk: {
+                    const txt = std.mem.trim(u8, try format.apply(arena, .{ .num = e.num }, try std.fmt.allocPrint(arena, "best{d}.", .{@min(label_len, 32)})), " ");
+                    const buf = try arena.alloc(u8, @max(label_len, txt.len));
+                    @memset(buf, ' ');
+                    @memcpy(buf[buf.len - txt.len ..], txt);
+                    break :blk buf;
+                },
+            };
+            key_len = @max(key_len, start.len, end.len);
+            try rows.append(arena, .{ .cells = .{
+                strV(fname),                             strV(start),                      strV(end),
+                strV(label),                             numV(@floatFromInt(ui.minW())),   numV(@floatFromInt(ui.maxW())),
+                numV(@floatFromInt(ui.default_w)),       numV(@floatFromInt(ui.length)),   numV(ui.fuzz),
+                strV(""),                                numV(0),                          strV(""),
+                numV(0),                                 strV(ty),                         strV(if (e.lo_excl) "Y" else "N"),
+                strV(if (e.hi_excl) "Y" else "N"),       strV(hlo.items),                  strV(""),
+                strV(""),                                strV(""),                         strV(""),
+            } });
+        }
+    }
     const ds = try arena.create(Dataset);
     ds.* = Dataset.init(arena, name);
     inline for (cntloutCols) |c| {
@@ -14506,6 +14730,25 @@ fn dumpCntlout(arena: std.mem.Allocator, lib: *Library, diags: *diag.Diagnostics
     }
     for (rows.items) |r| try ds.appendRow(&r.cells);
     try lib.put(name, ds);
+}
+
+/// A numeric START/END bound of a CNTLOUT= row: BEST16. right-aligned; a
+/// missing key as SAS writes it, `.`, `.A` or `._`, right-aligned too.
+fn cntlBound(arena: std.mem.Allocator, x: f64) diag.Error![]const u8 {
+    if (!std.math.isNan(x)) return format.apply(arena, .{ .num = x }, "best16.");
+    const c = Value.missingChar(x);
+    if (c == '.') return " " ** 15 ++ ".";
+    return std.fmt.allocPrint(arena, "{s}.{c}", .{ " " ** 14, c });
+}
+
+/// Row order of numeric keys in CNTLOUT=: the missings first, by their sort
+/// order ._ < . < .A … .Z, then the numbers.
+fn cntlNumLess(x: f64, y: f64) bool {
+    const xm = std.math.isNan(x);
+    const ym = std.math.isNan(y);
+    if (xm != ym) return xm;
+    if (xm) return Value.missingRank(x) < Value.missingRank(y);
+    return x < y;
 }
 
 /// CNTLOUT= columns as SAS 9.4 writes them: name, 0 numeric / 1 character,
@@ -14666,8 +14909,8 @@ fn appendCntlin(arena: std.mem.Allocator, lib: *Library, diags: *diag.Diagnostic
             const endk = std.mem.trimEnd(u8, cellStr(row, i_end), " ");
             if (endk.len > 0 and !std.mem.eql(u8, endk, e.skey)) e.skey_hi = try arena.dupe(u8, endk);
         } else {
-            e.lo = if (hasCharCI(hlo, 'L')) -std.math.inf(f64) else if (i_start) |is| toNum(row[is]) else 0;
-            e.hi = if (hasCharCI(hlo, 'H')) std.math.inf(f64) else if (i_end) |ie| toNum(row[ie]) else e.lo;
+            e.lo = if (hasCharCI(hlo, 'L')) -std.math.inf(f64) else if (i_start) |is| cntlinBound(row[is]) else 0;
+            e.hi = if (hasCharCI(hlo, 'H')) std.math.inf(f64) else if (i_end) |ie| cntlinBound(row[ie]) else e.lo;
         }
         try g.entries.append(arena, e);
     }
@@ -14700,6 +14943,13 @@ fn checkPictureSelectors(diags: *diag.Diagnostics, line_no: usize, tmpl: []const
 
 /// A control-dataset numeric cell, null for a missing value or column (a
 /// character cell is read as a number, missing when blank).
+/// A numeric START/END cell of a CNTLIN= row: `.A` / `._` is that special
+/// missing (CNTLOUT= writes a missing key so), anything else its number.
+fn cntlinBound(v: Value) f64 {
+    if (v == .str) if (Value.parseSpecialMissing(v.str)) |m| return m.num;
+    return toNum(v);
+}
+
 fn cellNum(row: []const Value, idx: ?usize) ?f64 {
     const i = idx orelse return null;
     const x = toNum(row[i]);
@@ -14984,9 +15234,11 @@ test "PROC FORMAT fail-loud: INVALUE / unknown statement / (multilabel) / overla
         .{ "invalue ovl 1-5=1 3-8=2;", "these two ranges of informat ovl overlap: 1-5 and 3-8" },
         .{ "invalue mx low-.=1;", "cannot mix missing and nonmissing values" },
         .{ "invalue ul 'a'=xyz;", "requires a number, a missing value, _SAME_ or _ERROR_" },
-        .{ "invalue mm (min=2) 'a'=1;", "INVALUE option (min=) is not supported" },
-        .{ "invalue nest 'a'=[date9.];", "[informat] result is not supported" },
-        .{ "invalue tw 'a'=1; run; proc format cntlout=c;", "CNTLOUT= cannot write INVALUE informats" },
+        .{ "invalue ns (notsorted) 1=10 2=20;", "NOTSORTED option cannot be used" },
+        .{ "invalue $nest 'a'=[$upcase8.];", "[informat] result in the character informat" },
+        .{ "invalue nw 'a'=[date.];", "without a width" },
+        .{ "invalue nz 'a'=[zzz9.];", "was not found" },
+        .{ "invalue tw 'a'=[date9.]; run; proc format cntlout=c;", "CNTLOUT= cannot write the [informat] result" },
     }) |case| {
         var diags = diag.Diagnostics.init(a);
         var lib = Library.init(a);
@@ -15075,6 +15327,28 @@ test "PROC FORMAT fail-loud: INVALUE / unknown statement / (multilabel) / overla
         try t.expectEqualStrings("o", std.mem.trim(u8, try format.apply(a, V('B'), "me."), " "));
         try t.expectEqualStrings("o", std.mem.trim(u8, try format.apply(a, Value.missing, "mf."), " "));
         try t.expectEqualStrings("ub", try format.apply(a, V('B'), "mf."));
+    }
+    // Overlapping missing ranges are SAS errors; touching ones are legal and
+    // the shared missing belongs to the first (GAP-missingrest, SAS 9.4 M9).
+    inline for (.{
+        .{ "value va .A-.C='ac' .B-.D='bd';", "overlap: A-C and B-D" },
+        .{ "value vb .A-.C='ac' .B='b';", "overlap: A-C and B-B" },
+        .{ "value vc .A='a' .A='b';", "this range is repeated, or values overlap: A-A" },
+        .{ "value vd .-.C='ac' ._-.A='bd';", "overlap: _-A and .-C" },
+    }) |case| {
+        var diags = diag.Diagnostics.init(a);
+        var lib = Library.init(a);
+        const toks = try lex.tokenize(a, "proc format; " ++ case[0] ++ " run;", &diags);
+        try t.expectError(error.ParseError, runFormat(.{ .arena = a, .lib = &lib, .diags = &diags }, toks));
+        try t.expect(std.mem.indexOf(u8, try diags.render(), case[1]) != null);
+    }
+    {
+        var diags = diag.Diagnostics.init(a);
+        var lib = Library.init(a);
+        const toks = try lex.tokenize(a, "proc format; value ve .A-.C='ac' .C-.E='ce'; value vf .A-<.C='ac' .C-.E='ce'; run;", &diags);
+        try runFormat(.{ .arena = a, .lib = &lib, .diags = &diags }, toks);
+        try t.expectEqualStrings("ac", try format.apply(a, Value.specialMissing('C'), "ve."));
+        try t.expectEqualStrings("ce", try format.apply(a, Value.specialMissing('C'), "vf."));
     }
     // SAS 9.4: "Cannot mix missing and nonmissing values in the same range".
     inline for (.{ "value mc low-.='x';", "value md .A-high='x';" }) |stmt| {
@@ -21786,7 +22060,7 @@ test "D-009: a recognized-but-unsupported PROC construct exits 2, a typo stays 1
     {
         diag.resetGap();
         var d = diag.Diagnostics.init(a);
-        const toks = try lex.tokenize(a, "proc format; invalue mynum (max=4) 'one'=1; run;", &d);
+        const toks = try lex.tokenize(a, "proc format; invalue mynum 'one'=[date.]; run;", &d);
         try t.expectError(error.ParseError, runFormat(.{ .arena = a, .lib = &lib, .diags = &d }, toks));
         try t.expectEqual(@as(u8, 2), diag.exitCode(diag.gapHit(), d.hasErrors()));
     }
@@ -22975,13 +23249,13 @@ test "PROC MEANS: IDGROUP misuse fails loud (GAP-sysinfometa)" {
     }
 }
 
-test "PROC FORMAT: SELECT with EXCLUDE, or an informat entry, fails loud (GAP-sysinfometa)" {
+test "PROC FORMAT: SELECT with EXCLUDE, or a malformed entry, fails loud (GAP-sysinfometa)" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const a = arena.allocator();
     for ([_][]const u8{
         "proc format cntlout=c; select a; exclude b; run;",
-        "proc format cntlout=c; select @inf; run;",
+        "proc format cntlout=c; select @; run;", // `@name` names an informat; a bare @ is nothing
         "proc format cntlout=c; select; run;",
     }) |src| {
         var diags = diag.Diagnostics.init(a);

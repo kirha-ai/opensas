@@ -1010,8 +1010,21 @@ pub fn dispatch(ev: *eval.Evaluator, name: []const u8, args: []const Value) eval
         if (format.userInformatOf(spec)) |ui| {
             const ups = format.parseSpec(spec);
             const uw = if (ups.w > 0) ups.w else ui.default_w;
-            const r = try format.readUserInformat(ev.arena, ui, if (uw < s.len) s[0..uw] else s, ups.d);
-            if (r.invalid and in.lvl < 2) {
+            if (!ui.widthOk(ups.w)) {
+                format.informatWidthInvalid(ui.name);
+                return if (ui.is_char) Value{ .str = "" } else Value.missing;
+            }
+            const cut = if (uw < s.len) s[0..uw] else s;
+            const r = try format.readUserInformat(ev.arena, ui, cut, ups.d);
+            // a `[informat]` result: that informat reads the same field, and
+            // the usual invalid-data rule judges what it made of it
+            const nested_bad = if (r.nested) |nsp| blk: {
+                const nv = readInformat(nsp, cut);
+                const fld = std.mem.trim(u8, cut, " \t");
+                if (!(nv.isMissing() and fld.len != 0 and !std.mem.eql(u8, fld, ".") and Value.parseSpecialMissing(fld) == null)) return nv;
+                break :blk true;
+            } else false;
+            if ((r.invalid or nested_bad) and in.lvl < 2) {
                 if (in.lvl == 0) {
                     const fname = if (eqi(in.base, "inputn")) "INPUTN" else if (eqi(in.base, "inputc")) "INPUTC" else "INPUT";
                     note(ev, "Invalid argument to function {s}.", .{fname});
