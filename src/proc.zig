@@ -4968,21 +4968,16 @@ pub fn runReport(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) diag
     // ORDER=FREQ sequences levels by ascending frequency (DESCENDING: descending),
     // ties in formatted order; ORDER=DATA by first appearance (SAS 9.4 runs). A
     // rank column per such variable, after the key columns, carries that order.
-    // Only the leftmost GROUP/ORDER variable may use them: the order of levels
-    // nested inside another variable's levels is not modelled.
+    // The rank is over the WHOLE data set, also for a variable nested inside
+    // another one (SAS 9.4 run: the levels of h come in the same order under every
+    // g); DESCENDING reverses it.
     const rankix = try arena.alloc(?usize, n);
     var nranks: usize = 0;
     {
-        var first = true;
         for (src.items, 0..) |maybe_ix, j| {
             rankix[j] = null;
             if (maybe_ix == null or !(meta[j].group or meta[j].order)) continue;
-            defer first = false;
             if (meta[j].order_mode != .freq and meta[j].order_mode != .data) continue;
-            if (!first or (meta[j].order_mode == .data and meta[j].desc)) {
-                unsupported("PROC REPORT: ORDER=FREQ/DATA on a GROUP/ORDER variable that is not the leftmost one, or ORDER=DATA with DESCENDING");
-                return;
-            }
             rankix[j] = ds.columns.items.len + nkeys + nranks;
             nranks += 1;
         }
@@ -5049,7 +5044,7 @@ pub fn runReport(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) diag
             }
             for (rows) |row| {
                 const v = seen.get(row[keyix[j]].str).?;
-                @constCast(row)[rk] = .{ .num = if (meta[j].order_mode == .freq and meta[j].desc) -v else v };
+                @constCast(row)[rk] = .{ .num = if (meta[j].desc) -v else v };
             }
         };
     }
