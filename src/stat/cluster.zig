@@ -642,7 +642,7 @@ fn criteriaGraph(cx: proc.ProcCtx, l0: usize, s: Spec, rep: []const Value, h: Hi
     // The graph's value axes start at zero (viewmin=0); non-Euclidean
     // distances can make the statistics negative.
     for (h.merges) |m| if (m.sprsq < -1e-9) {
-        try proc.missingDefaultGraph(cx.diags, l0, "PROC CLUSTER: the PsfAndPsTSqPlot of a history with a negative within-cluster increase is not verified against SAS output (STAT-CLUSTER-008)", .{});
+        try proc.missingDefaultGraph(cx, l0, "PROC CLUSTER: the PsfAndPsTSqPlot of a history with a negative within-cluster increase is not verified against SAS output (STAT-CLUSTER-008)", .{});
         return false;
     };
     const data = try plots.points(cx.arena, h.merges);
@@ -669,10 +669,10 @@ fn dendrogramGraph(cx: proc.ProcCtx, l0: usize, s: Spec, rep: []const Value, lea
     const session = cx.graphics.?;
     const order = group orelse 1;
     if (s.id) |ci| if (s.input.ds.columns.items[ci].format) |spec| if (!plainCharFormat(spec))
-        return proc.missingDefaultGraph(cx.diags, l0, "PROC CLUSTER: the dendrogram of a formatted ID variable is not implemented (STAT-CLUSTER-008)", .{});
+        return proc.missingDefaultGraph(cx, l0, "PROC CLUSTER: the dendrogram of a formatted ID variable is not implemented (STAT-CLUSTER-008)", .{});
     // SAS leaves the branch of a blank identifier out of the picture.
     for (leaves) |l| if (std.mem.trim(u8, l, " ").len == 0)
-        return proc.missingDefaultGraph(cx.diags, l0, "PROC CLUSTER: the dendrogram with a blank ID value is not implemented (STAT-CLUSTER-008)", .{});
+        return proc.missingDefaultGraph(cx, l0, "PROC CLUSTER: the dendrogram with a blank ID value is not implemented (STAT-CLUSTER-008)", .{});
     const t = try tree(a, leaves, s.method, h);
     // SAS creates the data set also when the repeated NODEID value keeps the
     // picture away. ponytail: an ID variable with a format is not verified
@@ -685,7 +685,7 @@ fn dendrogramGraph(cx: proc.ProcCtx, l0: usize, s: Spec, rep: []const Value, lea
         try cx.diags.warnStatus(l0, "The DENDROGRAM will not be drawn because the NODEID values are not unique.", .{});
         return dendrogram.queue(a, session, order, .Cluster, group, try dendrogram.empty(a));
     }
-    const far = dendrogram.farthest(t, 0) orelse return proc.missingDefaultGraph(cx.diags, l0, "PROC CLUSTER: a dendrogram without positive, nonmissing cluster heights is not verified against SAS output", .{});
+    const far = dendrogram.farthest(t, 0) orelse return proc.missingDefaultGraph(cx, l0, "PROC CLUSTER: a dendrogram without positive, nonmissing cluster heights is not verified against SAS output", .{});
     try dendrogram.queue(a, session, order, .Cluster, group, try dendrogram.render(a, t, .{ .label = axisLabel(s.method), .leaf = 0 }, far));
 }
 

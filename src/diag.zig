@@ -96,6 +96,32 @@ pub const Diagnostics = struct {
     /// Documented warning conditions can require rc 1 without becoming errors
     /// or stopping subsequent steps. Ordinary warnings retain their old status.
     warning_status: bool = false,
+    /// D-035: while main runs a step, a missing default graph waits here. SAS
+    /// draws nothing in a step it stops for an error, so only a step that ends
+    /// without one reports its missing graphs (`endStepGraphs`). Off, the
+    /// warning is immediate (a procedure called directly, as tests do).
+    defer_graphs: bool = false,
+    pending_graphs: std.ArrayList(PendingGraph) = .empty,
+    const PendingGraph = struct { line: usize, text: []const u8 };
+
+    /// D-035: a default graph was not drawn. WARNING, and the run exits 2.
+    pub fn missingGraph(self: *Diagnostics, line: usize, comptime fmt: []const u8, args: anytype) error{OutOfMemory}!void {
+        if (self.defer_graphs) return self.pending_graphs.append(self.arena, .{ .line = line, .text = try std.fmt.allocPrint(self.arena, fmt, args) });
+        markMissingGraph();
+        try self.warn(line, fmt, args);
+    }
+
+    /// End of the step main ran: report its missing graphs, or drop them when
+    /// the step `failed` (a user error: exit 1, not 2).
+    pub fn endStepGraphs(self: *Diagnostics, failed: bool) error{OutOfMemory}!void {
+        self.defer_graphs = false;
+        defer self.pending_graphs.clearRetainingCapacity();
+        if (failed) return;
+        for (self.pending_graphs.items) |graph| {
+            markMissingGraph();
+            try self.warn(graph.line, "{s}", .{graph.text});
+        }
+    }
 
     pub fn init(arena: std.mem.Allocator) Diagnostics {
         return .{ .arena = arena, .list = .empty };
@@ -383,6 +409,27 @@ pub fn exitCode(gap: bool, user_err: bool) u8 {
     if (gap) return 2;
     if (user_err) return 1;
     return 0;
+}
+
+test "D-035 a failed step drops its missing graphs, a finished one reports them" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    var diags = Diagnostics.init(arena.allocator());
+    resetGap();
+    defer resetGap();
+    diags.defer_graphs = true;
+    try diags.missingGraph(3, "graph {s}", .{"a"});
+    try std.testing.expect(!gapHit() and diags.count() == 0);
+    try diags.endStepGraphs(true);
+    try std.testing.expect(!gapHit() and diags.count() == 0 and !diags.defer_graphs);
+    diags.defer_graphs = true;
+    try diags.missingGraph(3, "graph {s}", .{"b"});
+    try diags.endStepGraphs(false);
+    try std.testing.expect(gapHit() and !stepGapHit());
+    try std.testing.expectEqualStrings("WARNING(L3): graph b\n", try diags.render());
+    resetGap();
+    try diags.missingGraph(0, "graph c", .{});
+    try std.testing.expect(gapHit() and diags.count() == 2);
 }
 
 test "D-009 exit-code contract: 0 clean / 1 user error / 2 opensas gap" {

@@ -967,16 +967,16 @@ fn dendrogramGraph(cx: proc.ProcCtx, l0: usize, s: Spec, rep: []const Value, lea
     const session = cx.graphics.?;
     const order = group orelse 1;
     const undrawn = "PROC VARCLUS: the default dendrogram under ODS GRAPHICS is not implemented for ";
-    if (leaves.len < 2) return proc.missingDefaultGraph(cx.diags, l0, undrawn ++ "a single variable (STAT-VARCLUS-007)", .{});
-    if (leaves.len > dendrogram.max_points) return proc.missingDefaultGraph(cx.diags, l0, undrawn ++ "more than 200 variables (STAT-VARCLUS-007)", .{});
-    for (leaves) |l| if (clusterName(l)) return proc.missingDefaultGraph(cx.diags, l0, undrawn ++ "a variable name or label CLUSn (STAT-VARCLUS-007)", .{});
+    if (leaves.len < 2) return proc.missingDefaultGraph(cx, l0, undrawn ++ "a single variable (STAT-VARCLUS-007)", .{});
+    if (leaves.len > dendrogram.max_points) return proc.missingDefaultGraph(cx, l0, undrawn ++ "more than 200 variables (STAT-VARCLUS-007)", .{});
+    for (leaves) |l| if (clusterName(l)) return proc.missingDefaultGraph(cx, l0, undrawn ++ "a variable name or label CLUSn (STAT-VARCLUS-007)", .{});
     var seen: std.StringHashMapUnmanaged(void) = .empty;
     for (leaves) |l| if ((try seen.getOrPut(a, l)).found_existing) {
         try cx.diags.warnStatus(l0, "The DENDROGRAM will not be drawn because the NODEID values are not unique.", .{});
         return dendrogram.queue(a, session, order, .Varclus, group, try dendrogram.empty(a));
     };
     const t = try tree(a, h, leaves);
-    const far = dendrogram.farthest(t, 1) orelse return proc.missingDefaultGraph(cx.diags, l0, undrawn ++ "clusters that explain all the variance (STAT-VARCLUS-007)", .{});
+    const far = dendrogram.farthest(t, 1) orelse return proc.missingDefaultGraph(cx, l0, undrawn ++ "clusters that explain all the variance (STAT-VARCLUS-007)", .{});
     // ponytail: the data set of a history without a split is not verified;
     // that request stays a loud gap.
     if (h.levels.len > 1) if (cx.capture) |capture| if (capture.wants("Dendrogram")) {

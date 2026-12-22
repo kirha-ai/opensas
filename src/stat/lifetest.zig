@@ -1645,7 +1645,7 @@ fn queueSurvivalPlot(cx: proc.ProcCtx, session: *proc.native_graphics.Session, s
     const object = try splot.object(a, s.strata.len > 0 and sel.levels.len >= 2, if (s.by_cols.len > 0) k + 1 else null);
     if (session.listing) |destination| if (!destination.accepts(object.path)) return;
     switch (try survivalPlot(a, s, sel)) {
-        .unverified => |why| try proc.missingDefaultGraph(cx.diags, 0, "PROC LIFETEST: the default survival plot {s} is not implemented", .{why}),
+        .unverified => |why| try proc.missingDefaultGraph(cx, 0, "PROC LIFETEST: the default survival plot {s} is not implemented", .{why}),
         .plot => |p| {
             if (cx.capture) |capture| if (capture.wants("SurvivalPlot")) try publishSurvivalPlot(cx, capture, s, sel);
             try session.queue(k, "survivalplot", try splot.render(a, p.data, p.axis), object);
@@ -2154,7 +2154,7 @@ fn graphWanted(cx: proc.ProcCtx, s: Spec) bool {
 }
 
 fn lifeTableGraphMissing(cx: proc.ProcCtx) diag.Error!void {
-    try proc.missingDefaultGraph(cx.diags, 0, "PROC LIFETEST: life-table graphs under ODS GRAPHICS are not implemented", .{});
+    try proc.missingDefaultGraph(cx, 0, "PROC LIFETEST: life-table graphs under ODS GRAPHICS are not implemented", .{});
 }
 
 /// Life-table execution boundary: one sample with FREQ, explicit INTERVALS=.

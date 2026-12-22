@@ -669,7 +669,7 @@ pub fn run(cx: proc.ProcCtx, out: *Out, t: []const Tok) diag.Error!void {
     if (graphs) {
         // The tables above are complete; the plot SAS adds to them is not
         // drawn, nor its implicit DATAn prediction data set (D-035).
-        try proc.missingDefaultGraph(cx.diags, 0, "PROC KRIGE2D: the default ODS Graphics prediction plot is not implemented (STAT-KRIGE2D-013); specify PLOTS=NONE or ODS GRAPHICS OFF", .{});
+        try proc.missingDefaultGraph(cx, 0, "PROC KRIGE2D: the default ODS Graphics prediction plot is not implemented (STAT-KRIGE2D-013); specify PLOTS=NONE or ODS GRAPHICS OFF", .{});
     }
 }
 

@@ -80,6 +80,7 @@ pub const Spec = struct {
     noprint: bool = false,
     nocenter: bool = false,
     plots: bool = false,
+    plots_none: bool = false,
     absconv: ?f64 = null,
     absfconv: f64 = 0,
     absgconv: f64 = 1e-5,
@@ -289,6 +290,11 @@ pub fn parse(cx: proc.ProcCtx, t: []const lex.Token) diag.Error!Spec {
             if (!at(t, i + 1, .eq)) return invalid(cx, t, i + 1);
             partial_tok = i + 2;
             i += 3;
+        } else if (oneOf(word, &.{ "plots", "plot" }) and proc.plotsNone(t, i) != null) {
+            // SAS 9.4 run: PLOTS=NONE draws no graph and changes no table;
+            // with ODS Graphics off it says nothing.
+            s.plots_none = true;
+            i = proc.plotsNone(t, i).?;
         } else if (oneOf(word, &.{ "plots", "plot" })) {
             // ponytail: PLOTS= only selects ODS graphs (STAT-FMM-012), which
             // never reach the listing; the requests are skipped unvalidated
@@ -865,7 +871,7 @@ pub fn run(cx: proc.ProcCtx, out: *Out, t: []const lex.Token) diag.Error!void {
     // For events/trials data (the only fit here, and
     // without regressors): a mixture draws the density plot by default, a
     // single component draws none.
-    if (!s.noprint and m.k >= 2 and cx.graphsOn()) try proc.missingDefaultGraph(cx.diags, 0, "PROC FMM: the default density plot under ODS GRAPHICS ON is not implemented; use ODS GRAPHICS OFF", .{});
+    if (!s.noprint and !s.plots_none and m.k >= 2 and cx.graphsOn()) try proc.missingDefaultGraphNamed(cx, 0, &.{"DensityPlot"}, "PROC FMM: the default density plot under ODS GRAPHICS ON is not implemented; use PLOTS=NONE or ODS GRAPHICS OFF", .{});
 }
 
 fn unverified(cx: proc.ProcCtx, e: error{ OutOfMemory, Unverified }, comptime what: []const u8) diag.Error {

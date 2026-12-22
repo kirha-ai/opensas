@@ -25,6 +25,7 @@ pub const Coding = enum { reference, effects, none };
 
 pub const Spec = struct {
     input: proc.ProcInput,
+    plots_none: bool = false,
     ss2: bool = false,
     dep: usize = 0,
     classes: []const usize = &.{},
@@ -131,6 +132,11 @@ pub fn parse(cx: proc.ProcCtx, t: []const lex.Token) diag.Error!Spec {
         } else if (eq(t[i].text, "ss2")) {
             s.ss2 = true;
             i += 1;
+        } else if ((eq(t[i].text, "plots") or eq(t[i].text, "plot")) and proc.plotsNone(t, i) != null) {
+            // SAS 9.4 run: PLOTS=NONE draws no graph and changes no table;
+            // with ODS Graphics off it says nothing.
+            s.plots_none = true;
+            i = proc.plotsNone(t, i).?;
         } else {
             // Every other a-option (SOLVE, ADDITIVE, PLOTS=, METHOD=, OUTTEST=,
             // NOPRINT, ...) is owned by a later TRANSREG ticket.
@@ -695,7 +701,7 @@ pub fn run(cx: proc.ProcCtx, out: *Out, t: []const lex.Token) diag.Error!void {
     }
     // FitPlot is drawn by default for exactly one
     // IDENTITY independent with at most one CLASS variable.
-    if (s.idents.len == 1 and s.classes.len <= 1 and cx.graphsOn()) try proc.missingDefaultGraph(cx.diags, 0, "PROC TRANSREG: the default fit plot under ODS GRAPHICS ON is not implemented; use ODS GRAPHICS OFF", .{});
+    if (s.idents.len == 1 and s.classes.len <= 1 and !s.plots_none and cx.graphsOn()) try proc.missingDefaultGraphNamed(cx, 0, &.{"FitPlot"}, "PROC TRANSREG: the default fit plot under ODS GRAPHICS ON is not implemented; use PLOTS=NONE or ODS GRAPHICS OFF", .{});
 }
 
 test {

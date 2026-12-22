@@ -526,6 +526,13 @@ header or function comment), with its guard and its check.
   ruled yet: `--graphics-dir` by itself names an output directory. Control flow
   that must tell a gap from a user error uses `diag.stepGapHit()`, which does
   not count a missing default graph.
+  Nothing is missing where SAS draws nothing (GAP-defaultgraphaudit, SAS 9.4
+  ODS TRACE runs): a step that stops for an error (main holds the step's
+  warnings until it ends, `Diagnostics.endStepGraphs`, so a user error stays
+  exit 1), the procedure's own off switch (`PLOTS=NONE`, read by
+  `proc.plotsNone`), and ODS SELECT/EXCLUDE lists that drop the graph
+  (`proc.missingDefaultGraphNamed` with the graph's ODS names; a call without
+  names knows only `ODS EXCLUDE ALL` and `ODS SELECT NONE`).
 
 - D-036 **PUT WRAPS AT 132 COLUMNS WHEN NO LINESIZE IS SET** [files: src/exec.zig]
   The batch default, applied to PUT to the log and `FILE PRINT` through

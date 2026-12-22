@@ -41,8 +41,9 @@ pub fn run(cx: proc.ProcCtx, out: *std.ArrayList(u8), tokens: []const lex.Token)
     try @import("mixed_influence_run.zig").validate(cx, spec, m);
     if (spec.options.method == .type3) if (cx.capture) |capture| if (capture.wants("Type3")) return proc.failGap(cx.diags, spec.line, "PROC MIXED: ODS OUTPUT Type3 is not implemented", .{});
     if (groups.len == 0) return proc.failGap(cx.diags, spec.line, "PROC MIXED: empty input analysis is not implemented", .{});
-    // SLICE with differences or MEANS draws by default
-    // (PROC-level PLOTS=NONE does not suppress it).
+    // SLICE with differences or MEANS draws by default. SAS 9.4 runs: the
+    // PROC-level PLOTS=NONE does not suppress it, PLOTS=NONE in the SLICE
+    // statement does.
     var slice_graphs = false;
     for (groups, 0..) |group, by_index| {
         const group_start = out.items.len;
@@ -102,14 +103,14 @@ pub fn run(cx: proc.ProcCtx, out: *std.ArrayList(u8), tokens: []const lex.Token)
         if (usable_inference) try @import("mixed_lsmeans.zig").publishRouted(cx, out, m, r, x, z, fit, lsmean_requests, &route);
         if (usable_inference) try @import("mixed_slice.zig").publishRouted(cx, out, m, r, x, z, fit, slice_requests, &route);
         if (usable_inference) for (slice_requests) |request| {
-            slice_graphs = slice_graphs or request.spec.options.diff or request.spec.options.means;
+            slice_graphs = slice_graphs or (!request.spec.options.plots_none and (request.spec.options.diff or request.spec.options.means));
         };
         if (usable_inference) try @import("mixed_lsmestimate.zig").publishRouted(cx, out, m, r, x, z, fit, lsmestimate_requests, &route);
         if (usable_inference) try @import("mixed_influence_run.zig").publish(cx, out, spec, m, group, x, z, fit, if (parameter_search) |search| search.profile else true, &route);
         if (route.visible == 0) out.shrinkRetainingCapacity(group_start);
         if (usable_inference) try @import("mixed_plots.zig").execute(cx, spec, m, group, x, z, fit, if (spec.roles.by.len > 0) by_index + 1 else null);
     }
-    if (slice_graphs and cx.graphsOnOrDestination()) try proc.missingDefaultGraph(cx.diags, spec.line, "PROC MIXED: the SLICE graphs under ODS GRAPHICS ON are not implemented; use ODS GRAPHICS OFF", .{});
+    if (slice_graphs and cx.graphsOnOrDestination()) try proc.missingDefaultGraphNamed(cx, spec.line, &.{ "DiffPlot", "MeanPlot" }, "PROC MIXED: the SLICE graphs under ODS GRAPHICS ON are not implemented; use PLOTS=NONE in the SLICE statement or ODS GRAPHICS OFF", .{});
 }
 
 const Testing = struct {

@@ -444,7 +444,7 @@ pub fn parse(cx: proc.ProcCtx, t: []const lex.Token) diag.Error!Spec {
     if (graphicsOn(cx)) {
         if (!plots_none) {
             if (plots_seen) return gap(cx, plots_line, "PLOTS= graphs are not implemented (STAT-TPSPLINE-008); use PLOTS=NONE or ODS GRAPHICS OFF", .{});
-            try proc.missingDefaultGraph(cx.diags, l0, "PROC TPSPLINE: ODS Graphics plots are not implemented (STAT-TPSPLINE-008); use PLOTS=NONE or ODS GRAPHICS OFF", .{});
+            try proc.missingDefaultGraph(cx, l0, "PROC TPSPLINE: ODS Graphics plots are not implemented (STAT-TPSPLINE-008); use PLOTS=NONE or ODS GRAPHICS OFF", .{});
         }
     } else if (plots_seen) try cx.diags.warn(plots_line, "You must enable ODS graphics before requesting plots.", .{});
     const raw = if (data) |name|

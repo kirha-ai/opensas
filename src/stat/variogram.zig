@@ -666,7 +666,7 @@ pub fn run(cx: proc.ProcCtx, out: *Out, t: []const Tok) diag.Error!void {
         if (s.plots_requested) {
             diag.markGap();
             try cx.diags.recoverableErr(0, message, .{});
-        } else try proc.missingDefaultGraph(cx.diags, 0, message, .{});
+        } else try proc.missingDefaultGraph(cx, 0, message, .{});
     }
 }
 

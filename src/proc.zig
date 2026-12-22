@@ -13682,9 +13682,44 @@ pub var g_test_last_unsup: []const u8 = "";
 /// D-035: a graph SAS draws by default under ODS Graphics that opensas does not
 /// draw. The tables print and later steps run; the run still exits 2 (D-002,
 /// D-009). A graph the program asks for by name stays `failGap`.
-pub fn missingDefaultGraph(diags: *diag.Diagnostics, line_no: usize, comptime fmt: []const u8, args: anytype) error{OutOfMemory}!void {
-    diag.markMissingGraph();
-    try diags.warn(line_no, fmt, args);
+pub fn missingDefaultGraph(cx: ProcCtx, line_no: usize, comptime fmt: []const u8, args: anytype) error{OutOfMemory}!void {
+    return missingDefaultGraphNamed(cx, line_no, &.{}, fmt, args);
+}
+
+/// As `missingDefaultGraph`, with the ODS names of the graphs SAS draws (ODS
+/// TRACE). SAS draws none that ODS SELECT or EXCLUDE drops, so nothing is
+/// missing then (SAS 9.4 runs: `ods select ParameterEstimates;`, `ods exclude
+/// FitPlot;`, `ods exclude all;` before PROC REG and PROC SURVEYREG).
+pub fn missingDefaultGraphNamed(cx: ProcCtx, line_no: usize, names: []const []const u8, comptime fmt: []const u8, args: anytype) error{OutOfMemory}!void {
+    if (cx.listing) |listing| if (!listing.wantsGraph(names)) return;
+    try cx.diags.missingGraph(line_no, fmt, args);
+}
+
+/// `PLOTS=NONE`, `PLOT=NONE` or `PLOTS=(NONE)` with `toks[i]` the PLOTS word: the
+/// index after the request, or null for any other request.
+pub fn plotsNone(toks: []const Token, i: usize) ?usize {
+    if (i + 2 >= toks.len or toks[i + 1].tag != .eq) return null;
+    const paren = toks[i + 2].tag == .lparen;
+    const word = if (paren) i + 3 else i + 2;
+    if (word >= toks.len or toks[word].tag != .name or !eqi(toks[word].text, "none")) return null;
+    if (!paren) return word + 1;
+    return if (word + 1 < toks.len and toks[word + 1].tag == .rparen) word + 2 else null;
+}
+
+test "plotsNone reads PLOTS=NONE, PLOT=NONE and PLOTS=(NONE) only" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    var diags = diag.Diagnostics.init(arena.allocator());
+    for ([_]struct { []const u8, ?usize }{
+        .{ "plots=none data=d;", 3 },
+        .{ "plot=NONE;", 3 },
+        .{ "plots=(none);", 5 },
+        .{ "plots=all;", null },
+        .{ "plots=(none fit);", null },
+        .{ "plots(only)=none;", null },
+        .{ "plots;", null },
+        .{ "plots=", null },
+    }) |case| try std.testing.expectEqual(case[1], plotsNone(try lex.tokenize(arena.allocator(), case[0], &diags), 0));
 }
 
 pub fn failGap(diags: *diag.Diagnostics, line_no: usize, comptime fmt: []const u8, args: anytype) diag.Error {
