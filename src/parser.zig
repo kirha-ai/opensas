@@ -2210,9 +2210,19 @@ pub const Parser = struct {
                         if (n > max_put_ptr)
                             return self.p.diags.fail(error.ParseError, g.line, "put: @{d} column pointer exceeds the {d} line-size ceiling", .{ n, max_put_ptr });
                         try elems.append(self.p.arena, .{ .col = n });
+                    } else if (g.tag == .colon and self.bareGroupColon()) {
+                        // GAP-putcolonlist: `(vars)(:)` is LIST output with each
+                        // variable's stored format (real SAS: `put (a x d)(:);` →
+                        // `1.5 10.00 04OCT2014`), the same as a plain `put a x d;`.
+                        _ = self.p.advance(); // ':'
+                        try elems.append(self.p.arena, .{ .fmt = .{ .named = false, .spec = null } });
+                        has_fmt = true;
                     } else if (g.tag == .eq) {
                         _ = self.p.advance(); // '=' → named output, optional following format
-                        const spec = try self.putItemFormat(g, true);
+                        const spec = if (self.p.check(.colon) and self.bareGroupColon()) blk: {
+                            _ = self.p.advance(); // `(=:)` — bare modifier, nothing to apply
+                            break :blk null;
+                        } else try self.putItemFormat(g, true);
                         try self.refuseVarying(g, spec);
                         try elems.append(self.p.arena, .{ .fmt = .{ .named = true, .spec = spec } });
                         has_fmt = true;
@@ -2247,10 +2257,13 @@ pub const Parser = struct {
                         .rel => |n| try items.append(self.p.arena, .{ .rel = n }),
                         .col => |n| try items.append(self.p.arena, .{ .col = n }),
                         .fmt => |f| {
+                            // GAP-putcolonlist: a special list under a bare `(:)` rides
+                            // fmt=":" — the executor expands it to the members' values.
+                            const special = eqi(nm, "_all_") or eqi(nm, "_numeric_") or eqi(nm, "_character_") or eqi(nm, "_char_");
                             try items.append(self.p.arena, if (f.named)
                                 .{ .named = .{ .name = nm, .fmt = f.spec } }
                             else
-                                .{ .variable = .{ .name = nm, .fmt = f.spec } });
+                                .{ .variable = .{ .name = nm, .fmt = if (special and f.spec == null) ":" else f.spec } });
                             break;
                         },
                     }
@@ -2557,6 +2570,13 @@ pub const Parser = struct {
     fn refuseVarying(self: *Parser, t: Token, fmt: ?[]const u8) Error!void {
         if (isVaryingSpec(fmt))
             return failGap(self.p.diags, t.line, "put: $VARYINGw. is supported only after a variable name", .{});
+    }
+
+    /// A `:` inside a PUT group format list that carries no format: the next
+    /// token closes the list or starts another element.
+    fn bareGroupColon(self: *Parser) bool {
+        const nx = self.peekNext().tag;
+        return nx == .rparen or nx == .plus or nx == .at or nx == .string or nx == .eq;
     }
 
     /// The optional `<:> format.` after a PUT variable. Named output (`x=`)

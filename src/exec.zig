@@ -2173,7 +2173,11 @@ pub const Executor = struct {
             // (no automatics). A special list under a format list is a gap.
             .put => |items| for (items) |it| switch (it) {
                 .variable => |v| if (specialVarList(v.name)) |kind| {
-                    if (v.fmt != null) {
+                    if (v.fmt != null and std.mem.eql(u8, v.fmt.?, ":")) {
+                        // GAP-putcolonlist: `put (_all_)(:);` lists the members at this
+                        // statement as list output (real SAS: values only, stored formats).
+                        try self.special_snaps.put(self.arena, @intFromPtr(v.name.ptr), try self.specialSnapshot(kind));
+                    } else if (v.fmt != null) {
                         diag.markGap();
                         self.diags.report(.err, 0, "PUT ({s}) with a format list is not supported by opensas.", .{v.name}) catch {};
                     } else if (kind != .all) {
@@ -8630,7 +8634,21 @@ pub const Executor = struct {
         return self.runPutBody(items);
     }
 
-    fn runPutBody(self: *Executor, items: []const ast.PutItem) Error!void {
+    fn runPutBody(self: *Executor, items_in: []const ast.PutItem) Error!void {
+        // GAP-putcolonlist: expand `(_all_)(:)` sentinels into plain list-output items.
+        var items = items_in;
+        for (items_in) |it| if (it == .variable and it.variable.fmt != null and std.mem.eql(u8, it.variable.fmt.?, ":") and self.special_snaps.contains(@intFromPtr(it.variable.name.ptr))) {
+            var out: std.ArrayList(ast.PutItem) = .empty;
+            for (items_in) |x| {
+                if (x == .variable and x.variable.fmt != null and std.mem.eql(u8, x.variable.fmt.?, ":")) if (self.special_snaps.get(@intFromPtr(x.variable.name.ptr))) |names| {
+                    for (names) |nm| try out.append(self.arena, .{ .variable = .{ .name = nm, .fmt = null } });
+                    continue;
+                };
+                try out.append(self.arena, x);
+            }
+            items = out.items;
+            break;
+        };
         // GAP-puttrailingat: continuing a held line, the previous statement's
         // last item spaces this one as if both were in one statement
         // (`put x @; put y;` writes `1 2`).
