@@ -1635,7 +1635,11 @@ fn scanWith(ev: *eval.Evaluator, name: []const u8, args: []const Value, default_
     const mods = if (args.len >= 4) try toStr(ev, args[3]) else default_mods;
     const spec = (try wordSpec(ev, name, list, mods)) orelse return .{ .str = "" };
     if (spec.trim) s = std.mem.trimEnd(u8, s, " ");
-    var word = (try nthWord(ev.arena, s, &spec, n)) orelse return .{ .str = "" };
+    // SAS 9.4: a SCAN that finds no word returns ONE blank (cat('[',scan('a b',
+    // 2,','),']') is `[ ]`, its LENGTHC is 1); nothing under m or r, from SCANQ
+    // and in %SYSFUNC / %SCAN.
+    const none: []const u8 = if (is_scanq or spec.keep_empty or spec.strip or ev.in_sysfunc) "" else " ";
+    var word = (try nthWord(ev.arena, s, &spec, n)) orelse return .{ .str = none };
     if (spec.strip) word = try stripWord(ev.arena, word, spec.quotes);
     return .{ .str = try ev.arena.dupe(u8, word) };
 }

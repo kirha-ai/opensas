@@ -7225,10 +7225,23 @@ pub const Executor = struct {
         // Evaluate the arguments even on an invalid count. A delimiter
         // such as LAG(sep) must advance its queue on every call.
         const default: []const u8 = if (scanq) fns.scanq_delims else fns.word_delims;
-        const list = if (c.args.len >= 5) try self.callArgStr(c.args[4]) else default;
-        const mods = if (scanq) "q" else if (c.args.len >= 6) try self.callArgStr(c.args[5]) else "";
+        // GAP-findwrest: a delimiter list held in a variable is its full declared
+        // width (SAS 9.4: `length dl $5; dl=',';` makes blank a delimiter), and
+        // the o modifier keeps list and modifiers from the first call that has it.
+        var list = if (c.args.len >= 5) try self.callArgPadded(c.args[4]) else default;
+        var mods: []const u8 = if (scanq) "q" else if (c.args.len >= 6) try self.callArgStr(c.args[5]) else "";
         const routine = if (scanq) "SCANQ" else "SCAN";
+        var replay = false;
+        if (!scanq and c.args.len >= 6) {
+            var lm = [_]Value{ .{ .str = "" }, .{ .str = list }, .{ .str = mods } };
+            replay = try self.ev.freezeOnce(@intFromPtr(c.name.ptr), "countw", &lm);
+            list = lm[1].str;
+            mods = lm[2].str;
+        }
+        const saved_replay = self.ev.o_replay;
+        self.ev.o_replay = replay;
         const spec_opt = try fns.wordSpec(self.ev, routine, list, mods);
+        self.ev.o_replay = saved_replay;
         var pos: f64 = 0;
         var len: f64 = 0;
         var write_vars = true;
@@ -7535,6 +7548,15 @@ pub const Executor = struct {
 
     /// Evaluate a CALL argument to text: a char stays as-is; a numeric renders
     /// with the default (BEST) format, as SYMPUT does.
+    /// A character argument of a CALL routine at the full declared width of a
+    /// bare variable (trailing blanks included).
+    fn callArgPadded(self: *Executor, e: ast.Expr) Error![]const u8 {
+        return switch (try self.ev.evalPadded(&e)) {
+            .str => |s| s,
+            .num => |x| try format.bestNum(self.arena, x),
+        };
+    }
+
     fn callArgStr(self: *Executor, e: ast.Expr) Error![]const u8 {
         return switch (try self.ev.eval(&e)) {
             .str => |s| s,

@@ -956,6 +956,12 @@ pub fn run(arena: std.mem.Allocator, out: *std.ArrayList(u8), lib: *Library, dia
             i = if (end < toks.len) end + 1 else end;
             continue;
         }
+        // GAP-findwrest: the `o` modifier freezes a call site for the statement,
+        // across the many Evaluators one statement builds (eval.o_statement).
+        var o_frozen: eval.OFrozen = .empty;
+        eval.o_statement = &o_frozen;
+        eval.o_statement_arena = arena;
+        defer eval.o_statement = null;
         const nobs = try runStmt(arena, out, lib, diags, titles, stmt);
         // Automatic macro vars SAS sets after every SQL statement (BUG-sqlobs).
         try lib.setMacroVar("sqlobs", try std.fmt.allocPrint(arena, "{d}", .{nobs}));

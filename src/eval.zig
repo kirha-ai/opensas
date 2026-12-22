@@ -54,6 +54,15 @@ const InSet = struct {
     },
 };
 
+/// The `o` modifier's frozen arguments (see Evaluator.o_frozen).
+pub const OFrozen = std.AutoHashMapUnmanaged(usize, []const ?[]const u8);
+/// PROC SQL evaluates one statement through many short-lived Evaluators (one
+/// per group, per correlated subquery row, ...), and SAS freezes an `o` call
+/// site for the whole statement: sql.zig points this at a per-statement map
+/// while a statement runs. Null: the Evaluator's own map (a DATA step).
+pub var o_statement: ?*OFrozen = null;
+pub var o_statement_arena: std.mem.Allocator = undefined;
+
 pub const Evaluator = struct {
     arena: std.mem.Allocator,
     pdv: *pdv_mod.Pdv,
@@ -89,7 +98,13 @@ pub const Evaluator = struct {
     /// keeps both for the rest of the step, whatever the arguments hold later
     /// (measured: `do c='c','a'; r=findc('xaybzc',c,'o'); end;` is 6 and 6). The
     /// frozen argument values, by argument index, keyed by call site.
-    o_frozen: std.AutoHashMapUnmanaged(*const ast.Expr, []const ?[]const u8) = .empty,
+    /// The key is the address of the call's NAME in the source text, not of the
+    /// AST node: PROC SQL parses a select item again for every row, and SAS
+    /// freezes there too (GAP-findwrest).
+    o_frozen: OFrozen = .empty,
+    /// %SYSFUNC / %SCAN: a SCAN that finds no word yields nothing there, not the
+    /// one blank the DATA step and PROC SQL get.
+    in_sysfunc: bool = false,
     /// True while a frozen call site replays its modifiers: SAS warned about an
     /// invalid letter once, when it processed them.
     o_replay: bool = false,
@@ -564,7 +579,7 @@ pub const Evaluator = struct {
             }
         };
         if (self.call_fn) |f| {
-            const replay = if (argv.items.len == c.args.len) try self.freezeOnce(site, c.name, argv.items) else false;
+            const replay = if (argv.items.len == c.args.len) try self.freezeOnce(@intFromPtr(c.name.ptr), c.name, argv.items) else false;
             const saved_replay = self.o_replay;
             self.o_replay = replay;
             defer self.o_replay = saved_replay;
@@ -697,7 +712,7 @@ pub const Evaluator = struct {
     /// padded to its declared length — what SAS's fixed-width storage hands a
     /// function. Anything else (literal, computed expression, numeric, a var
     /// with no declared length) evaluates unchanged.
-    fn evalPadded(self: *Evaluator, e: *const ast.Expr) Error!Value {
+    pub fn evalPadded(self: *Evaluator, e: *const ast.Expr) Error!Value {
         const name, const v = switch (e.*) {
             .variable => |n| .{ n, try self.evalVariable(n) },
             .array_ref => |ar| blk: {
@@ -727,13 +742,20 @@ pub const Evaluator = struct {
         // full width too (`count(w,' ')` on $10 'abcd' is 6, `countc(w,'cd ')` is 8),
         // and CAT keeps every variable argument at full width (`cat(w,'|')` is
         // 11 bytes; CATS / CATT / CATX trim, so they are left alone).
-        if (eqi(name, "index") or eqi(name, "find") or eqi(name, "findw") or eqi(name, "indexc") or
+        if (eqi(name, "index") or eqi(name, "find") or eqi(name, "indexc") or
             eqi(name, "findc") or eqi(name, "count") or eqi(name, "countc")) return ai <= 1;
+        if (eqi(name, "findw")) return true; // string, word and the delimiter list (a number is unchanged)
         // GAP-findwmore: SCAN and COUNTW read their string at full width too, so
         // the trailing blanks of a variable are a word of their own when blank
         // is no delimiter (SAS 9.4: `length x $10; x='a,b,';` gives
         // countw(x,',') = 3 and a blank scan(x,-1,',')).
-        if (eqi(name, "scan") or eqi(name, "countw")) return ai == 0;
+        // GAP-findwrest: and a delimiter list held in a variable is its full
+        // width, so a list shorter than its variable makes blank a delimiter
+        // (SAS 9.4: `length dl $5; dl=',';` gives scan('a b,c d',1,dl) = `a`).
+        if (eqi(name, "scan")) return ai == 0 or ai == 2;
+        if (eqi(name, "countw")) return ai <= 1;
+        if (eqi(name, "compress")) return ai == 1;
+        if (eqi(name, "indexw")) return ai == 2;
         return eqi(name, "verify") or eqi(name, "cat");
     }
 
@@ -742,7 +764,7 @@ pub const Evaluator = struct {
     /// arguments replaced by the kept ones (returns true); a call whose modifiers
     /// hold `o` freezes them. COUNT takes `o` too but has nothing to keep: its
     /// arguments are read again at every call (measured on SAS 9.4).
-    fn freezeOnce(self: *Evaluator, site: *const ast.Expr, name: []const u8, argv: []Value) Error!bool {
+    pub fn freezeOnce(self: *Evaluator, site: usize, name: []const u8, argv: []Value) Error!bool {
         const eqi = std.ascii.eqlIgnoreCase;
         // (first frozen slot, modifier slot); FINDC and FINDW take a start
         // position among the optional arguments, so their modifier slot is found
@@ -759,7 +781,8 @@ pub const Evaluator = struct {
         else
             return false;
         if (argv.len <= slots.first) return false;
-        if (self.o_frozen.get(site)) |kept| {
+        const map = o_statement orelse &self.o_frozen;
+        if (map.get(site)) |kept| {
             for (kept, 0..) |k, i| if (k) |text| {
                 if (i < argv.len and argv[i] == .str) argv[i] = .{ .str = text };
             };
@@ -781,10 +804,10 @@ pub const Evaluator = struct {
             };
         }
         if (mods == null or std.mem.indexOfAny(u8, mods.?, "oO") == null) return false;
-        const sa = self.stateArena();
+        const sa = if (o_statement != null) o_statement_arena else self.stateArena();
         const kept = try sa.alloc(?[]const u8, argv.len);
         for (argv, 0..) |a, i| kept[i] = if (i >= slots.first and a == .str) try sa.dupe(u8, a.str) else null;
-        try self.o_frozen.put(sa, site, kept);
+        try map.put(sa, site, kept);
         return false;
     }
 

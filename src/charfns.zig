@@ -997,7 +997,10 @@ pub fn dispatch(ev: *eval.Evaluator, name: []const u8, args: []const Value) eval
             while (hi > lo and spec.set[w[hi - 1]]) hi -= 1;
             w = w[lo..hi];
         }
-        if (w.len == 0) return numVal(0);
+        // A word with nothing left (r or t took it all) is the zero-length word
+        // that m makes of consecutive or edge delimiters, and no word otherwise
+        // (SAS 9.4: findw('a,,b',',',',','mr') is 3, findw('a,b,',',',',','mr') 5).
+        if (w.len == 0 and !spec.keep_empty) return numVal(0);
         // b, or a negative startpos, reads backward: a word must END at or before
         // |startpos| (default, and startpos 0: the end). With b, a positive
         // startpos beyond the string finds nothing; a negative one beyond it
@@ -1016,8 +1019,17 @@ pub fn dispatch(ev: *eval.Evaluator, name: []const u8, args: []const Value) eval
         const cut = try ev.arena.alloc(bool, s.len);
         for (s, 0..) |ch, i| cut[i] = spec.set[ch];
         if (spec.quotes) {
-            const lo = if (backward) 0 else start;
-            const hi = if (backward) limit else s.len;
+            var lo = if (backward) 0 else start;
+            var hi = if (backward) limit else s.len;
+            // A word cut by the start position is passed over before quotes are
+            // read (SAS 9.4: in `x "a b" a b` a search from 7, the closing quote,
+            // still finds the last `b` at 11).
+            if (!backward and lo > 0 and !spec.set[s[lo - 1]]) {
+                while (lo < hi and !spec.set[s[lo]]) lo += 1;
+            }
+            if (backward and hi < s.len and !spec.set[s[hi]]) {
+                while (hi > lo and !spec.set[s[hi - 1]]) hi -= 1;
+            }
             var open: u8 = 0;
             for (0..hi - lo) |n| {
                 const i = if (backward) hi - 1 - n else lo + n;

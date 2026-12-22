@@ -4689,7 +4689,7 @@ fn macroDateLiteral(s0: []const u8) ?f64 {
 /// without a decimal, `.` for a missing/NaN result).
 fn sysfuncDispatch(a: std.mem.Allocator, fname: []const u8, args: []const []const u8, diags: *diag.Diagnostics) Error![]const u8 {
     var pdv = Pdv.init(a);
-    var ev: eval.Evaluator = .{ .arena = a, .pdv = &pdv, .diags = diags, .call_fn = &functions.dispatch };
+    var ev: eval.Evaluator = .{ .arena = a, .pdv = &pdv, .diags = diags, .call_fn = &functions.dispatch, .in_sysfunc = true };
     const vals = try a.alloc(Value, args.len);
     for (args, 0..) |arg, i| {
         const trimmed = std.mem.trim(u8, arg, " \t");
