@@ -1589,7 +1589,9 @@ fn survivalPlot(a: A, s: Spec, sel: Selected) !Graph {
         const labels = try graphLabels(a, s, sel, v) orelse return .{ .unverified = "with these STRATA levels" };
         const formatted = info.format != null;
         any_formatted = any_formatted or formatted;
-        col.* = .{ .index = v, .name = info.label orelse info.name, .title = info.label orelse info.name, .labels = labels, .formatted = formatted, .numeric = false, .is_num = info.type == .num, .width = 0, .rank_width = 0 };
+        // a blank label counts as none: SAS (real run) names the variable (GAP-lifetestwide)
+        const lbl = if (info.label) |l| (if (std.mem.trim(u8, l, " ").len > 0) l else info.name) else info.name;
+        col.* = .{ .index = v, .name = lbl, .title = lbl, .labels = labels, .formatted = formatted, .numeric = false, .is_num = info.type == .num, .width = 0, .rank_width = 0 };
     }
     const count = if (!stratified) 1 else sel.levels.len;
     var order: []usize = undefined;
