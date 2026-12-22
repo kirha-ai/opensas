@@ -102,19 +102,14 @@ const Col = struct { off: usize, width: usize, is_char: bool, name: []const u8, 
 /// Parse an already-decrypted `.sas7bdat` image into a Dataset named `name`.
 /// When `copy_strings` is true, every string stored in the Dataset is copied
 /// out of `bytes`, allowing the caller to wipe the image afterwards.
-fn parseDataset(a: std.mem.Allocator, bytes: []const u8, name: []const u8, copy_strings: bool) Error!*Dataset {
-    if (bytes.len < 288 or !std.mem.eql(u8, bytes[0..32], &magic)) return error.NotSas7bdat;
-    if (bytes[37] != 0x01) return error.Unsupported; // big-endian
-    const u64f = bytes[32] == 0x33; // 0x33 = 64-bit (u64) layout, 0x22 = 32-bit
-    const a1: usize = if (bytes[35] == 0x33) 4 else 0;
-
-    // Layout deltas 32-bit → u64 (ported from readstat). 32-bit values are those
-    // this reader has always used. Width-varying reads all go through rdw(); only
-    // a handful of offsets need naming. `w` = a pointer/signature field's width
-    // (also the COLUMN_TEXT pool's signature gap): 8 in a u64 file, 4 in a 32-bit.
-    const w: usize = if (u64f) 8 else 4;
-    const phl: usize = if (u64f) 32 else 16; // page-header size (type @ base+phl)
-    const spl: usize = if (u64f) 24 else 12; // one subheader-pointer entry
+fn parseDataset(a: std.mem.Allocator, bytes: []const u8, name: []const u8, lay: Layout, copy_strings: bool) Error!*Dataset {
+    // Header alignment (byte 35) is independent of pointer width (byte 32).
+    // Reuse the validated layout: Zig 0.16's x86_64 backend lost the four-byte
+    // shift when this function recomputed it for aligned 32-bit files (GH#109).
+    const u64f = lay.u64f;
+    const w = lay.w;
+    const phl = lay.phl;
+    const spl = lay.spl;
     const rs_len_off: usize = if (u64f) 40 else 20; // ROW_SIZE row_length
     const rs_cnt_off: usize = if (u64f) 48 else 24; // ROW_SIZE total_row_count
     // STAT-DATASET-001: ROW_SIZE carries the data set TYPE= as a text-pool ref
@@ -129,11 +124,6 @@ fn parseDataset(a: std.mem.Allocator, bytes: []const u8, name: []const u8, copy_
     const fmt_ref: usize = if (u64f) 46 else 34; // COL_FORMAT FORMAT text-ref (idx/off/len u16s); the LABEL ref is the triple at fmt_ref+6
     // COL_ATTR: entries start at soff+w+8, one entry is w+8 wide, its width field is
     // at e+w (a u32) and its type byte at e+w+6 (all derived from w, no extra locals).
-
-    const header_len = rd32(bytes, 196 + a1);
-    const page_size = rd32(bytes, 200 + a1);
-    const page_count = rdw(bytes, 204 + a1, u64f);
-    if (page_size == 0 or header_len == 0) return error.NotSas7bdat;
 
     // Pass 1: walk every non-DATA page's subheaders to build the schema. The
     // string pool (COLUMN_TEXT) may span subheaders, so index those first.
@@ -169,8 +159,8 @@ fn parseDataset(a: std.mem.Allocator, bytes: []const u8, name: []const u8, copy_
 
     // First sweep: locate COLUMN_TEXT pools (referenced by name offsets). The pool
     // blob begins at soff + w (readstat's subheader+signature_size).
-    for (0..page_count) |pg| {
-        const base = header_len + pg * page_size;
+    for (0..lay.page_count) |pg| {
+        const base = lay.header_len + pg * lay.page_size;
         if (base + phl + 8 > bytes.len) break;
         if (rd16(bytes, base + phl) == page_data) continue;
         const nsub = rd16(bytes, base + phl + 4);
@@ -186,8 +176,8 @@ fn parseDataset(a: std.mem.Allocator, bytes: []const u8, name: []const u8, copy_
 
     // Second sweep: the sizing + name + attribute subheaders. Field offsets widen
     // in the u64 layout; see the deltas above.
-    for (0..page_count) |pg| {
-        const base = header_len + pg * page_size;
+    for (0..lay.page_count) |pg| {
+        const base = lay.header_len + pg * lay.page_size;
         if (base + phl + 8 > bytes.len) break;
         if (rd16(bytes, base + phl) == page_data) continue;
         const nsub = rd16(bytes, base + phl + 4);
@@ -335,9 +325,9 @@ fn parseDataset(a: std.mem.Allocator, bytes: []const u8, name: []const u8, copy_
     // count is block_count − subheader_count. A DATA page is all rows, starting
     // right after the page header. Stop at the declared total.
     var read_rows: usize = 0;
-    for (0..page_count) |pg| {
+    for (0..lay.page_count) |pg| {
         if (read_rows >= row_count) break;
-        const base = header_len + pg * page_size;
+        const base = lay.header_len + pg * lay.page_size;
         if (base + phl + 4 > bytes.len) break;
         const ptype = rd16(bytes, base + phl);
         const block = rd16(bytes, base + phl + 2);
@@ -531,7 +521,7 @@ pub fn read(a: std.mem.Allocator, bytes: []const u8, name: []const u8) Error!*Da
 pub fn readWithOptions(a: std.mem.Allocator, bytes: []const u8, name: []const u8, opts: OpenOptions) Error!*Dataset {
     const lay = try parseLayout(bytes);
     const kind = try encryptionFromLayout(bytes, lay);
-    if (kind == .none) return parseDataset(a, bytes, name, false);
+    if (kind == .none) return parseDataset(a, bytes, name, lay, false);
 
     if (lay.extra_off + 48 > lay.header_len or lay.extra_off + 48 > bytes.len) return error.Damaged;
     if (kind == .aes2 and (lay.header_len < 0x9c or bytes.len < 0x9c)) return error.Damaged;
@@ -570,7 +560,7 @@ pub fn readWithOptions(a: std.mem.Allocator, bytes: []const u8, name: []const u8
         if (!validDecryptedPage(pout, lay, pg, page_mask)) return error.WrongKey;
     }
 
-    return parseDataset(a, plain, name, true) catch |e| switch (e) {
+    return parseDataset(a, plain, name, lay, true) catch |e| switch (e) {
         error.Unsupported => error.Unsupported,
         error.OutOfMemory => error.OutOfMemory,
         else => error.WrongKey,
@@ -1608,6 +1598,14 @@ test "read tagged_na.sas7bdat: numeric special missing .A/.H/.Z (GH#54)" {
 }
 
 test "multi-page: rows accumulate across separate DATA pages (E-sas7read)" {
+    try checkMultiPage32(0x00, 196);
+}
+
+test "32-bit page pointers with four-byte header alignment (GH#109)" {
+    try checkMultiPage32(0x33, 200);
+}
+
+fn checkMultiPage32(alignment: u8, header_off: usize) !void {
     // Real CDISC domains spread rows over hundreds of DATA pages; but
     // every committed real file keeps its rows on page 0, so craft a minimal file with
     // one numeric column, a schema-only MIX page, then two DATA pages holding one
@@ -1619,11 +1617,11 @@ test "multi-page: rows accumulate across separate DATA pages (E-sas7read)" {
     var buf = [_]u8{0} ** (hlen + 3 * psize);
     @memcpy(buf[0..32], &magic);
     buf[32] = 0x22; // 32-bit
-    buf[35] = 0x00; // a1 = 0 (no header-field shift)
+    buf[35] = alignment;
     buf[37] = 0x01; // little-endian
-    std.mem.writeInt(u32, buf[196..][0..4], hlen, .little);
-    std.mem.writeInt(u32, buf[200..][0..4], psize, .little);
-    std.mem.writeInt(u32, buf[204..][0..4], 3, .little); // page_count
+    std.mem.writeInt(u32, buf[header_off..][0..4], hlen, .little);
+    std.mem.writeInt(u32, buf[header_off + 4 ..][0..4], psize, .little);
+    std.mem.writeInt(u32, buf[header_off + 8 ..][0..4], 3, .little); // page_count
 
     // page 0: MIX carrying ROW_SIZE + COL_ATTR subheaders and zero rows.
     const p0 = hlen;
