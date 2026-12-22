@@ -2216,6 +2216,19 @@ pub const Parser = struct {
                         try self.refuseVarying(g, spec);
                         try elems.append(self.p.arena, .{ .fmt = .{ .named = true, .spec = spec } });
                         has_fmt = true;
+                    } else if (g.tag == .string) {
+                        // BUG-putcolumnsingle: a quoted literal in the format list
+                        // is written between the values (real SAS: `put (x y z)
+                        // (= :3. ' ;');` writes `x=1  ;y=2  ;z=3`). SAS does not
+                        // treat a literal right after a bare `=` like that (the
+                        // `(y z) (= ' ;')` run starts with the literal), so fail loud.
+                        _ = self.p.advance();
+                        if (elems.items.len > 0) switch (elems.items[elems.items.len - 1]) {
+                            .fmt => |f| if (f.named and f.spec == null)
+                                return failGap(self.p.diags, g.line, "put: a literal directly after a bare '=' in a group format list is not supported", .{}),
+                            else => {},
+                        };
+                        try elems.append(self.p.arena, .{ .literal = g.text });
                     } else if (try self.putItemFormat(g, false)) |spec| {
                         try self.refuseVarying(g, spec);
                         try elems.append(self.p.arena, .{ .fmt = .{ .named = false, .spec = spec } });
@@ -2494,14 +2507,25 @@ pub const Parser = struct {
         const k: usize = @intFromBool(char);
         const a0 = self.tokAt(k);
         const a2 = self.tokAt(k + 2);
-        if (a0.tag != .number or self.tokAt(k + 1).tag != .minus or a2.tag != .number) return null;
+        if (a0.tag != .number) return null;
         const start = std.fmt.parseInt(usize, a0.text, 10) catch return null;
-        const end = std.fmt.parseInt(usize, a2.text, 10) catch return null;
+        // BUG-putcolumnsingle: a bare integer `start` (no `-end`, no trailing
+        // dot) is a column pointer for a ONE-column field, `start-start`
+        // (real SAS: c='abc'; `put c 5;` writes `a` in column 5, n=42 `put n 5;`
+        // writes `*` — W.D too small). It used to be read as the format `5.`.
+        // `put x 5.;` (dot token) and `put x 6.2;` (text has a dot) stay formats.
+        const single = self.tokAt(k + 1).tag != .minus and self.tokAt(k + 1).tag != .dot;
+        if (!single and (self.tokAt(k + 1).tag != .minus or a2.tag != .number)) return null;
+        const end = if (single) start else (std.fmt.parseInt(usize, a2.text, 10) catch return null);
         if (start == 0 or end < start)
             return self.p.diags.fail(error.ParseError, t.line, "put: column range {d}-{d} is invalid", .{ start, end });
         if (end > max_put_ptr)
             return self.p.diags.fail(error.ParseError, t.line, "put: column {d} exceeds the {d} line-size ceiling", .{ end, max_put_ptr });
-        self.p.pos += k + 3;
+        self.p.pos += if (single) k + 1 else k + 3;
+        // Real SAS rejects a number right after a one-column item (`put m 5 6.2;`
+        // -> ERROR: Invalid decimal specification.); never reinterpret it.
+        if (single and self.p.check(.number) and !startsWithDot(self.p.peek().text))
+            return self.p.diags.fail(error.ParseError, t.line, "Invalid decimal specification.", .{});
         const w = end - start + 1;
         var dec: ?[]const u8 = null;
         if (self.p.check(.number) and startsWithDot(self.p.peek().text)) {
