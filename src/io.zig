@@ -2726,8 +2726,6 @@ pub fn applyDatasetOptionsObs(a: std.mem.Allocator, ds: *Dataset, opt_toks: []co
 /// are the ERROR pair below); `_NULL_` removes the record. On an input data
 /// set the record sits on the step's copy only: PROC SORT trusts it, a BY
 /// statement still checks the rows.
-/// ponytail: `sortedby=by-clause / NODUPKEY|NODUPREC` and a collating
-/// sequence name after the clause are not built — loud.
 pub fn applySortedby(a: std.mem.Allocator, ds: *Dataset, toks: []const lex.Token, diags: *diag.Diagnostics, input: bool) diag.Error!void {
     const fail = struct {
         fn f(d: *Dataset, in: bool) void {
@@ -2739,13 +2737,32 @@ pub fn applySortedby(a: std.mem.Allocator, ds: *Dataset, toks: []const lex.Token
         ds.sorted_nodupkey = false;
         ds.sorted_noduprec = false;
         ds.sorted_validated = true;
+        ds.sorted_collate = null;
         return;
     }
     var keys: std.ArrayList(@import("dataset.zig").SortedKey) = .empty;
     var desc = false;
-    for (toks) |t| {
+    // `by-clause / word`: SAS 9.4 M9 accepts NODUPKEY, NODUPREC or a collating
+    // sequence name there and CONTENTS lists the word under "Collating
+    // Sequence" (NODUPKEY too). Measured: NODUPKEY, NODUPREC, ASCII.
+    // ponytail: other collating names (EBCDIC, DANISH, …) are not measured — loud.
+    var collate: ?[]const u8 = null;
+    var by_toks = toks;
+    for (toks, 0..) |t, ti| if (t.tag == .slash) {
+        const word: []const u8 = if (ti + 2 == toks.len and toks[ti + 1].tag == .name) toks[ti + 1].text else "";
+        collate = for ([_][]const u8{ "NODUPKEY", "NODUPREC", "ASCII" }) |w| {
+            if (eqiTok(word, w)) break w;
+        } else {
+            diag.markGap();
+            try diags.report(.err, 0, "dataset option sortedby= with '/ {s}' is not supported (only / NODUPKEY, / NODUPREC or / ASCII after the variable list)", .{word});
+            return fail(ds, input);
+        };
+        by_toks = toks[0..ti];
+        break;
+    };
+    for (by_toks) |t| {
         if (t.tag != .name) {
-            try diags.report(.err, 0, "dataset option sortedby= with a / NODUPKEY or / NODUPREC part is not supported (only a list of variables, each optionally after DESCENDING, or _NULL_)", .{});
+            try diags.report(.err, 0, "Invalid value for the SORTEDBY option.", .{});
             return fail(ds, input);
         }
         if (eqiTok(t.text, "descending") and ds.indexOf(t.text) == null) {
@@ -2768,6 +2785,7 @@ pub fn applySortedby(a: std.mem.Allocator, ds: *Dataset, toks: []const lex.Token
     ds.sorted_nodupkey = false;
     ds.sorted_noduprec = false;
     ds.sorted_validated = false;
+    ds.sorted_collate = collate;
 }
 
 /// Report every `names` entry that resolves to no column of `ds` — the "never

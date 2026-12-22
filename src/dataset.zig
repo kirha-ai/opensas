@@ -50,6 +50,11 @@ pub const Dataset = struct {
     sorted_validated: bool = true,
     sorted_nodupkey: bool = false,
     sorted_noduprec: bool = false,
+    /// The word after `/` in an asserted `sortedby=g / nodupkey` (NODUPKEY,
+    /// NODUPREC or a collating sequence name): CONTENTS lists it under
+    /// "Collating Sequence", and PROC SORT then sorts instead of trusting the
+    /// record. Only meaningful while the record is not validated.
+    sorted_collate: ?[]const u8 = null,
     /// CONTENTS CRDATE/MODATE as SAS datetimes: stamped when the object first
     /// enters a library (`stamp`); an in-place change moves only MODATE
     /// (`touch`), PROC SORT in place starts both again.

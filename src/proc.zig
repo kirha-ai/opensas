@@ -564,9 +564,34 @@ pub fn runSort(cx: ProcCtx, toks: []const Token) diag.Error!void {
     // every sort key indexes a real column of the target (indexOf guaranteed it);
     // sortRows reads row[key.idx] on each row, so an out-of-range key = wrong sort.
     for (keys.items) |k| assert(k.idx < target.columns.items.len);
+    // PRESORTED with NODUPKEY/NODUPREC (SAS 9.4 M9 runs): the input counts as
+    // sorted only when it is in BY order AND holds nothing the option would
+    // delete — then the two NOTEs of a verified order and a copy; otherwise
+    // "Input data set is not in sorted order." and the ordinary sort, which
+    // deletes the duplicates (a sorted input with duplicate keys too).
+    var presorted_dedup_note = false;
     if (presorted and (nodupkey or noduprec)) {
-        unsupported("PROC SORT: PRESORTED with NODUPKEY/NODUPREC");
-        return;
+        const kc = try arena.alloc(usize, keys.items.len);
+        const kd = try arena.alloc(bool, keys.items.len);
+        for (keys.items, 0..) |k, j| {
+            kc[j] = k.idx;
+            kd[j] = k.desc;
+        }
+        var clean = true;
+        const rws = target.rows.items;
+        for (1..@max(rws.len, 1)) |r| {
+            if (byOrderViolation(rws[r], rws[r - 1], kc, kd, linguistic) != null or
+                (if (nodupkey) sameKey(rws[r - 1], rws[r], keys.items) else fullEqual(rws[r - 1], rws[r])))
+            {
+                clean = false;
+                break;
+            }
+        }
+        if (clean) {
+            try diags.note(0, "Sort order of input data set has been verified.", .{});
+            try diags.note(0, "{s}", .{if (target == src) "Input data set is already sorted, no sorting done." else "Input data set is already sorted; it has been copied to the output data set."});
+        } else try diags.note(0, "Input data set is not in sorted order.", .{});
+        presorted_dedup_note = true;
     }
     // The input's sort record when the BY list is that record or its leading
     // part (same directions, same collation). SAS 9.4M9 runs: PROC SORT then
@@ -577,7 +602,9 @@ pub fn runSort(cx: ProcCtx, toks: []const Token) diag.Error!void {
     // NODUPKEY/NODUPREC and PRESORTED always look at the rows.
     const rec_ds: *const Dataset = if (src.sorted_by != null) src else raw;
     var kept_rec: ?[]const @import("dataset.zig").SortedKey = null;
-    if (!nodupkey and !noduprec and !rec_ds.sorted_nodupkey and !rec_ds.sorted_noduprec) if (rec_ds.sorted_by) |sk| {
+    // An asserted record with a `/ word` part is not trusted: SAS sorts.
+    const slash_asserted = !rec_ds.sorted_validated and rec_ds.sorted_collate != null;
+    if (!nodupkey and !noduprec and !slash_asserted and !rec_ds.sorted_nodupkey and !rec_ds.sorted_noduprec) if (rec_ds.sorted_by) |sk| {
         if (keys.items.len <= sk.len and (rec_ds.sortseq_linguistic orelse false) == linguistic) {
             for (keys.items, sk[0..keys.items.len]) |k, r| {
                 if (k.desc != r.desc or !eqi(target.columns.items[k.idx].name, r.name)) break;
@@ -594,7 +621,7 @@ pub fn runSort(cx: ProcCtx, toks: []const Token) diag.Error!void {
     } else {
         const before = if (presorted) try arena.dupe([]const Value, target.rows.items) else &.{};
         sortRowsColl(target.rows.items, keys.items, linguistic);
-        if (presorted and kept_rec == null) {
+        if (presorted and kept_rec == null and !presorted_dedup_note) {
             // SAS 9.4M9 run: the two NOTEs of a verified order, or the one of a sort.
             var same = true;
             for (before, target.rows.items) |x, y| if (x.ptr != y.ptr) {
@@ -8708,6 +8735,8 @@ fn contentsSortInfo(arena: std.mem.Allocator, out: *std.ArrayList(u8), ds: *cons
     // SAS 9.4M9 run: Sort Option sits between Collating Sequence and Locale.
     const ling = ds.sortseq_linguistic orelse false;
     if (ling) try rows.append(arena, .{ "Collating Sequence", "LINGUISTIC" });
+    // an asserted `sortedby=g / nodupkey` (SAS 9.4 M9: Collating Sequence NODUPKEY)
+    if (!ds.sorted_validated) if (ds.sorted_collate) |w| try rows.append(arena, .{ "Collating Sequence", w });
     if (ds.sorted_nodupkey) try rows.append(arena, .{ "Sort Option", "NODUPKEY" });
     if (ds.sorted_noduprec) try rows.append(arena, .{ "Sort Option", "NODUPREC" });
     if (ling) {
