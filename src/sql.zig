@@ -3980,6 +3980,14 @@ fn rowsMatching(arena: std.mem.Allocator, lib: *Library, diags: *diag.Diagnostic
     // column, not bind to missing and silently match nothing/everything. DML
     // has no SELECT items, so any CALCULATED-style alias simply fails as an
     // unknown column (not SAS-legal in DML anyway).
+    const scope_base = g_scope_len;
+    const scope_was_full = g_scope_full;
+    defer {
+        g_scope_len = scope_base;
+        g_scope_full = scope_was_full;
+    }
+    scopePushTable(table, alias);
+    if (!(try scopeSpanOk(diags, wtoks))) return error.ExecError;
     if (!(try validateWhereCols(diags, ds, .{ .table = table, .alias = alias, .where = wtoks }))) return error.ExecError;
     var pdv = Pdv.init(arena);
     var ev: eval.Evaluator = .{ .arena = arena, .pdv = &pdv, .diags = diags, .call_fn = &sqlDispatch, .strict_concat = true };
@@ -4006,6 +4014,90 @@ fn rowsMatching(arena: std.mem.Allocator, lib: *Library, diags: *diag.Diagnostic
         if ((try ev.eval(cond)).whereTruthy()) try kept.append(arena, ri);
     }
     return kept.items;
+}
+
+// BUG-sqlbadqualifier: the table names / correlation names visible to the query
+// being run and every query that encloses it (a subquery may name an outer
+// table). A qualifier outside this set is SAS's "Unresolved reference to
+// table/correlation name". Fixed-size stack: past 128 names the check is off
+// (ponytail: never a false error, only a missed one).
+var g_scope: [128][]const u8 = undefined;
+var g_scope_len: usize = 0;
+var g_scope_full = false;
+
+fn scopePush(name: []const u8) void {
+    if (name.len == 0) return;
+    if (g_scope_len >= g_scope.len) {
+        g_scope_full = true;
+        return;
+    }
+    g_scope[g_scope_len] = name;
+    g_scope_len += 1;
+}
+
+/// Make `table` (as written and unqualified) and `alias` visible as qualifiers.
+fn scopePushTable(table: []const u8, alias: ?[]const u8) void {
+    scopePush(table);
+    scopePush(unqualify(table));
+    if (alias) |a| scopePush(a);
+}
+
+fn scopeKnows(qual: []const u8) bool {
+    if (g_scope_full) return true;
+    for (g_scope[0..g_scope_len]) |n| if (eqi(n, qual)) return true;
+    return false;
+}
+
+fn scopeSpanOk(diags: *diag.Diagnostics, toks: []const Token) diag.Error!bool {
+    var i: usize = 0;
+    while (i < toks.len) : (i += 1) {
+        if (toks[i].tag == .lparen and atKw(toks, i + 1, "select")) { // a nested query checks itself
+            var depth: usize = 0;
+            while (i < toks.len) : (i += 1) {
+                if (toks[i].tag == .lparen) depth += 1 else if (toks[i].tag == .rparen) {
+                    depth -= 1;
+                    if (depth == 0) break;
+                }
+            }
+            continue;
+        }
+        if (toks[i].tag != .name or atTag(toks, i + 1, .lparen)) continue;
+        if (!try scopeNameOk(diags, toks[i].text, toks[i].line)) return false;
+    }
+    return true;
+}
+
+fn scopeNameOk(diags: *diag.Diagnostics, name: []const u8, line: usize) diag.Error!bool {
+    const dot = std.mem.lastIndexOfScalar(u8, name, '.') orelse return true;
+    if (dot == 0 or dot + 1 == name.len) return true;
+    // `dollar8.2` / `z5.` style format names are not qualified columns
+    if (std.mem.indexOfAny(u8, name[dot + 1 ..], "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_") == null) return true;
+    if (scopeKnows(name[0..dot])) return true;
+    try diags.report(.err, line, "PROC SQL: Unresolved reference to table/correlation name {s}.", .{name[0..dot]});
+    return false;
+}
+
+/// Every qualified column reference of a single-table query must name a table or
+/// correlation name in scope (joins have their own check, validateQualified).
+fn validateScopeQualifiers(diags: *diag.Diagnostics, q: Query) diag.Error!bool {
+    for (q.items) |it| {
+        if (it.expr_toks orelse it.case_toks orelse it.agg_arg) |toks| {
+            if (!try scopeSpanOk(diags, toks)) return false;
+        } else if (it.col) |c| {
+            if (!try scopeNameOk(diags, c, 0)) return false;
+        }
+    }
+    if (q.where) |w| if (!try scopeSpanOk(diags, w)) return false;
+    for (q.group_exprs) |g| if (!try scopeSpanOk(diags, g)) return false;
+    if (q.having) |h| if (!try scopeSpanOk(diags, h)) return false;
+    for (q.order) |o| {
+        if (o.expr_toks orelse o.case_toks) |toks| {
+            if (!try scopeSpanOk(diags, toks)) return false;
+        } else if (o.idx == null and o.col.len > 0) {
+            if (!try scopeNameOk(diags, o.col, 0)) return false;
+        }
+    }
+    return true;
 }
 
 fn execQuery(arena: std.mem.Allocator, lib: *Library, diags: *diag.Diagnostics, q_in: Query) diag.Error!?Result {
@@ -4055,6 +4147,15 @@ fn execQuery(arena: std.mem.Allocator, lib: *Library, diags: *diag.Diagnostics, 
         return null;
     } else return tableNotFound(arena, diags, q.table, 0);
 
+    const scope_base = g_scope_len;
+    const scope_was_full = g_scope_full;
+    defer {
+        g_scope_len = scope_base;
+        g_scope_full = scope_was_full;
+    }
+    scopePushTable(q.table, q.alias);
+    for (q.joins) |j| scopePushTable(j.table, j.alias);
+
     const outer_alias = g_from_alias;
     defer g_from_alias = outer_alias;
     g_from_alias = if (q.joins.len == 0) q.alias else null;
@@ -4066,6 +4167,8 @@ fn execQuery(arena: std.mem.Allocator, lib: *Library, diags: *diag.Diagnostics, 
     if (g_opts.feedback) g_feedback = try feedbackEcho(arena, ds, q);
 
     try desugarQueryValues(arena, diags, &q);
+
+    if (q.joins.len == 0 and !(try validateScopeQualifiers(diags, q))) return null;
 
     // SAS rejects a summary function in ORDER BY (BUG-orderbyagg).
     if (q.order_agg) |tk| {
@@ -12197,4 +12300,46 @@ test "DESCRIBE TABLE writes the CREATE TABLE text to the log (GH#95)" {
     var missing = diag.Diagnostics.init(a);
     try runSql(a, &lib, &missing, "proc sql; describe table nothere; quit;");
     try t.expect(std.mem.indexOf(u8, try missing.render(), "File WORK.NOTHERE.DATA does not exist.") != null);
+}
+
+test "BUG-sqlbadqualifier: a qualifier naming no table or correlation name in scope is an ERROR" {
+    // Oracle, real SAS 9.4, one PROC SQL per case: each logs
+    //   ERROR: Unresolved reference to table/correlation name zz.
+    // (SYSERR 1012, SQLRC 8) — SELECT list, WHERE, GROUP BY, HAVING, ORDER BY,
+    // an inline view, a subquery, CREATE TABLE AS, a summary-function argument,
+    // DELETE and UPDATE WHERE. `select a.v from t` (no alias a) is the same error.
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    inline for (.{
+        "select zz.v from t",
+        "select v from t where zz.v=1",
+        "select v, count(*) from t group by zz.v",
+        "select v from t order by zz.v",
+        "select v, count(*) as n from t group by v having zz.v>0",
+        "select zz.v from (select v from t) as q",
+        "select v from t where v in (select zz.v from u)",
+        "create table x as select zz.v from t",
+        "select sum(zz.v) from t",
+        "select a.v from t",
+        "delete from t where zz.v=1",
+        "update t set w=1 where zz.v=1",
+    }) |stmt| {
+        var d = diag.Diagnostics.init(a);
+        var lib = Library.init(a);
+        inline for (.{ "t", "u" }) |nm| {
+            const ds = try a.create(Dataset);
+            ds.* = Dataset.init(a, nm);
+            _ = try ds.addColumn("v", .num);
+            _ = try ds.addColumn("w", .num);
+            try ds.appendRow(&.{ numV(1), numV(2) });
+            try lib.put(nm, ds);
+        }
+        runSql(a, &lib, &d, "proc sql; " ++ stmt ++ "; quit;") catch {};
+        var seen = false;
+        for (d.list.items) |m| {
+            if (m.severity == .err and std.mem.indexOf(u8, m.message, "Unresolved reference to table/correlation name") != null) seen = true;
+        }
+        try t.expect(seen);
+    }
 }
