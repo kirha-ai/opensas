@@ -1,3 +1,19 @@
+WARNING: The data set WORK.D contains a duplicate observation at observation number 3.
+NOTE: At observation 3 the current and previous ID values are:
+      id=2.
+NOTE: Further warnings for duplicate observations in this data set will not be printed.
+WARNING: The data set WORK.D contains a duplicate observation at observation number 3.
+NOTE: At observation 3 the current and previous ID values are:
+      id=2.
+NOTE: Further warnings for duplicate observations in this data set will not be printed.
+WARNING: The data set WORK.D contains a duplicate observation at observation number 3.
+NOTE: At observation 3 the current and previous ID values are:
+      id=2.
+NOTE: Further warnings for duplicate observations in this data set will not be printed.
+WARNING: The data set WORK.D contains a duplicate observation at observation number 3.
+NOTE: At observation 3 the current and previous ID values are:
+      id=2.
+NOTE: Further warnings for duplicate observations in this data set will not be printed.
 WARNING: No observations match on the ID variable values.
 WARNING: No observations match on the ID variable values.
 base_extra 64

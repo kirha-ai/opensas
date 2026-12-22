@@ -204,6 +204,14 @@ R m9 DIF 2 a=1 b=1 x=1
 R m9 PERCENT 2 a=1 b=1 x=5
 R m9 BASE 3 a=2 b=5 x=30
 R m9 COMPARE 3 a=2 b=4 x=30
+WARNING: The data set WORK.BDUP contains a duplicate observation at observation number 2.
+NOTE: At observation 2 the current and previous ID values are:
+      id=1.
+NOTE: Further warnings for duplicate observations in this data set will not be printed.
+WARNING: The data set WORK.CDUP contains a duplicate observation at observation number 3.
+NOTE: At observation 3 the current and previous ID values are:
+      id=2.
+NOTE: Further warnings for duplicate observations in this data set will not be printed.
 S k1 192
 R k1 BASE 1 id=1 x=10
 R k1 COMPARE 1 id=1 x=10
