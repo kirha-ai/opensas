@@ -1861,8 +1861,10 @@ pub fn buildVtable(a: std.mem.Allocator, names: []const []const u8, datasets: []
         try ds.appendRow(&.{
             .{ .str = try upperDup(a, libn) },
             .{ .str = try upperDup(a, memn) },
-            .{ .str = "DATA" },
-            .{ .num = @floatFromInt(d.rowCount()) },
+            // GAP-viewsandouts: a PROC SQL view is MEMTYPE VIEW with a missing
+            // NOBS (SAS 9.4 DICTIONARY.TABLES)
+            .{ .str = if (d.is_view) "VIEW" else "DATA" },
+            if (d.is_view) Value.missing else Value{ .num = @floatFromInt(d.rowCount()) },
             .{ .num = @floatFromInt(d.columns.items.len) },
         });
     }

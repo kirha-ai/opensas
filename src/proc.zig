@@ -8460,13 +8460,13 @@ pub fn runContents(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) di
                 .{ .num = @floatFromInt(inspec.d) },
                 .{ .num = if (is_num) 1 else 0 }, // JUST
                 .{ .num = @floatFromInt(npos[ci]) },
-                .{ .num = @floatFromInt(ds.rows.items.len) }, // NOBS
-                .{ .str = "V9" },
+                if (ds.is_view) Value.missing else Value{ .num = @floatFromInt(ds.rows.items.len) }, // NOBS
+                .{ .str = if (ds.is_view) "SQLVIEW" else "V9" },
                 if (ds.crdate) |d| Value{ .num = d } else Value.missing,
                 if (ds.modate) |d| Value{ .num = d } else Value.missing,
                 .{ .num = 0 }, // DELOBS
                 .{ .str = "NONE" },
-                .{ .str = "DATA" },
+                .{ .str = if (ds.is_view) "VIEW" else "DATA" },
                 .{ .num = 0 }, // IDXCOUNT
                 .{ .str = "---" },
                 .{ .str = "---" },
@@ -8555,7 +8555,11 @@ fn printOneContents(arena: std.mem.Allocator, out: *std.ArrayList(u8), ds: *Data
     // STAT-DATASET-001: a special data set's TYPE= (SAS prints "Data Set Type  CORR";
     // blank for an ordinary set — omitted here like the blank Label line).
     if (ds.ds_type) |ty| try out.appendSlice(arena, try std.fmt.allocPrint(arena, "Data Set Type  {s}\n", .{ty}));
-    try out.appendSlice(arena, try std.fmt.allocPrint(arena, "Observations   {d}\n", .{ds.rows.items.len}));
+    // GAP-viewsandouts: a view has Member Type VIEW and no observation count
+    // (SAS 9.4 prints "Observations ." for it).
+    if (ds.is_view) {
+        try out.appendSlice(arena, "Member Type    VIEW\nObservations   .\n");
+    } else try out.appendSlice(arena, try std.fmt.allocPrint(arena, "Observations   {d}\n", .{ds.rows.items.len}));
     try out.appendSlice(arena, try std.fmt.allocPrint(arena, "Variables      {d}\n\n", .{nvar}));
 
     // display order: creation order under VARNUM, else alphabetic by name (SAS

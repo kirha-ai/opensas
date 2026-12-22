@@ -542,11 +542,17 @@ pub fn dispatch(ev: *eval.Evaluator, name: []const u8, args: []const Value) eval
         // EXIST(member[, type]): type defaults to DATA. opensas can only create
         // DATA sets (CREATE VIEW/CATALOG/... fail loud), so any non-DATA member
         // type cannot exist → 0. EXIST is a boolean check, never errors on type.
+        // GAP-viewsandouts: a PROC SQL view is member type VIEW: EXIST(v) is 0
+        // and EXIST(v,'VIEW') is 1 (SAS 9.4 run).
+        const member = try toStr(ev, args[0]);
+        const is_view = dsfns.isView(member);
         if (args.len == 2) {
             const ty = std.mem.trim(u8, try toStr(ev, args[1]), " ");
+            if (eqi(ty, "view")) return .{ .num = if (is_view) 1 else 0 };
             if (ty.len != 0 and !eqi(ty, "data")) return .{ .num = 0 };
         }
-        return .{ .num = dsfns.exist(try toStr(ev, args[0])) };
+        if (is_view) return .{ .num = 0 };
+        return .{ .num = dsfns.exist(member) };
     }
     if (eqi(name, "pathname")) {
         // PATHNAME(ref[, type]) — SAS 9.4 (BUG-pathnamefileref):

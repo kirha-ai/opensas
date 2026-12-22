@@ -1259,7 +1259,17 @@ fn runStmt(arena: std.mem.Allocator, out: *std.ArrayList(u8), lib: *Library, dia
     }
     if (tkKw(stmt[0], "create")) {
         try runCreate(arena, lib, diags, stmt);
+        if (atKw(stmt, 1, "view")) return 0; // SAS 9.4: &SQLOBS is 0 after CREATE VIEW
         return sqlTargetRows(lib, stmt); // the new table's rows
+    }
+    // GAP-viewsandouts: a view's rows are a query result; changing them would
+    // change nothing that lasts. SAS updates the underlying table for some
+    // views: not implemented, so loud.
+    if (tkKw(stmt[0], "insert") or tkKw(stmt[0], "delete") or tkKw(stmt[0], "update") or tkKw(stmt[0], "alter")) {
+        if (sqlTargetName(stmt)) |tn| if (lib.isView(tn)) {
+            unsupported("PROC SQL: INSERT / UPDATE / DELETE / ALTER through a view is not supported");
+            return 0;
+        };
     }
     if (tkKw(stmt[0], "insert")) {
         const before = sqlTargetRows(lib, stmt);
@@ -1296,6 +1306,13 @@ fn runStmt(arena: std.mem.Allocator, out: *std.ArrayList(u8), lib: *Library, dia
 /// Views, dictionary tables and tables with integrity constraints fail loud: the
 /// text would be incomplete.
 fn runDescribe(arena: std.mem.Allocator, lib: *Library, diags: *diag.Diagnostics, stmt: []const Token) !void {
+    if (atKw(stmt, 1, "view")) {
+        // GAP-viewsandouts: SAS prints the query re-formatted by its own rules
+        // (functions upper-cased, conditions parenthesised, `asc` added): not
+        // reproduced, so loud.
+        unsupported("PROC SQL: DESCRIBE VIEW is not supported");
+        return;
+    }
     if (!atKw(stmt, 1, "table") or atKw(stmt, 2, "constraints")) {
         unsupported("PROC SQL: DESCRIBE is supported for DESCRIBE TABLE only");
         return;
@@ -1313,6 +1330,10 @@ fn runDescribe(arena: std.mem.Allocator, lib: *Library, diags: *diag.Diagnostics
 fn describeTable(arena: std.mem.Allocator, lib: *Library, diags: *diag.Diagnostics, tok: Token) !void {
     const upper = try std.ascii.allocUpperString(arena, tok.text);
     const shown = if (std.mem.indexOfScalar(u8, upper, '.') == null) try std.fmt.allocPrint(arena, "WORK.{s}", .{upper}) else upper;
+    if (lib.isView(tok.text)) {
+        unsupported("PROC SQL: DESCRIBE TABLE of a view is not supported");
+        return;
+    }
     const ds = lib.find(tok.text) orelse {
         if (dictKind(tok.text) != null or isUnsupportedDict(tok.text)) {
             unsupported("PROC SQL: DESCRIBE TABLE of a dictionary table is not supported");
@@ -1533,10 +1554,24 @@ fn runDrop(arena: std.mem.Allocator, lib: *Library, diags: *diag.Diagnostics, st
         const name = stmt[i].text;
         const line = stmt[i].line;
         i += 1;
-        if (is_view)
-            return diags.fail(error.ExecError, line, "PROC SQL: view {s} does not exist", .{name});
+        const up0 = try std.ascii.allocUpperString(arena, name);
+        const q0 = if (std.mem.indexOfScalar(u8, up0, '.') == null) try std.fmt.allocPrint(arena, "WORK.{s}", .{up0}) else up0;
+        if (is_view) {
+            // GAP-viewsandouts (SAS 9.4 runs): a view goes with a NOTE; a name
+            // that is no view (a table included) is two WARNINGs and the list
+            // goes on.
+            if (lib.dropView(name)) {
+                try diags.note(line, "View {s} has been dropped.", .{q0});
+            } else {
+                try diags.warn(line, "File {s}.VIEW does not exist.", .{q0});
+                try diags.warn(line, "View {s} has not been dropped.", .{q0});
+            }
+            if (atTag(stmt, i, .comma)) i += 1 else break;
+            continue;
+        }
         if (lib.readonlyOut(name)) return lib.failReadonly(name);
-        if (!libRemove(arena, lib, name)) {
+        // DROP TABLE of a view leaves the view (SAS: the DATA member does not exist)
+        if (lib.isView(name) or !libRemove(arena, lib, name)) {
             // SAS 9.4 run: a missing table is two WARNINGs, the step goes on and
             // the later names in the list are still dropped (SYSCC 4).
             const up = try std.ascii.allocUpperString(arena, name);
@@ -1597,10 +1632,7 @@ fn touchTarget(lib: *Library, stmt: []const Token) void {
 /// …)` (empty table with a declared schema; char/varchar → char, else numeric).
 fn runCreate(arena: std.mem.Allocator, lib: *Library, diags: *diag.Diagnostics, stmt: []const Token) !void {
     var i: usize = 1;
-    if (atKw(stmt, i, "view")) { // GAP-sqladvanced: fail loud with the RIGHT name
-        unsupported("PROC SQL: CREATE VIEW is not supported yet");
-        return;
-    }
+    if (atKw(stmt, i, "view")) return runCreateView(arena, lib, diags, stmt);
     if (atKw(stmt, i, "table")) i += 1;
     const name = if (atTag(stmt, i, .name)) stmt[i].text else {
         unsupported("PROC SQL: CREATE TABLE without a name");
@@ -1672,6 +1704,94 @@ fn runCreate(arena: std.mem.Allocator, lib: *Library, diags: *diag.Diagnostics, 
         return;
     }
     unsupported("PROC SQL: unsupported CREATE TABLE");
+}
+
+/// GAP-viewsandouts: what a session view remembers. The tokens are copies owned
+/// by the library arena: the statement's own die with its PROC SQL step.
+const ViewDef = struct { toks: []const Token, diags: *diag.Diagnostics };
+
+/// `CREATE VIEW v AS <query>` (SAS 9.4 runs). The query is stored, not run:
+/// SAS defines a view over a table that does not exist and only fails when the
+/// view is read. Every later lookup of `v` runs it again (`viewHook`), so a
+/// view shows the current rows of its tables and `select *` their current
+/// columns.
+/// ponytail: session views in WORK only. A view in another library would have
+/// to be written as a .sas7bvew file to outlive the session, and SAS resolves
+/// its one-level table names against the VIEW's library (`create view p.v as
+/// select * from t` reads P.T): both are refused loudly here. USING is refused
+/// too.
+fn runCreateView(arena: std.mem.Allocator, lib: *Library, diags: *diag.Diagnostics, stmt: []const Token) !void {
+    var i: usize = 2;
+    const name = if (atTag(stmt, i, .name)) stmt[i].text else {
+        unsupported("PROC SQL: CREATE VIEW without a name");
+        return;
+    };
+    i += 1;
+    if (!atKw(stmt, i, "as") or !atKw(stmt, i + 1, "select")) {
+        unsupported("PROC SQL: CREATE VIEW supports only `create view name as select ...`");
+        return;
+    }
+    i += 1;
+    if (std.mem.indexOfScalar(u8, stripWorkPrefix(name), '.') != null) {
+        unsupported("PROC SQL: CREATE VIEW in a library other than WORK is not supported (views live for the session only)");
+        return;
+    }
+    var end = stmt.len;
+    while (end > i and stmt[end - 1].tag == .eof) end -= 1;
+    var depth: usize = 0;
+    for (stmt[i..end]) |tk| {
+        if (tk.tag == .lparen) depth += 1 else if (tk.tag == .rparen and depth > 0) depth -= 1;
+        if (depth == 0 and tkKw(tk, "using")) {
+            unsupported("PROC SQL: CREATE VIEW ... USING is not supported");
+            return;
+        }
+        if (depth == 0 and tkKw(tk, "into")) {
+            unsupported("PROC SQL: CREATE VIEW with an INTO clause is not supported");
+            return;
+        }
+    }
+    const la = lib.arena;
+    const toks = try la.alloc(Token, end - i);
+    for (stmt[i..end], 0..) |tk, k| {
+        toks[k] = tk;
+        toks[k].text = try la.dupe(u8, tk.text);
+    }
+    const def = try la.create(ViewDef);
+    def.* = .{ .toks = toks, .diags = diags };
+    lib.view_hook = &viewHook;
+    try lib.defineView(name, def);
+    const up = try std.ascii.allocUpperString(arena, stripWorkPrefix(name));
+    try diags.note(0, "SQL view WORK.{s} has been defined.", .{up});
+}
+
+/// Run a view's query for `Library.find`. Null when it cannot run; the reason
+/// is already in the log (a missing table is SAS's "File WORK.T.DATA does not
+/// exist."). The module state of the statement that asked is put back: a view
+/// is read in the middle of another query.
+fn viewHook(lib: *Library, name: []const u8, opaque_def: *const anyopaque) ?*Dataset {
+    const def: *const ViewDef = @ptrCast(@alignCast(opaque_def));
+    const diags = lib.diags orelse def.diags;
+    const saved = .{ g_into_err, g_select_rows, g_scope, g_scope_len, g_scope_full, g_from_alias, g_opts, g_feedback };
+    defer {
+        g_into_err = saved[0];
+        g_select_rows = saved[1];
+        g_scope = saved[2];
+        g_scope_len = saved[3];
+        g_scope_full = saved[4];
+        g_from_alias = saved[5];
+        g_opts = saved[6];
+        g_feedback = saved[7];
+    }
+    g_opts = .{};
+    g_from_alias = null;
+    const arena = lib.arena;
+    var res = (execSelect(arena, lib, diags, def.toks) catch return null) orelse return null;
+    dropDuplicateCols(arena, diags, name, &res) catch return null;
+    const ds = arena.create(Dataset) catch return null;
+    ds.* = Dataset.init(arena, name);
+    addResultCols(diags, ds, res.cols) catch return null;
+    for (res.rows) |row| ds.appendRow(row) catch return null;
+    return ds;
 }
 
 /// A table holds one column per name. A query may list a name twice (`*` over
@@ -5359,6 +5479,8 @@ fn tableNotFound(arena: std.mem.Allocator, diags: *diag.Diagnostics, name: []con
     const libref = if (dot) |d| full[0..d] else "WORK";
     if (!dsfns.librefAssigned(libref))
         return diags.fail(error.ExecError, line, "Libref {s} is not assigned.", .{libref});
+    // GAP-viewsandouts: a view that could not be read already said why
+    if (dsfns.isView(name)) return error.ExecError;
     return diags.fail(error.ExecError, line, "File {s}.{s}.DATA does not exist.", .{ libref, if (dot) |d| full[d + 1 ..] else full });
 }
 
@@ -6226,6 +6348,12 @@ fn unsupportedDict(arena: std.mem.Allocator, name: []const u8) void {
 /// symbol table (%let vars, %macro defs), so a vmacro built here would silently
 /// omit most symbols — worse than a visible error for clinical use.
 fn synthDictView(arena: std.mem.Allocator, lib: *Library, name: []const u8) !?*Dataset {
+    // GAP-viewsandouts: a view's columns are those its query returns now. The
+    // names are copied first: a lookup may run a query.
+    const member_names = try arena.dupe([]const u8, lib.names.items);
+    for (member_names) |nm| if (lib.isView(nm)) {
+        _ = lib.find(nm);
+    };
     return switch (dictKind(name).?) {
         .columns => try io.buildVcolumn(arena, lib.names.items, lib.sets.items),
         .tables => try io.buildVtable(arena, lib.names.items, lib.sets.items),
@@ -8732,15 +8860,47 @@ test "unimplemented dictionary tables fail loud NAMING the table (GAP-sqladvance
     try t.expect(std.mem.indexOf(u8, g_test_last_unsup, "not supported") != null);
 }
 
-test "CREATE VIEW fails loud with a clear message (GAP-sqladvanced)" {
+test "CREATE VIEW stores the query and every read runs it again (GAP-viewsandouts)" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const a = arena.allocator();
     var diags = diag.Diagnostics.init(a);
     var lib = Library.init(a);
+    lib.diags = &diags;
+    const base = try a.create(Dataset);
+    base.* = Dataset.init(a, "t");
+    _ = try base.addColumn("x", .num);
+    try base.appendRow(&.{numV(1)});
+    try base.appendRow(&.{numV(5)});
+    try lib.put("t", base);
+    try runSql(a, &lib, &diags, "proc sql; create view v as select x, x*2 as y from t where x>1; quit;");
+    try t.expect(lib.isView("v"));
+    try t.expectEqual(@as(usize, 1), lib.find("v").?.rowCount());
+    // the table changes after the view is defined: the view shows it
+    try base.appendRow(&.{numV(7)});
+    const now = lib.find("v").?;
+    try t.expectEqual(@as(usize, 2), now.rowCount());
+    try t.expectEqual(@as(f64, 14), now.row(1)[1].num);
+    // a view over a view, and a data set cannot take a view's name
+    try runSql(a, &lib, &diags, "proc sql; create view vv as select sum(y) as s from v; quit;");
+    try t.expectEqual(@as(f64, 24), lib.find("vv").?.row(0)[0].num);
+    try t.expect(!diags.hasErrors());
+    try t.expectError(error.ExecError, lib.put("v", base));
+    // DROP VIEW removes it; a view of a missing table is defined and fails when read
+    try runSql(a, &lib, &diags, "proc sql; drop view vv; quit;");
+    try t.expect(lib.find("vv") == null);
+    var d2 = diag.Diagnostics.init(a);
+    lib.diags = &d2;
+    try runSql(a, &lib, &d2, "proc sql; create view w as select * from nothing; quit;");
+    try t.expect(!d2.hasErrors());
+    try t.expect(lib.find("w") == null);
+    try t.expect(std.mem.indexOf(u8, try d2.render(), "SQL View WORK.W could not be processed") != null);
+    // a view in another library, and DESCRIBE VIEW, stay loud
     g_test_last_unsup = "";
-    try runSql(a, &lib, &diags, "proc sql; create view v as select * from nothing; quit;");
-    try t.expectEqualStrings("PROC SQL: CREATE VIEW is not supported yet", g_test_last_unsup);
+    try runSql(a, &lib, &d2, "proc sql; create view p.v as select * from t; quit;");
+    try t.expect(std.mem.indexOf(u8, g_test_last_unsup, "other than WORK") != null);
+    try runSql(a, &lib, &d2, "proc sql; describe view v; quit;");
+    try t.expectEqualStrings("PROC SQL: DESCRIBE VIEW is not supported", g_test_last_unsup);
 }
 
 test "ALTER TABLE ADD <constraint> adds no phantom column (BUG-sqlalteraddconstraint)" {
@@ -11401,10 +11561,12 @@ test "UPDATE SET bad col / SELECT bad col fail loud; DROP TABLE/VIEW implemented
         };
     try t.expect(named5);
 
-    // DROP VIEW → loud ERROR (CREATE VIEW is unsupported, so no view can exist)
+    // DROP VIEW of a name that is no view: two WARNINGs, as for a missing table
+    // (SAS 9.4: "File WORK.V.VIEW does not exist." / "View WORK.V has not been dropped.")
     var d6 = diag.Diagnostics.init(a);
     runSql(a, &lib, &d6, "proc sql; drop view v; quit;") catch {};
-    try t.expect(d6.hasErrors());
+    try t.expect(!d6.hasErrors());
+    try t.expect(std.mem.indexOf(u8, try d6.render(), "View WORK.V has not been dropped.") != null);
 
     // valid UPDATE + SELECT + DROP-of-existing: unchanged, no ERROR
     const ok = try a.create(Dataset);

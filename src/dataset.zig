@@ -57,6 +57,13 @@ pub const Dataset = struct {
     /// file's own times.
     crdate: ?f64 = null,
     modate: ?f64 = null,
+    /// GAP-viewsandouts: this member is a PROC SQL view. The rows are the last
+    /// result of its query; `Library.find` runs the query again at every lookup,
+    /// so they are never the stored state of anything.
+    is_view: bool = false,
+    /// The view's stored query, opaque here (sql.zig owns the type). It rides
+    /// on the member, so a PROC DATASETS rename keeps it.
+    view_def: ?*const anyopaque = null,
 
     pub fn stamp(self: *Dataset) void {
         const now = nowDatetime();

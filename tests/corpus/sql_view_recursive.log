@@ -1,0 +1,6 @@
+NOTE: SQL view WORK.V has been defined.
+NOTE: SQL view WORK.V has been defined.
+ERROR: The current reference to SQL View WORK.V has exceeded PROC SQL's limit of 50 references to a single view in a SQL statement. Please check to make sure that these references are not part of a recursive situation.
+ERROR: SQL View WORK.V could not be processed because at least one of the data sets, or views, referenced directly (or indirectly) by it could not be located, or opened successfully.
+ERROR: PROC PRINT with no dataset
+NOTE: The SAS System stopped processing this step because of errors.

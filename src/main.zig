@@ -3485,6 +3485,16 @@ fn runProc(a: std.mem.Allocator, listing_out: *std.ArrayList(u8), lib: *sas.exec
         // so guard the read-only libref here. OUT= to a distinct member routes
         // through put and is caught there.
         if (sortInPlaceTarget(toks)) |src| if (lib.readonlyOut(src)) return lib.failReadonly(src);
+        // GAP-viewsandouts: a view cannot be sorted in place (SAS 9.4 prints
+        // these two ERRORs and the view is unchanged); sorting its rows here
+        // would be lost at the next read.
+        if (sortInPlaceTarget(toks)) |src| if (lib.isView(src)) {
+            const up = try std.ascii.allocUpperString(a, src);
+            const q = if (std.mem.indexOfScalar(u8, up, '.') == null) try std.fmt.allocPrint(a, "WORK.{s}", .{up}) else up;
+            try diags.report(.err, 0, "Cannot sort in place.", .{});
+            try diags.report(.err, 0, "Unable to create {s}.DATA because {s}.VIEW already exists.", .{ q, q });
+            return error.ExecError;
+        };
         try sas.proc.runSort(pcx, toks);
     } else if (eqi(proc, "print")) {
         try printProc(a, out, lib, diags, toks, if (print_bysubst) g else null, if (listing and !print_bysubst) g else null);

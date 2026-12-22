@@ -199,6 +199,12 @@ const miss = std.math.nan(f64);
 
 /// EXIST(member): 1 if the data set is in the library or on disk under a bound
 /// libref (BUG-existdisk), else 0.
+/// GAP-viewsandouts: true when `name` is a PROC SQL view (its query is not run).
+pub fn isView(name: []const u8) bool {
+    const lib = bound orelse return false;
+    return lib.isView(std.mem.trim(u8, name, " "));
+}
+
 pub fn exist(name: []const u8) f64 {
     if (find(name) != null) return 1;
     return if (diskPath(name) != null) 1 else 0;

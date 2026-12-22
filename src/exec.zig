@@ -178,6 +178,16 @@ pub const Library = struct {
     readonly_refs: []const []const u8 = &.{},
     /// The run's reporter, so `put` can emit the SAS read-only ERROR. Set by main.
     diags: ?*diag.Diagnostics = null,
+    /// GAP-viewsandouts: runs the stored query of a PROC SQL view (a member
+    /// with `is_view`; the definition is opaque here: sql.zig imports this
+    /// file, not the other way round) and returns the fresh result, or null
+    /// after reporting why it could not. Set by sql.zig at CREATE VIEW.
+    view_hook: ?ViewHook = null,
+    /// Views being evaluated right now; SAS 9.4 stops a view that refers to
+    /// itself at 50 references.
+    view_depth: usize = 0,
+
+    pub const ViewHook = *const fn (lib: *Library, name: []const u8, def: *const anyopaque) ?*Dataset;
 
     /// Next DATAn member name (see `datan`).
     pub fn nextDataN(self: *Library) ![]const u8 {
@@ -240,6 +250,15 @@ pub const Library = struct {
     /// INPUTS (legal read access) via `putInput`, which skips the guard.
     pub fn put(self: *Library, name: []const u8, ds: *Dataset) Error!void {
         if (self.readonlyOut(name)) return self.failReadonly(name);
+        // GAP-viewsandouts: a data set cannot replace a view of the same name
+        // (SAS 9.4, DATA step and CREATE TABLE alike).
+        if (self.isView(name)) {
+            if (self.diags) |d| {
+                const q = try qualifiedUpper(self.arena, name);
+                try d.report(.err, 0, "Unable to create {s}.DATA because {s}.VIEW already exists.", .{ q, q });
+            }
+            return error.ExecError;
+        }
         try self.putInput(name, ds);
         // BUG-syslastrefresh: a member was just CREATED or REPLACED — refresh
         // &SYSLAST/&SYSNOBS. This is the one place to do it: every producer
@@ -300,13 +319,89 @@ pub const Library = struct {
 
     pub fn find(self: *Library, name: []const u8) ?*Dataset {
         const s = stripWork(name);
-        if (self.slotOf(s)) |i| return self.sets.items[i];
+        if (self.slotOf(s)) |i| return self.viewRows(i, s);
         // Index miss: genuinely absent, OR an in-place PROC DATASETS rename added a
         // name the index never saw. Fall back to the authoritative scan so a renamed
         // member stays findable (dd_change_delete). SET/JOIN/PROC inputs hit the
         // index, so this scan runs only for the rare absent/renamed lookup.
-        if (self.scanSlot(s)) |i| return self.sets.items[i];
+        if (self.scanSlot(s)) |i| return self.viewRows(i, s);
         return null;
+    }
+
+    /// True when `name` is a PROC SQL view (no query is run).
+    pub fn isView(self: *Library, name: []const u8) bool {
+        const s = stripWork(name);
+        const i = self.slotOf(s) orelse self.scanSlot(s) orelse return false;
+        return self.sets.items[i].is_view;
+    }
+
+    /// GAP-viewsandouts: define (or redefine) the view `name`. A data set of
+    /// that name stays: SAS 9.4 prints the two ERRORs below.
+    pub fn defineView(self: *Library, name: []const u8, def: *const anyopaque) Error!void {
+        const s = stripWork(name);
+        const q = try qualifiedUpper(self.arena, name);
+        if (self.slotOf(s) orelse self.scanSlot(s)) |i| if (!self.sets.items[i].is_view) {
+            if (self.diags) |d| {
+                try d.report(.err, 0, "Unable to create {s}.VIEW because {s}.DATA already exists.", .{ q, q });
+                try d.report(.err, 0, "SQL view was not defined due to errors.", .{});
+            }
+            return error.ExecError;
+        };
+        const ds = try self.arena.create(Dataset);
+        ds.* = Dataset.init(self.arena, try self.arena.dupe(u8, name));
+        ds.is_view = true;
+        ds.view_def = def;
+        try self.putInput(name, ds);
+        try self.setMacroVar("syslast", q);
+    }
+
+    /// Forget the view `name` and its member. False when there is no such view.
+    pub fn dropView(self: *Library, name: []const u8) bool {
+        const s = stripWork(name);
+        const i = self.slotOf(s) orelse self.scanSlot(s) orelse return false;
+        if (!self.sets.items[i].is_view) return false;
+        _ = self.names.orderedRemove(i);
+        _ = self.sets.orderedRemove(i);
+        return true;
+    }
+
+    fn viewLost(self: *Library, q: []const u8) ?*Dataset {
+        if (self.diags) |d| d.report(.err, 0, "SQL View {s} has no stored query to run.", .{q}) catch {};
+        return null;
+    }
+
+    /// The member in slot `i`; a view runs its query first, so the caller reads
+    /// what the query returns NOW (a view over a table that changed shows the
+    /// change, and `select *` picks up a new column). Null when the query
+    /// cannot run: the hook reported why, and the second ERROR is SAS's.
+    fn viewRows(self: *Library, i: usize, s: []const u8) ?*Dataset {
+        const cur = self.sets.items[i];
+        if (!cur.is_view) return cur;
+        const q0 = qualifiedUpper(self.arena, s) catch return null;
+        // a view that cannot be run must not hand back old rows as if current
+        const hook = self.view_hook orelse return self.viewLost(q0);
+        const def = cur.view_def orelse return self.viewLost(q0);
+        const q = q0;
+        if (self.view_depth >= 50) {
+            if (self.diags) |d| d.report(.err, 0, "The current reference to SQL View {s} has exceeded PROC SQL's limit of 50 references to a single view in a SQL statement. Please check to make sure that these references are not part of a recursive situation.", .{q}) catch {};
+            return null;
+        }
+        self.view_depth += 1;
+        const fresh = hook(self, s, def);
+        self.view_depth -= 1;
+        const ds = fresh orelse {
+            if (self.view_depth == 0) if (self.diags) |d|
+                d.report(.err, 0, "SQL View {s} could not be processed because at least one of the data sets, or views, referenced directly (or indirectly) by it could not be located, or opened successfully.", .{q}) catch {};
+            return null;
+        };
+        ds.is_view = true;
+        ds.view_def = def;
+        ds.crdate = cur.crdate;
+        ds.modate = cur.modate;
+        // the query may have moved slots; look the member up again
+        const j = self.slotOf(s) orelse self.scanSlot(s) orelse return ds;
+        if (self.sets.items[j].is_view) self.sets.items[j] = ds;
+        return ds;
     }
 
     /// Verified O(1) index probe against the WORK-stripped name `s`. Reindexes first
