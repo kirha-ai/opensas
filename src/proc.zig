@@ -1060,17 +1060,6 @@ fn isMeansGapStmt(kw: []const u8) bool {
     return eqi(kw, "attrib");
 }
 
-/// Documented PROC MEANS OUTPUT `/` options opensas doesn't implement — the
-/// OUTPUT statement dictionary closes the set (printed pp. 1503-1511,
-/// === pdf 1552…1560 ===): OUT=/AUTONAME/AUTOLABEL are handled, leaving
-/// KEEPLEN, NOINHERIT (WAYS and LEVELS are handled too). Gap arm (rc 2); a
-/// typo stays rc 1.
-fn isMeansOutGapOption(kw: []const u8) bool {
-    inline for (.{ "keeplen", "noinherit" }) |opt|
-        if (eqi(kw, opt)) return true;
-    return false;
-}
-
 fn statHeader(k: StatKind) []const u8 {
     return switch (k) {
         .n => "N",
@@ -1612,6 +1601,8 @@ pub fn runMeans(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) diag.
             var oautolabel = false; // `/ autolabel` — label stats <label or name>_Stat
             var oways = false; // `/ ways` — the _WAY_ column
             var olevels = false; // `/ levels` — the _LEVEL_ column
+            var okeeplen = false; // `/ keeplen` — statistics keep the analysis variable's length
+            var onoinherit = false; // `/ noinherit` — statistics do not inherit label/format/informat
             var ogroups: std.ArrayList(OutGroup) = .empty; // raw specs, resolved after acols
             var oopts: []const Token = &.{}; // `out=NAME(keep=/…)` option tokens
             while (i < toks.len and toks[i].tag != .semicolon) {
@@ -1644,9 +1635,8 @@ pub fn runMeans(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) diag.
                         else if (eqi(toks[i].text, "autolabel")) oautolabel = true //
                         else if (eqi(toks[i].text, "ways")) oways = true //
                         else if (eqi(toks[i].text, "levels")) olevels = true //
-                        else if (isMeansOutGapOption(toks[i].text))
-                            // a documented OUTPUT option we don't honor — gap (rc 2)
-                            return failGap(diags, toks[i].line, "PROC MEANS: OUTPUT / {s} is not yet supported", .{toks[i].text})
+                        else if (eqi(toks[i].text, "keeplen")) okeeplen = true //
+                        else if (eqi(toks[i].text, "noinherit")) onoinherit = true //
                         else return diags.fail(error.ParseError, toks[i].line, "PROC MEANS: OUTPUT / {s} is not yet supported", .{toks[i].text});
                     }
                 } else if (toks[i].tag == .name) {
@@ -1684,7 +1674,7 @@ pub fn runMeans(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) diag.
                     }
                 } else i += 1;
             }
-            try out_stmts.append(arena, .{ .name = oname, .autoname = oautoname, .autolabel = oautolabel, .ways = oways, .levels = olevels, .groups = ogroups, .stats = .empty, .opts = oopts });
+            try out_stmts.append(arena, .{ .name = oname, .autoname = oautoname, .autolabel = oautolabel, .ways = oways, .levels = olevels, .keeplen = okeeplen, .noinherit = onoinherit, .groups = ogroups, .stats = .empty, .opts = oopts });
         } else if (tkKw(toks[i], "types")) {
             // `types () a a*b (a b)*(c d) …;` — the requested _TYPE_ combos
             // (BUG-meanstypes); paren-group crossing expands per the doc
@@ -2084,7 +2074,7 @@ pub fn runMeans(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) diag.
         // (SAS 9.4 run: NWAY with `types g g*h` or `ways 1` keeps every
         // requested _TYPE_).
         const out_nway = nway and !combos_req;
-        const shape: MeansOutShape = .{ .ways = os.ways, .levels = os.levels, .types = if (combos_req) try typeMasks(arena, ccols.items, combos.items) else null };
+        const shape: MeansOutShape = .{ .ways = os.ways, .levels = os.levels, .keeplen = os.keeplen, .noinherit = os.noinherit, .types = if (combos_req) try typeMasks(arena, ccols.items, combos.items) else null };
         if (os.stats.items.len == 0) {
             // No statistic named → SAS emits the default 5 stats in long form,
             // keyed by a _STAT_ char variable (BUG-meansoutnostat).
@@ -3140,7 +3130,7 @@ fn typeMasks(arena: std.mem.Allocator, ccols: []const usize, combos: []const []c
 /// The OUTPUT data set's optional automatic columns and _TYPE_ filter:
 /// `/ WAYS`, `/ LEVELS`, and the _TYPE_ values a TYPES or WAYS statement
 /// requested (null = every _TYPE_).
-const MeansOutShape = struct { ways: bool = false, levels: bool = false, types: ?[]const u64 = null };
+const MeansOutShape = struct { ways: bool = false, levels: bool = false, keeplen: bool = false, noinherit: bool = false, types: ?[]const u64 = null };
 
 const OutGroup = struct { stat: StatKind, suffix: []const u8, evars: []const []const u8, names: []const []const u8, idg: ?*const IdGroupSpec = null };
 
@@ -3154,6 +3144,8 @@ const OutStmt = struct {
     autolabel: bool,
     ways: bool = false, // `/ WAYS` — add _WAY_, the number of CLASS variables in the _TYPE_
     levels: bool = false, // `/ LEVELS` — add _LEVEL_, the group's 1-based index within its _TYPE_
+    keeplen: bool = false, // `/ KEEPLEN` — statistic variables take the analysis variable's length
+    noinherit: bool = false, // `/ NOINHERIT` — statistic variables take no label/format/informat
     groups: std.ArrayList(OutGroup),
     stats: std.ArrayList(OutStat),
     opts: []const Token,
@@ -3632,13 +3624,21 @@ fn buildMeansOutput(arena: std.mem.Allocator, diags: *diag.Diagnostics, lib: *Li
         try meansOutCol(diags, o, oname, os.name, .num);
         const src = ds.columns.items[os.acol];
         const oc = &o.columns.items[o.columns.items.len - 1];
-        oc.label = src.label;
+        // OUTPUT / NOINHERIT (SAS 9.4 run): no label, format or informat from
+        // the analysis variable (AUTOLABEL still labels). / KEEPLEN: the
+        // statistic keeps the variable's byte length (3-7), values truncated.
+        if (!shape.noinherit) oc.label = src.label;
+        if (shape.keeplen and src.type == .num) {
+            if (src.len) |l| if (l >= 3 and l < 8) {
+                oc.len = l;
+            };
+        }
         if (os.label_suffix) |suffix| {
             // AUTOLABEL: the variable's label (else its name), `_`, the statistic
             const text = try std.fmt.allocPrint(arena, "{s}_{s}", .{ src.label orelse src.name, suffix });
             oc.label = text[0..@min(text.len, 256)];
         }
-        if (statKeepsFormat(os.stat)) {
+        if (statKeepsFormat(os.stat) and !shape.noinherit) {
             oc.format = src.format;
             oc.informat = src.informat;
         }
@@ -3736,6 +3736,16 @@ fn buildMeansOutput(arena: std.mem.Allocator, diags: *diag.Diagnostics, lib: *Li
             }
         }
     }
+    // OUTPUT / KEEPLEN: the statistic is stored in the analysis variable's byte
+    // length, so the value is truncated to it (SAS 9.4: mean 2.2 in 4 bytes).
+    if (shape.keeplen) for (o.columns.items, 0..) |col, k| {
+        const l = col.len orelse continue;
+        if (col.type != .num or l < 3 or l >= 8) continue;
+        for (o.rows.items) |row| {
+            const cells = @constCast(row);
+            cells[k] = Pdv.storedValue(cells[k], l);
+        }
+    };
     try lib.put(oname, o);
 }
 
@@ -21070,14 +21080,6 @@ test "D-009: a recognized-but-unsupported PROC construct exits 2, a typo stays 1
         const toks = try lex.tokenize(a, "proc means data=have; var age; zzzq age; run;", &d);
         try t.expectError(error.ParseError, runMeans(.{ .arena = a, .lib = &lib, .diags = &d }, &out, toks));
         try t.expectEqual(@as(u8, 1), diag.exitCode(diag.gapHit(), d.hasErrors()));
-    }
-    { // MEANS OUTPUT `/`: LEVELS is documented (rc 2); `autonam` is a typo (rc 1)
-        diag.resetGap();
-        var d = diag.Diagnostics.init(a);
-        var out: std.ArrayList(u8) = .empty;
-        const toks = try lex.tokenize(a, "proc means data=have; var age; output out=o n= / noinherit; run;", &d);
-        try t.expectError(error.ParseError, runMeans(.{ .arena = a, .lib = &lib, .diags = &d }, &out, toks));
-        try t.expectEqual(@as(u8, 2), diag.exitCode(diag.gapHit(), d.hasErrors()));
     }
     {
         diag.resetGap();
