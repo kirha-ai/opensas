@@ -945,6 +945,9 @@ fn applyOutobs(res: Result) Result {
 /// Run a whole `proc sql; … quit;` step (`toks` starts at the `proc` token).
 pub fn run(arena: std.mem.Allocator, out: *std.ArrayList(u8), lib: *Library, diags: *diag.Diagnostics, titles: *Titles, toks_in: []const Token) diag.Error!void {
     g_opts = .{}; // options are per-step; a RESET statement mutates them within the step
+    const outer_lib = g_cur_lib;
+    g_cur_lib = lib;
+    defer g_cur_lib = outer_lib;
     pruneConstraints(lib); // BUG-sqlconsleak: forget constraints on tables this Library no longer holds
     // Fold `table.column` (name·dot·name) into single name tokens, so qualified
     // references in select/on/where/order read as one identifier.
@@ -1710,6 +1713,11 @@ fn runCreate(arena: std.mem.Allocator, lib: *Library, diags: *diag.Diagnostics, 
 /// by the library arena: the statement's own die with its PROC SQL step.
 const ViewDef = struct { toks: []const Token, diags: *diag.Diagnostics };
 
+/// The library of the PROC SQL step or view query that is running, for
+/// `tableNotFound` (it has no library argument). Null outside both, so a
+/// library that is gone is never consulted.
+var g_cur_lib: ?*Library = null;
+
 /// `CREATE VIEW v AS <query>` (SAS 9.4 runs). The query is stored, not run:
 /// SAS defines a view over a table that does not exist and only fails when the
 /// view is read. Every later lookup of `v` runs it again (`viewHook`), so a
@@ -1784,6 +1792,9 @@ fn viewHook(lib: *Library, name: []const u8, opaque_def: *const anyopaque) ?*Dat
     }
     g_opts = .{};
     g_from_alias = null;
+    const outer_lib = g_cur_lib;
+    g_cur_lib = lib;
+    defer g_cur_lib = outer_lib;
     const arena = lib.arena;
     var res = (execSelect(arena, lib, diags, def.toks) catch return null) orelse return null;
     dropDuplicateCols(arena, diags, name, &res) catch return null;
@@ -5480,7 +5491,7 @@ fn tableNotFound(arena: std.mem.Allocator, diags: *diag.Diagnostics, name: []con
     if (!dsfns.librefAssigned(libref))
         return diags.fail(error.ExecError, line, "Libref {s} is not assigned.", .{libref});
     // GAP-viewsandouts: a view that could not be read already said why
-    if (dsfns.isView(name)) return error.ExecError;
+    if (g_cur_lib) |l| if (l.isView(name)) return error.ExecError;
     return diags.fail(error.ExecError, line, "File {s}.{s}.DATA does not exist.", .{ libref, if (dot) |d| full[d + 1 ..] else full });
 }
 
