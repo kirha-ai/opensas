@@ -14609,7 +14609,7 @@ test "PROC APPEND data set options on DATA= and BASE= (GAP-appenddsoptions)" {
     try t.expectEqual(@as(f64, 20), b.rows.items[2][1].num);
 
     inline for (.{
-        .{ "proc append base=b data=d(keep=x nosuch); run;", "The variable nosuch in the DROP, KEEP, or RENAME list has never been referenced" },
+        .{ "proc append base=b data=d(keep=x nosuch); run;", "Invalid DROP, KEEP, or RENAME option on file WORK.D." },
         .{ "proc append base=b data=d(in=k); run;", "Invalid option name IN." },
         .{ "proc append base=b(rename=(nosuch=q)) data=d; run;", "Variable nosuch is not on file WORK.B." },
         .{ "proc append base=b(drop=y) data=d; run;", "PROC APPEND: variable y is in DATA= but not in BASE= (use FORCE to drop it)" },
