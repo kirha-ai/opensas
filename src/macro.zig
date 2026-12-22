@@ -454,6 +454,8 @@ const State = struct {
     defer_stop: bool = false,
     stop_pending: bool = false,
     mprint: bool = false,
+    /// MERROR (default) | NOMERROR: whether an unresolved `%name` warns.
+    merror: bool = true,
     symbolgen: bool = false,
     mlogic: bool = false,
     /// MREPLACE | NOMREPLACE (Macro Ref ch.20 p.478, default MREPLACE):
@@ -1970,6 +1972,10 @@ fn applyOptionsStmt(st: *State, stmt: []const u8, arms: OptScanArms) Error!void 
                 st.mprint_quote = 0;
                 st.mprint_slash = false;
                 st.mprint_comment = false;
+            } else if (!fam and eqi(w, "merror")) {
+                st.merror = true;
+            } else if (!fam and eqi(w, "nomerror")) {
+                st.merror = false;
             } else if (!fam and eqi(w, "symbolgen")) {
                 st.symbolgen = true;
             } else if (!fam and eqi(w, "nosymbolgen")) {
@@ -2574,7 +2580,7 @@ fn handlePercent(st: *State, src: []const u8, at: usize, out: *std.ArrayList(u8)
     // scanned as usual. In program code the compiler then rejects it (the lexer
     // hands `%word` on as a name). Keyword statements and functions
     // (%put/%if/%str/…) were all handled above.
-    try st.diags.warn(0, "Apparent invocation of macro {s} not resolved.", .{try upperDup(st.a, word)});
+    if (st.merror) try st.diags.warn(0, "Apparent invocation of macro {s} not resolved.", .{try upperDup(st.a, word)});
     try st.unresolved_calls.put(st.a, try lowerDup(st.a, word), {});
     try out.appendSlice(st.a, src[at..j]);
     return j;

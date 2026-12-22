@@ -3680,6 +3680,9 @@ fn buildMeansOutput(arena: std.mem.Allocator, diags: *diag.Diagnostics, lib: *Li
     };
     sortByGroupsByDir(bygroups, bycols, by_desc);
     for (bygroups) |bg| {
+        // An empty input writes NO row (SAS 9.4 run: MEANS/SUMMARY of a 0-obs
+        // data set gives a 0-obs OUT=, no _TYPE_=0 row of missing statistics).
+        if (bg.rows.len == 0) continue;
         if (!has_class) {
             const cells = try arena.alloc(Value, ncol);
             for (bycols, 0..) |ci, k| cells[k] = bg.rep[ci];
@@ -12380,7 +12383,7 @@ pub fn runExport(cx: ProcCtx, toks: []const Token) diag.Error!void {
     const diags = cx.diags;
     var data_name: ?[]const u8 = null;
     var outfile: ?[]const u8 = null;
-    var dbms: []const u8 = "csv";
+    var dbms_opt: ?[]const u8 = null;
     var putnames = true; // SAS default YES: header row written
     var i: usize = 2;
     while (i < toks.len and toks[i].tag != .semicolon) {
@@ -12391,7 +12394,7 @@ pub fn runExport(cx: ProcCtx, toks: []const Token) diag.Error!void {
             outfile = v;
             i += 3;
         } else if (optAny(toks, i, "dbms")) |v| {
-            dbms = v;
+            dbms_opt = v;
             i += 3;
         } else if (optAny(toks, i, "putnames")) |v| {
             putnames = !eqi(v, "no");
@@ -12463,14 +12466,20 @@ pub fn runExport(cx: ProcCtx, toks: []const Token) diag.Error!void {
     // read (procInput passes input=true), which also picks up the global `options
     // obs=/firstobs=` default range for free (BUG-globalobsproc).
     const ds = try procInput(arena, raw, toks, diags);
-    if (!eqi(dbms, "csv")) {
-        unsupported("PROC EXPORT: only DBMS=CSV is supported");
-        return;
-    }
     const path = outfile orelse {
         unsupported("PROC EXPORT: OUTFILE= required");
         return;
     };
+    // Without DBMS= SAS takes the type from the file extension (the IMPORT
+    // table, SAS 9.4 run: .csv CSV, .txt TAB, .xlsx XLSX; any other or no
+    // extension "Unable to determine datasource type"). Writing CSV for every
+    // extension put comma text into a .txt (SAS: tab) or .xlsx file.
+    const dbms = dbms_opt orelse importDbms(path) orelse
+        return diags.fail(error.ExecError, toks[0].line, "Unable to determine datasource type.  Please use the DBMS= option.", .{});
+    if (!eqi(dbms, "csv")) {
+        unsupported("PROC EXPORT: only DBMS=CSV is supported");
+        return;
+    }
     var csv = try io.writeCsvExport(arena, ds); // empty field for numeric missing, not "." (GH#68)
     // PUTNAMES=NO: drop the header row — the writer's first line is always the
     // column names, so slicing past it is byte-identical to not writing it.

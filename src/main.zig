@@ -4435,7 +4435,9 @@ fn runProc(a: std.mem.Allocator, listing_out: *std.ArrayList(u8), lib: *sas.exec
     if (unproduced) |name| return sas.proc.failGap(diags, 0, "ODS OUTPUT {s}= for PROC {s} is not implemented; SAS creates this graph data set", .{ name, try std.ascii.allocUpperString(a, proc) });
     if (unrouted_named and discard.items.len > titles_end)
         return sas.proc.failGap(diags, 0, "ODS SELECT/EXCLUDE of individual output objects is not implemented for PROC {s}; its listing was not printed", .{proc});
-    if (ods_listing.filtered() and out.items.len == titles_end) {
+    // D-031: a PROC PRINT that wrote nothing (0-obs data set) leaves no TITLE or
+    // FOOTNOTE lines either (SAS 9.4 run).
+    if ((ods_listing.filtered() or eqi(proc, "print")) and out.items.len == titles_end) {
         out.shrinkRetainingCapacity(titles_start);
     } else if (listing and !print_bysubst) try g.emitFootnotes(a, out);
 }

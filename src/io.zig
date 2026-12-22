@@ -2558,8 +2558,23 @@ pub fn applyDatasetOptionsObs(a: std.mem.Allocator, ds: *Dataset, opt_toks: []co
         // for `Oxygen=OXYGEN` (SAS 9.4 runs) — while an INPUT `rename=` (and
         // PROC DATASETS RENAME, proc.zig) stores the new spelling.
         if (!input and std.ascii.eqlIgnoreCase(o, n)) continue;
-        ds.columns.items[ci].name = try a.dupe(u8, n);
+        const new_name = try a.dupe(u8, n);
+        // The recorded sort order (PROC SORT OUT=(rename=)) follows the column
+        // (SAS 9.4 run: `Sortedby a2` after rename=(age=a2)).
+        if (ds.sorted_by) |sk| {
+            const nsk = try a.dupe(@TypeOf(sk[0]), sk);
+            for (nsk) |*k| if (std.ascii.eqlIgnoreCase(k.name, ds.columns.items[ci].name)) {
+                k.name = new_name;
+            };
+            ds.sorted_by = nsk;
+        }
+        ds.columns.items[ci].name = new_name;
     }
+    // A sort key that keep=/drop= removed leaves no usable record.
+    if (ds.sorted_by) |sk| for (sk) |k| if (ds.indexOf(k.name) == null) {
+        ds.sorted_by = null;
+        break;
+    };
 }
 
 /// Report every `names` entry that resolves to no column of `ds` — the "never
