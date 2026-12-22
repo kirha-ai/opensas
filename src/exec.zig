@@ -2850,7 +2850,14 @@ pub const Executor = struct {
 
     fn uninitScanStmt(self: *Executor, s: *const ast.Stmt, noted: *std.ArrayList([]const u8)) Error!void {
         switch (s.*) {
-            .assign => |aa| try self.uninitScanExpr(aa.value, noted),
+            .assign => |aa| {
+                try self.uninitScanExpr(aa.value, noted);
+                // BUG-numtocharassign: after the NOTE, a never-seen bare variable
+                // on the RHS takes the target's type (real SAS: `length x $8;
+                // x = zz;` makes zz CHARACTER, so x is blank, not the text of a
+                // numeric missing). Operands of `||` stay numeric (SAS: aa||bb).
+                if (self.pdv.indexOf(aa.target)) |ti| try self.declareUnseenAs(aa.value, self.pdv.vars.items[ti].type);
+            },
             // array element write: the subscript is a read; the target element is
             // an ARRAY-declared member (in the PDV), so only the index counts.
             .array_assign => |aa| {
@@ -3053,6 +3060,18 @@ pub const Executor = struct {
         try noted.append(self.arena, name);
         // SAS preserves the referenced case in this NOTE (line 0 → "NOTE: …").
         self.diags.note(0, "Variable {s} is uninitialized.", .{name}) catch {};
+    }
+
+    /// Declare a bare, never-seen variable as `ty`.
+    fn declareUnseenAs(self: *Executor, e: *const ast.Expr, ty: pdv_mod.VarType) Error!void {
+        switch (e.*) {
+            .variable => |nm| if (self.pdv.indexOf(nm) == null and !eqi(nm, "_n_") and !eqi(nm, "_error_") and specialVarList(nm) == null and !isByFlag(nm)) {
+                _ = try self.pdv.define(nm, ty);
+            },
+            // `length x $8; x = zz;` arrives wrapped by the parser as __assignc(rhs, n)
+            .call => |c| if (eqi(c.name, "__assignc") and c.args.len > 0) try self.declareUnseenAs(&c.args[0], .char),
+            else => {},
+        }
     }
 
     /// Best-effort COMPILE-time type of an expression, for `pdv.declare`. Wrong
