@@ -830,6 +830,9 @@ pub fn dispatch(ev: *eval.Evaluator, name: []const u8, args: []const Value) eval
         // an explicit format from the PDV. A numeric arg still logs the
         // num→char NOTE here (only the CAT family is note-free, BUG-catnote).
         if (args[0] == .num) ev.diags.note(0, "Numeric values have been converted to character values at the places given by: (Line):(Column).", .{}) catch {};
+        // BUG-missingrender: an unformatted numeric renders as BEST12. (12 columns,
+        // right-aligned), missing values included (SAS 9.4: vvalue(.) is 11 blanks + `.`).
+        if (args[0] == .num) return .{ .str = try bestFmt(ev.arena, args[0].num, 12) };
         return .{ .str = try catStr(ev, args[0]) };
     }
     if (eqi(name, "vvaluex")) { // the variable's value rendered with its format (default if none)
@@ -845,7 +848,8 @@ pub fn dispatch(ev: *eval.Evaluator, name: []const u8, args: []const Value) eval
             return .{ .str = try format.apply(ev.arena, v.value, f) };
         }
         if (v.value == .num) ev.diags.note(0, "Numeric values have been converted to character values at the places given by: (Line):(Column).", .{}) catch {}; // BUG-catnote: note lives here, not in catStr
-        return .{ .str = try catStr(ev, v.value) }; // unformatted → compact default
+        if (v.value == .num) return .{ .str = try bestFmt(ev.arena, v.value.num, 12) }; // BUG-missingrender: BEST12., right-aligned
+        return .{ .str = try catStr(ev, v.value) }; // unformatted char → itself
     }
     if (eqi(name, "vformatx")) { // complete format (uppercased, with period), e.g. COMMA8.2
         if (args.len != 1) return badArity(ev, name, "1", args.len);
@@ -6535,7 +6539,7 @@ test "Phase F net-new: spedis/compged/vtypex/vnamex + system fns" {
     try t.expectEqualStrings(" ", (try dispatch(&e, "vtypex", &.{strV("nope")})).str); // absent
 
     // VVALUE: a value rendered with its default format (compact, unformatted).
-    try t.expectEqualStrings("3.14", (try dispatch(&e, "vvalue", &.{numV(3.14)})).str);
+    try t.expectEqualStrings("        3.14", (try dispatch(&e, "vvalue", &.{numV(3.14)})).str); // BEST12., right-aligned (SAS 9.4)
     try t.expectEqualStrings("hello", (try dispatch(&e, "vvalue", &.{strV("hello")})).str);
     try t.expectEqualStrings("0", (try dispatch(&e, "vvalue", &.{numV(0)})).str);
 

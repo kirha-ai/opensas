@@ -2579,8 +2579,10 @@ fn renderOctal(arena: std.mem.Allocator, x: f64, w: usize) Error![]const u8 {
 }
 
 fn renderHexNum(arena: std.mem.Allocator, x: f64, w: usize) Error![]const u8 {
-    // ponytail: HEX16. of a missing value writes blanks; SAS writes its bits.
-    if (std.math.isNan(x) and w < 16) return justRight(arena, missStr(x), w);
+    // BUG-missingrender: a missing value prints its character (`.`, `A`, `_`) right-
+    // aligned at every width, HEX16. included (SAS 9.4 M9: put(.A,hex16.) is 15
+    // blanks + `A`, not the IEEE bits the manual implies).
+    if (std.math.isNan(x)) return justRight(arena, missStr(x), w);
     if (!std.math.isFinite(x)) return renderChar(arena, "", w);
     // HEXw. with w>=16 shows the raw 8-byte IEEE double, big-endian, as 16 hex
     // digits (36.6 → 40424CCCCCCCCCCD) — not the integer magnitude (GH#46).
@@ -4621,6 +4623,7 @@ fn renderSecond(arena: std.mem.Allocator, x: f64, w: usize) Error![]const u8 {
 /// Non-finite → blanks. Negatives render as their two's-complement bit pattern
 /// truncated to the field's `w` bits (SAS: -1 binary16. → sixteen 1s).
 fn renderBinaryNum(arena: std.mem.Allocator, x: f64, w: usize) Error![]const u8 {
+    if (std.math.isNan(x)) return justRight(arena, missStr(x), w); // BUG-missingrender: SAS 9.4 M9 `.`/`A`/`_` right-aligned
     if (!std.math.isFinite(x)) return renderChar(arena, "", w);
     // |x| >= 2^64 overflows the u64 cast → abort (BUG-fmtnumoverflow); clamp to
     // the field-full value (all-1 bits), matching renderHexNum.

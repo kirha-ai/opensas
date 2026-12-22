@@ -1638,7 +1638,7 @@ fn writeCsvImpl(a: std.mem.Allocator, ds: *const Dataset, variant: CsvVariant) d
                     try buf.append(a, '.') // internal libname: missing → "."
                 else if (Value.missingChar(x) != '.') {
                     // NOTE-exportspecialmiss: EXPORT keeps the special-missing
-                    // letter (.A–.Z, ._) — an empty field erased the "missing
+                    // letter (A–Z, _; no leading dot, BUG-missingrender) — an empty field erased the "missing
                     // because A" vs "just missing" distinction. Plain missing
                     // stays empty (BUG-exportmissing). The internal path above
                     // keeps ".": readDelimited can't round-trip a letter back.
@@ -1646,7 +1646,7 @@ fn writeCsvImpl(a: std.mem.Allocator, ds: *const Dataset, variant: CsvVariant) d
                     // renders "         ." via put, but EFI's missing handling
                     // wins — the field stays empty / lettered (BUG-exportmissing
                     // + NOTE-exportspecialmiss keep their verdicts under GH#25).
-                    try buf.appendSlice(a, &[2]u8{ '.', Value.missingChar(x) });
+                    try buf.append(a, Value.missingChar(x)); // BUG-missingrender: SAS writes `A`, not `.A` (real SAS 9.4)
                 },
             }
         }
@@ -4058,7 +4058,7 @@ test "NOTE-exportspecialmiss: EXPORT writes the special-missing letter; plain mi
     try ds.appendRow(&.{.{ .num = 5 }});
 
     const exp = try writeCsvExport(a, &ds);
-    try std.testing.expectEqualStrings("n\n.A\n.Z\n._\n\n5\n", exp);
+    try std.testing.expectEqualStrings("n\nA\nZ\n_\n\n5\n", exp);
     // internal libname CSV unchanged: every missing is "." (round-trip path).
     const internal = try writeCsv(a, &ds);
     try std.testing.expectEqualStrings("n\n.\n.\n.\n.\n5\n", internal);
