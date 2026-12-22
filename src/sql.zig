@@ -3949,7 +3949,7 @@ pub fn desugarPredicates(arena: std.mem.Allocator, diags: *diag.Diagnostics, tok
                 var j = i + 1;
                 const sub = try scanOperand(arena, diags, toks, &j, tok.line, "CONTAINS", true);
                 i = j - 1;
-                try appendAll(arena, &out, &.{ synTok(.lparen, "("), synName("index"), synTok(.lparen, "(") });
+                try appendAll(arena, &out, &.{ synTok(.lparen, "("), synName("__contains"), synTok(.lparen, "(") });
                 try appendAll(arena, &out, L);
                 try out.append(arena, synTok(.comma, ","));
                 try appendAll(arena, &out, sub);

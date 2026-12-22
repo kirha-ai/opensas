@@ -519,6 +519,16 @@ pub const Evaluator = struct {
                 try argv.append(self.arena, try self.evalPadded(arg));
                 continue;
             }
+            // BUG-searchblanks: INDEX / FIND / FINDW / VERIFY see a bare char
+            // variable at its full declared width (`index(s,"t ")` on $6 'cat'
+            // is 3; `verify(w,'abc')` on $10 'abc' is 4), and so does a variable
+            // search argument (SAS does not trim it: needle 't' held in $4 is
+            // 't   '). Literals and computed values keep their own width, so
+            // `index("cat","t ")` stays 0.
+            if (paddedSearchArg(c.name, ai)) {
+                try argv.append(self.arena, try self.evalPadded(arg));
+                continue;
+            }
             try argv.append(self.arena, try self.eval(arg));
         }
         // BUG-indexblank: searching FOR blanks sees the trailing blanks of a
@@ -686,9 +696,16 @@ pub const Evaluator = struct {
         return .{ .str = out };
     }
 
+    /// Argument slots of a search function that read a variable at full width.
+    fn paddedSearchArg(name: []const u8, ai: usize) bool {
+        const eqi = std.ascii.eqlIgnoreCase;
+        if (eqi(name, "index") or eqi(name, "find") or eqi(name, "findw")) return ai <= 1;
+        return eqi(name, "verify");
+    }
+
     /// The argument slot holding what a character search function looks for.
     fn blankSearchArg(name: []const u8) ?usize {
-        const first_after_source = [_][]const u8{ "index", "indexc", "find", "findc", "findw", "count", "countc", "tranwrd", "transtrn" };
+        const first_after_source = [_][]const u8{ "index", "__contains", "indexc", "find", "findc", "findw", "count", "countc", "tranwrd", "transtrn" };
         for (first_after_source) |n| if (std.ascii.eqlIgnoreCase(name, n)) return 1;
         return if (std.ascii.eqlIgnoreCase(name, "translate")) 2 else null;
     }

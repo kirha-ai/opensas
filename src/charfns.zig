@@ -134,7 +134,14 @@ pub fn dispatch(ev: *eval.Evaluator, name: []const u8, args: []const Value) eval
         const s = try toStr(ev, args[0]);
         const target = try toStr(ev, args[1]);
         const repl = try toStr(ev, args[2]);
-        if (target.len == 0) return .{ .str = try ev.arena.dupe(u8, s) };
+        if (target.len == 0) {
+            // BUG-searchblanks: a ZERO-length target (TRIMN("")) is an invalid
+            // argument: NOTE, _ERROR_=1, blank result (real SAS 9.4; a literal
+            // "" is one blank and replaces blanks instead).
+            note(ev, "Invalid argument to function TRANSTRN('{s}','','{s}').", .{ s, repl });
+            ev.setError() catch {};
+            return .{ .str = "" };
+        }
         return .{ .str = try std.mem.replaceOwned(u8, ev.arena, s, target, repl) };
     }
     if (eqi(name, "complev")) { // Levenshtein edit distance (trailing blanks ignored)
@@ -486,6 +493,17 @@ pub fn dispatch(ev: *eval.Evaluator, name: []const u8, args: []const Value) eval
     if (eqi(name, "substr")) return try substr(ev, name, args);
     if (eqi(name, "ksubstr") or eqi(name, "ksubstrb")) return try fns.ksubstr(ev, name, args);
     if (eqi(name, "index")) {
+        // BUG-searchblanks: verbatim, like FIND — `index("cat","t ")` is 0; a
+        // variable operand arrives padded to its declared width (eval.zig
+        // paddedSearchArg), so `index(s,"t ")` on $6 'cat' is 3, as in SAS.
+        if (args.len != 2) return badArity(ev, name, "2", args.len);
+        const s = try toStr(ev, args[0]);
+        const sub = try toStr(ev, args[1]);
+        if (sub.len == 0) return numVal(0);
+        const p = std.mem.indexOf(u8, s, sub);
+        return numVal(@floatFromInt(if (p) |i| i + 1 else 0));
+    }
+    if (eqi(name, "__contains")) {
         if (args.len != 2) return badArity(ev, name, "2", args.len);
         // A blank-only excerpt is searched verbatim: the blanks are the thing
         // looked for, so neither operand is trimmed (`index("ab cd", " ")` = 3).
@@ -986,6 +1004,32 @@ pub fn dispatch(ev: *eval.Evaluator, name: []const u8, args: []const Value) eval
         }
         // ponytail: `e` word numbers are relative to the search window.
         const win = s[start..];
+        // BUG-searchblanks: a word that itself holds delimiters ("ab cd") is
+        // found where the text matches and a delimiter (or the edge) stands on
+        // each side (SAS 9.4: findw('ab cd ef','ab cd') = 1, 'cd e' = 0).
+        var has_delim = false;
+        for (w) |ch| if (spec.set[ch]) {
+            has_delim = true;
+            break;
+        };
+        if (has_delim) {
+            var p: usize = 0;
+            while (p + w.len <= win.len) : (p += 1) {
+                const seg = win[p .. p + w.len];
+                const eq = if (spec.ci) std.ascii.eqlIgnoreCase(seg, w) else std.mem.eql(u8, seg, w);
+                const before = p == 0 or spec.set[win[p - 1]];
+                const after = p + w.len == win.len or spec.set[win[p + w.len]];
+                if (!(eq and before and after)) continue;
+                if (!spec.word_number) return numVal(@floatFromInt(start + p + 1));
+                var wn: usize = 0;
+                var q: usize = 0;
+                while (q <= p) : (q += 1) {
+                    if (!spec.set[win[q]] and (q == 0 or spec.set[win[q - 1]])) wn += 1;
+                }
+                return numVal(@floatFromInt(wn));
+            }
+            return numVal(0);
+        }
         var i: usize = 0;
         var wnum: usize = 0;
         while (i < win.len) {
