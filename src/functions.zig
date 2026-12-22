@@ -1435,6 +1435,7 @@ pub fn classMod(m: u8) ?CharClass {
 /// SAS 9.4: an invalid modifier letter in COUNT/COUNTC/FINDC/COMPRESS/SCAN/COUNTW/
 /// FINDW is a WARNING (one per bad letter) and is ignored; the call still runs.
 pub fn warnBadModifier(ev: *eval.Evaluator, name: []const u8, m: u8) void {
+    if (ev.o_replay) return; // a call site frozen by `o`: SAS warned once
     var buf: [16]u8 = undefined;
     ev.diags.warn(0, "In a call to the {s} function or routine, the modifier \"{c}\" not valid.", .{
         std.ascii.upperString(&buf, name[0..@min(name.len, buf.len)]), std.ascii.toUpper(m),
@@ -1457,7 +1458,8 @@ pub const WordSpec = struct {
 /// letters: class adders extend the set, k inverts it (only the listed/kept
 /// chars are NON-delimiters), i case-folds, t trims string+list, m keeps empty
 /// words, q protects quoted substrings, b reads backward, r strips the word
-/// (not COUNTW), o is a semantic no-op here. A letter the function does not have
+/// (not COUNTW), o keeps list and modifiers from the first call (eval.zig
+/// freezeOnce). A letter the function does not have
 /// draws SAS's WARNING and is ignored.
 pub fn wordSpec(ev: *eval.Evaluator, name: []const u8, list: []const u8, mods: []const u8) eval.Error!?WordSpec {
     var spec: WordSpec = .{ .set = undefined };
@@ -1481,10 +1483,12 @@ pub fn wordSpec(ev: *eval.Evaluator, name: []const u8, list: []const u8, mods: [
             'm' => spec.keep_empty = true,
             'q' => spec.quotes = true,
             'b' => spec.backward = true,
-            'o', ' ' => {}, // o: process-once hint, no effect here; blanks ignored
+            'o', ' ' => {}, // o: kept from the first call (eval.zig freezeOnce); blanks ignored
             else => {
                 if (l == 'e' and findw) {
                     spec.word_number = true;
+                } else if (l == 'v' and findw) {
+                    k = true; // SAS 9.4: FINDW takes V as K (SCAN and COUNTW warn)
                 } else if (l == 'r' and !eqi(name, "countw")) {
                     spec.strip = true;
                 } else {
@@ -1496,14 +1500,16 @@ pub fn wordSpec(ev: *eval.Evaluator, name: []const u8, list: []const u8, mods: [
     const lst = if (spec.trim) std.mem.trimEnd(u8, list, " ") else list;
     var set = [_]bool{false} ** 256;
     for (lst) |c| set[c] = true;
-    for (classes[0..ncls]) |cc| for (0..256) |c| {
-        if (matchesClass(@intCast(c), cc)) set[c] = true;
-    };
+    // i folds the LISTED characters only, never a class a modifier adds (SAS
+    // 9.4: scan('aBcbd',2,'B','iu') is `c`, the lowercase letters stay words).
     if (spec.ci) for (0..128) |c| {
         if (set[c]) {
             set[std.ascii.toUpper(@intCast(c))] = true;
             set[std.ascii.toLower(@intCast(c))] = true;
         }
+    };
+    for (classes[0..ncls]) |cc| for (0..256) |c| {
+        if (matchesClass(@intCast(c), cc)) set[c] = true;
     };
     if (k) for (&set) |*b| {
         b.* = !b.*;
@@ -1696,11 +1702,19 @@ pub fn tranwrd(ev: *eval.Evaluator, name: []const u8, args: []const Value) eval.
 /// machinery COUNTC/SCAN use). Unknown letters ERROR loudly (D-002).
 pub fn compress(ev: *eval.Evaluator, name: []const u8, args: []const Value) eval.Error!Value {
     if (args.len < 1 or args.len > 3) return badArity(ev, name, "1 to 3", args.len);
-    const src = try toStr(ev, args[0]);
+    var src = try toStr(ev, args[0]);
+    // t trims the trailing blanks of the source and of the character list (SAS
+    // 9.4: compress('ab  c ',' ','t') is `ab  c`, the list is empty by then).
+    var trim = false;
+    if (args.len == 3) for (try toStr(ev, args[2])) |mm| {
+        if (mm == 't' or mm == 'T') trim = true;
+    };
+    if (trim) src = std.mem.trimEnd(u8, src, " ");
 
     var inset = [_]bool{false} ** 256;
     if (args.len >= 2) {
-        for (try toStr(ev, args[1])) |c| inset[c] = true;
+        const chars = try toStr(ev, args[1]);
+        for (if (trim) std.mem.trimEnd(u8, chars, " ") else chars) |c| inset[c] = true;
     } else {
         inset[' '] = true; // no chars arg → remove blanks
     }
@@ -1708,23 +1722,33 @@ pub fn compress(ev: *eval.Evaluator, name: []const u8, args: []const Value) eval
     var keep = false;
     if (args.len == 3) {
         var ci = false;
+        var classes: [32]CharClass = undefined;
+        var ncls: usize = 0;
         for (try toStr(ev, args[2])) |mm| {
             if (classMod(mm)) |cc| {
-                addClass(&inset, cc);
+                if (ncls < classes.len) {
+                    classes[ncls] = cc;
+                    ncls += 1;
+                }
                 continue;
             }
             switch (std.ascii.toLower(mm)) {
                 'k' => keep = true,
                 'i' => ci = true,
-                'o', ' ' => {}, // o: process-once hint, no effect here; blanks ignored
+                // o: the list and modifiers are kept from the first call (eval.zig
+                // freezeOnce); t: handled above; blanks ignored
+                'o', 't', ' ' => {},
                 else => warnBadModifier(ev, name, mm), // SAS 9.4: WARNING, ignored
 
             }
         }
+        // i folds the LISTED characters only, not a class a modifier adds (SAS
+        // 9.4: compress('aBcbd1','B','iu') is `acd1`).
         if (ci) for (0..128) |c| if (inset[c]) {
             inset[std.ascii.toUpper(@intCast(c))] = true;
             inset[std.ascii.toLower(@intCast(c))] = true;
         };
+        for (classes[0..ncls]) |cc| addClass(&inset, cc);
     }
 
     const out = try ev.arena.alloc(u8, src.len);

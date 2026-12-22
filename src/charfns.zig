@@ -766,7 +766,9 @@ pub fn dispatch(ev: *eval.Evaluator, name: []const u8, args: []const Value) eval
             for (mods) |m| switch (std.ascii.toLower(m)) {
                 'i' => ci = true,
                 't' => trim = true,
-                'o', ' ' => {}, // o: process-once hint, no effect here; blanks ignored
+                // o: SAS 9.4 takes it without a warning and still reads both
+                // arguments at every call (COUNT has no list to keep); blanks ignored
+                'o', ' ' => {},
                 else => fns.warnBadModifier(ev, name, m), // SAS 9.4: WARNING, ignored
             };
         }
@@ -811,8 +813,10 @@ pub fn dispatch(ev: *eval.Evaluator, name: []const u8, args: []const Value) eval
                 } else switch (std.ascii.toLower(m)) {
                     'i' => ci = true,
                     't' => trim = true,
-                    'v', 'k' => invert = true, // count chars NOT in the set (SAS uses k, like FINDC)
-                    'o', ' ' => {}, // o: process-once hint, no effect here; blanks ignored
+                    // v counts chars NOT in the set. K is FINDC's letter: COUNTC
+                    // warns about it and ignores it (SAS 9.4).
+                    'v' => invert = true,
+                    'o', ' ' => {}, // o: kept from the first call (eval.zig freezeOnce); blanks ignored
                     else => fns.warnBadModifier(ev, name, m), // SAS 9.4: WARNING, ignored
                 }
             }
@@ -894,8 +898,8 @@ pub fn dispatch(ev: *eval.Evaluator, name: []const u8, args: []const Value) eval
                     'i' => ci = true,
                     't' => trim = true,
                     'b' => backward = true,
-                    'k' => complement = true, // find a char NOT in the set (BUG-findckmod)
-                    'o', ' ' => {}, // o: process-once hint, no effect here; blanks ignored
+                    'k', 'v' => complement = true, // find a char NOT in the set (BUG-findckmod); V is the same
+                    'o', ' ' => {}, // o: kept from the first call (eval.zig freezeOnce); blanks ignored
                     else => fns.warnBadModifier(ev, name, m), // SAS 9.4: WARNING, ignored
                 }
             },
@@ -961,17 +965,16 @@ pub fn dispatch(ev: *eval.Evaluator, name: []const u8, args: []const Value) eval
         var list: []const u8 = word_delims;
         var mods: []const u8 = "";
         var start: usize = 0; // 0-based offset of the search window
-        var back_from: ?usize = null; // backward search: the window is s[0..back_from]
         var neg_start = false; // a negative startpos reads backward
         var nstr: usize = 0;
-        var pos_start: usize = 0; // |startpos| when one was given
+        var pos_raw: usize = 0; // |startpos| when one was given
         for (args[2..]) |arg| switch (arg) {
             .num => |x| {
                 // SAS 9.4: a missing startpos gives a missing result.
                 if (isMiss(x)) return Value.missing;
                 const p = toInt(x) orelse return numVal(0); // huge → beyond the string
                 neg_start = p < 0;
-                pos_start = @min(@as(usize, @intCast(@abs(p))), s.len);
+                pos_raw = @intCast(@abs(p));
                 start = if (p <= 1) 0 else @min(@as(usize, @intCast(p - 1)), s.len);
             },
             .str => |v| {
@@ -994,85 +997,95 @@ pub fn dispatch(ev: *eval.Evaluator, name: []const u8, args: []const Value) eval
             while (hi > lo and spec.set[w[hi - 1]]) hi -= 1;
             w = w[lo..hi];
         }
-        // b, or a negative startpos, reads backward from |startpos| (default: the
-        // end); a word must END at or before that position.
+        if (w.len == 0) return numVal(0);
+        // b, or a negative startpos, reads backward: a word must END at or before
+        // |startpos| (default, and startpos 0: the end). With b, a positive
+        // startpos beyond the string finds nothing; a negative one beyond it
+        // starts at the end (SAS 9.4).
         const backward = spec.backward or neg_start;
-        if (backward) back_from = if (neg_start or (spec.backward and pos_start > 0)) pos_start else s.len;
-        if (w.len == 0 or (!backward and start >= s.len)) return numVal(0);
-        const needs_tokens = backward or spec.quotes or spec.keep_empty;
-        // A blank-only word is no token: it is found where it stands with a
-        // delimiter (or the string's edge) on each side. Under `e` it has no
-        // word number.
-        if (std.mem.trimEnd(u8, w, " ").len == 0) {
-            if (backward) return findwBackwardGap(ev, name);
-            if (spec.word_number) return numVal(0);
-            var p = start;
-            while (p + w.len <= s.len) : (p += 1) {
-                const before = p == 0 or spec.set[s[p - 1]];
-                const after = p + w.len == s.len or spec.set[s[p + w.len]];
-                if (before and after and std.mem.eql(u8, s[p .. p + w.len], w)) return numVal(@floatFromInt(p + 1));
-            }
-            return numVal(0);
+        var limit: usize = s.len; // backward: the window is s[0..limit]
+        if (backward and pos_raw != 0) {
+            if (!neg_start and pos_raw > s.len) return numVal(0);
+            limit = @min(pos_raw, s.len);
         }
-        // ponytail: `e` word numbers are relative to the search window.
-        const win = s[start..];
-        // BUG-searchblanks: a word that itself holds delimiters ("ab cd") is
-        // found where the text matches and a delimiter (or the edge) stands on
-        // each side (SAS 9.4: findw('ab cd ef','ab cd') = 1, 'cd e' = 0).
-        var has_delim = false;
-        for (w) |ch| if (spec.set[ch]) {
-            has_delim = true;
-            break;
+        if (!backward and start >= s.len) return numVal(0);
+        // Is s[i] a delimiter? Under q the quote state runs through the window in
+        // the search direction (wordTokens); outside the window it is plain set
+        // membership. A word is bounded by a delimiter or an edge of the STRING,
+        // never by the window: findw('abc def','bc',' ',2) is 0.
+        const cut = try ev.arena.alloc(bool, s.len);
+        for (s, 0..) |ch, i| cut[i] = spec.set[ch];
+        if (spec.quotes) {
+            const lo = if (backward) 0 else start;
+            const hi = if (backward) limit else s.len;
+            var open: u8 = 0;
+            for (0..hi - lo) |n| {
+                const i = if (backward) hi - 1 - n else lo + n;
+                const ch = s[i];
+                if (ch == '"' or ch == '\'') {
+                    if (open == 0) open = ch else if (open == ch) open = 0;
+                    cut[i] = false;
+                } else if (open != 0) cut[i] = false;
+            }
+        }
+        const Ctx = struct {
+            s: []const u8,
+            w: []const u8,
+            cut: []const bool,
+            ci: bool,
+            /// `w` stands at offset `p`, with a delimiter or a string edge on each side.
+            fn at(c: @This(), p: usize) bool {
+                if (p + c.w.len > c.s.len) return false;
+                const seg = c.s[p .. p + c.w.len];
+                if (!(if (c.ci) std.ascii.eqlIgnoreCase(seg, c.w) else std.mem.eql(u8, seg, c.w))) return false;
+                return (p == 0 or c.cut[p - 1]) and (p + c.w.len == c.s.len or c.cut[p + c.w.len]);
+            }
         };
-        if (has_delim) {
-            if (backward) return findwBackwardGap(ev, name);
-            var p: usize = 0;
-            while (p + w.len <= win.len) : (p += 1) {
-                const seg = win[p .. p + w.len];
-                const eq = if (spec.ci) std.ascii.eqlIgnoreCase(seg, w) else std.mem.eql(u8, seg, w);
-                const before = p == 0 or spec.set[win[p - 1]];
-                const after = p + w.len == win.len or spec.set[win[p + w.len]];
-                if (!(eq and before and after)) continue;
-                if (!spec.word_number) return numVal(@floatFromInt(start + p + 1));
-                var wn: usize = 0;
-                var q: usize = 0;
-                while (q <= p) : (q += 1) {
-                    if (!spec.set[win[q]] and (q == 0 or spec.set[win[q - 1]])) wn += 1;
-                }
-                return numVal(@floatFromInt(wn));
+        const ctx: Ctx = .{ .s = s, .w = w, .cut = cut, .ci = spec.ci };
+        if (!spec.word_number) {
+            // The position: the word may hold delimiters or be blank (FINDW's
+            // definition of a word, unlike SCAN's), it only has to be bounded.
+            if (backward) {
+                if (w.len > limit) return numVal(0);
+                var p = limit - w.len + 1;
+                while (p > 0) : (p -= 1) if (ctx.at(p - 1)) return numVal(@floatFromInt(p));
+            } else {
+                var p = start;
+                while (p + w.len <= s.len) : (p += 1) if (ctx.at(p)) return numVal(@floatFromInt(p + 1));
             }
             return numVal(0);
         }
-        if (needs_tokens) {
-            // Token path for b / negative startpos / q / m: a word is a token of the
-            // window (backward: s[0..back_from], quotes read right to left); `e`
-            // counts tokens from the left, from the right when backward, and empty
-            // fields count under m.
-            const tw = if (backward) s[0..back_from.?] else win;
-            const toks = try wordTokens(ev.arena, tw, &spec, backward);
-            var k: usize = 0;
-            while (k < toks.items.len) : (k += 1) {
-                const idx = if (backward) toks.items.len - 1 - k else k;
-                const tok = toks.items[idx];
-                const hit = if (spec.ci) std.ascii.eqlIgnoreCase(tok, w) else std.mem.eql(u8, tok, w);
-                if (!hit) continue;
-                if (spec.word_number) return numVal(@floatFromInt(k + 1));
-                const off = @intFromPtr(tok.ptr) - @intFromPtr(tw.ptr);
-                return numVal(@floatFromInt((if (backward) 0 else start) + off + 1));
+        // e: the number of complete words scanned up to the one found. Words are
+        // SCAN's (no delimiter inside; under m every delimiter bounds a field); a
+        // word cut by the window edge is neither counted nor a candidate. The
+        // searched word is tried where a scanned word starts (backward: where one
+        // ends), so a word of delimiters only has no number.
+        const lo: usize = if (backward) 0 else start;
+        const hi: usize = if (backward) limit else s.len;
+        var bounds: std.ArrayList([2]usize) = .empty; // [start, end) of each word
+        if (spec.keep_empty) {
+            var a = lo;
+            for (lo..hi) |i| if (cut[i]) {
+                try bounds.append(ev.arena, .{ a, i });
+                a = i + 1;
+            };
+            try bounds.append(ev.arena, .{ a, hi });
+        } else {
+            var i = lo;
+            while (i < hi) {
+                while (i < hi and cut[i]) i += 1;
+                const a = i;
+                while (i < hi and !cut[i]) i += 1;
+                if (i > a) try bounds.append(ev.arena, .{ a, i });
             }
-            return numVal(0);
         }
-        var i: usize = 0;
-        var wnum: usize = 0;
-        while (i < win.len) {
-            while (i < win.len and spec.set[win[i]]) i += 1;
-            const ws = i;
-            while (i < win.len and !spec.set[win[i]]) i += 1;
-            if (i == ws) break;
-            wnum += 1;
-            const tok = win[ws..i];
-            const hit = if (spec.ci) std.ascii.eqlIgnoreCase(tok, w) else std.mem.eql(u8, tok, w);
-            if (hit) return numVal(@floatFromInt(if (spec.word_number) wnum else start + ws + 1));
+        var words = bounds.items;
+        if (words.len > 0 and !backward and lo > 0 and !cut[lo - 1] and words[0][0] == lo) words = words[1..];
+        if (words.len > 0 and backward and hi < s.len and !cut[hi] and words[words.len - 1][1] == hi) words = words[0 .. words.len - 1];
+        for (0..words.len) |k| {
+            const b = words[if (backward) words.len - 1 - k else k];
+            const p = if (backward) (if (b[1] >= w.len) b[1] - w.len else continue) else b[0];
+            if (ctx.at(p)) return numVal(@floatFromInt(k + 1));
         }
         return numVal(0);
     }
@@ -1313,14 +1326,6 @@ fn near(actual: f64, expected: f64) !void {
 
 fn constant1(e: *eval.Evaluator, cn: []const u8) !Value {
     return (try dispatch(e, "constant", &.{.{ .str = cn }})) orelse error.NotMine;
-}
-
-/// FINDW read backward with a word that holds delimiters (or is blank): not
-/// implemented, so it fails LOUD rather than searching forward.
-fn findwBackwardGap(ev: *eval.Evaluator, name: []const u8) Value {
-    diag.markGap();
-    ev.diags.report(.err, 0, "{s}() backward search (b modifier or negative start) with a word that contains delimiters is not supported yet", .{name}) catch {};
-    return Value.missing;
 }
 
 test "GAP-constmissing: CONSTANT's documented names + EXACTINT nbytes (doc p.555-559)" {

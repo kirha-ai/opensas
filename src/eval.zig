@@ -83,6 +83,16 @@ pub const Evaluator = struct {
     /// SAS compiles a literal PRXPARSE once per call site, then returns that
     /// site's ID on later rows. Separate sites and variable patterns get new IDs.
     prx_literal_ids: std.AutoHashMapUnmanaged(*const ast.Expr, u32) = .empty,
+    /// GAP-findwmore: the `o` modifier of FINDC / COUNTC / FINDW / SCAN / COUNTW /
+    /// COMPRESS. SAS 9.4 processes the character-list and modifier arguments of
+    /// such a call ONCE: from the first call that carries `o`, that call site
+    /// keeps both for the rest of the step, whatever the arguments hold later
+    /// (measured: `do c='c','a'; r=findc('xaybzc',c,'o'); end;` is 6 and 6). The
+    /// frozen argument values, by argument index, keyed by call site.
+    o_frozen: std.AutoHashMapUnmanaged(*const ast.Expr, []const ?[]const u8) = .empty,
+    /// True while a frozen call site replays its modifiers: SAS warned about an
+    /// invalid letter once, when it processed them.
+    o_replay: bool = false,
     /// BUG-declaredobjnamevalue: the names this DATA step declared as COMPONENT
     /// OBJECTS (`declare hash h;` / `declare hiter hi;` / `h = _new_ hash();`).
     /// Component Objects Ref printed p.12: "The DECLARE statement tells the
@@ -554,6 +564,10 @@ pub const Evaluator = struct {
             }
         };
         if (self.call_fn) |f| {
+            const replay = if (argv.items.len == c.args.len) try self.freezeOnce(site, c.name, argv.items) else false;
+            const saved_replay = self.o_replay;
+            self.o_replay = replay;
+            defer self.o_replay = saved_replay;
             const result = try f(self, c.name, argv.items);
             if (literal_prxparse and result == .num and !result.isMissing())
                 try self.prx_literal_ids.put(self.stateArena(), site, @intFromFloat(result.num));
@@ -716,6 +730,57 @@ pub const Evaluator = struct {
         if (eqi(name, "index") or eqi(name, "find") or eqi(name, "findw") or eqi(name, "indexc") or
             eqi(name, "findc") or eqi(name, "count") or eqi(name, "countc")) return ai <= 1;
         return eqi(name, "verify") or eqi(name, "cat");
+    }
+
+    /// The `o` modifier (see `o_frozen`). `argv` is the evaluated argument list of
+    /// the call at `site`: a frozen site gets its character-list and modifier
+    /// arguments replaced by the kept ones (returns true); a call whose modifiers
+    /// hold `o` freezes them. COUNT takes `o` too but has nothing to keep: its
+    /// arguments are read again at every call (measured on SAS 9.4).
+    fn freezeOnce(self: *Evaluator, site: *const ast.Expr, name: []const u8, argv: []Value) Error!bool {
+        const eqi = std.ascii.eqlIgnoreCase;
+        // (first frozen slot, modifier slot); FINDC and FINDW take a start
+        // position among the optional arguments, so their modifier slot is found
+        // by type below.
+        const Slots = struct { first: usize, mods: ?usize };
+        const slots: Slots = if (eqi(name, "countc") or eqi(name, "countw") or eqi(name, "compress"))
+            .{ .first = 1, .mods = 2 }
+        else if (eqi(name, "scan"))
+            .{ .first = 2, .mods = 3 }
+        else if (eqi(name, "findc"))
+            .{ .first = 1, .mods = null }
+        else if (eqi(name, "findw"))
+            .{ .first = 2, .mods = null }
+        else
+            return false;
+        if (argv.len <= slots.first) return false;
+        if (self.o_frozen.get(site)) |kept| {
+            for (kept, 0..) |k, i| if (k) |text| {
+                if (i < argv.len and argv[i] == .str) argv[i] = .{ .str = text };
+            };
+            return true;
+        }
+        var mods: ?[]const u8 = null;
+        if (slots.mods) |mi| {
+            if (mi < argv.len and argv[mi] == .str) mods = argv[mi].str;
+        } else if (eqi(name, "findc")) {
+            for (argv[2..]) |a| if (a == .str and std.mem.indexOfAny(u8, a.str, "oO") != null) {
+                mods = a.str;
+            };
+        } else {
+            // FINDW: the second character argument after the word.
+            var nstr: usize = 0;
+            for (argv[2..]) |a| if (a == .str) {
+                nstr += 1;
+                if (nstr == 2) mods = a.str;
+            };
+        }
+        if (mods == null or std.mem.indexOfAny(u8, mods.?, "oO") == null) return false;
+        const sa = self.stateArena();
+        const kept = try sa.alloc(?[]const u8, argv.len);
+        for (argv, 0..) |a, i| kept[i] = if (i >= slots.first and a == .str) try sa.dupe(u8, a.str) else null;
+        try self.o_frozen.put(sa, site, kept);
+        return false;
     }
 
     /// The argument slot holding what a character search function looks for.
