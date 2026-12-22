@@ -1719,11 +1719,22 @@ fn publishSurvivalPlot(cx: proc.ProcCtx, capture: *@import("../ods.zig").Capture
     }
     const digits: usize = @intCast(std.fmt.count("{d}", .{@as(u64, @intFromFloat(widest))}));
     const count_format = if (weighted) try std.fmt.allocPrint(a, "{d}.1", .{digits + 2}) else try std.fmt.allocPrint(a, "{d}.", .{digits});
+    const dup_time = std.ascii.eqlIgnoreCase(time.name, "Time");
     var t = try ods_table.Builder.init(a, ds, s.by_cols, sel.by_row);
     t.ds.label = if (stratified) "Product-Limit Survival Curves" else "Product-Limit Survival Curve";
     if (!stratified) try t.num("STRATUM", null);
-    try t.num("Time", null);
-    t.ds.setLabel("Time", time.label orelse time.name);
+    if (std.ascii.eqlIgnoreCase(time.name, "Time")) {
+        // A time variable named like the Time column (SAS runs): both the
+        // variable (name as written, its own label) and Time2 (label, else
+        // the name) are written.
+        try t.num(time.name, null);
+        if (time.label) |l| t.ds.setLabel(time.name, l);
+        try t.num("Time2", null);
+        t.ds.setLabel("Time2", time.label orelse time.name);
+    } else {
+        try t.num("Time", null);
+        t.ds.setLabel("Time", time.label orelse time.name);
+    }
     try t.num("Survival", null);
     t.ds.setLabel("Survival", "Survival Probability");
     try t.num("AtRisk", count_format);
@@ -1765,7 +1776,7 @@ fn publishSurvivalPlot(cx: proc.ProcCtx, capture: *@import("../ods.zig").Capture
         std.mem.sort(f64, times.items, {}, std.sort.asc(f64));
         const head: []const Value = if (stratified) &.{.{ .str = label }} else &.{};
         const num = Value{ .num = @floatFromInt(level + 1) };
-        try survivalRow(a, &t, stratified, 0, .{ .num = 1 }, total, 0, missing, head, num);
+        try survivalRow(a, &t, stratified, dup_time, 0, .{ .num = 1 }, total, 0, missing, head, num);
         var current: f64 = 1;
         for (times.items, 0..) |time_value, n| {
             var at_risk: f64 = 0;
@@ -1782,17 +1793,18 @@ fn publishSurvivalPlot(cx: proc.ProcCtx, capture: *@import("../ods.zig").Capture
             if (events > 0) {
                 current = st.survival[std.mem.indexOfScalar(f64, st.event_times, time_value).?];
                 if (last and censored > 0) return gap(cx, 0, "ODS OUTPUT SurvivalPlot= with events and censoring at the last time is not verified", .{});
-                try survivalRow(a, &t, stratified, time_value, .{ .num = current }, at_risk, events, missing, head, num);
+                try survivalRow(a, &t, stratified, dup_time, time_value, .{ .num = current }, at_risk, events, missing, head, num);
             }
-            if (censored > 0) try survivalRow(a, &t, stratified, time_value, if (last) .{ .num = current } else missing, at_risk, 0, .{ .num = current }, head, num);
+            if (censored > 0) try survivalRow(a, &t, stratified, dup_time, time_value, if (last) .{ .num = current } else missing, at_risk, 0, .{ .num = current }, head, num);
         }
     }
     try capture.publish(a, cx.diags, "SurvivalPlot", &t.ds);
 }
 
-fn survivalRow(a: A, t: *ods_table.Builder, stratified: bool, time: f64, surv: Value, at_risk: f64, events: f64, censored: Value, head: []const Value, num: Value) !void {
+fn survivalRow(a: A, t: *ods_table.Builder, stratified: bool, dup_time: bool, time: f64, surv: Value, at_risk: f64, events: f64, censored: Value, head: []const Value, num: Value) !void {
     var cells: std.ArrayList(Value) = .empty;
     if (!stratified) try cells.append(a, .{ .num = 1 });
+    if (dup_time) try cells.append(a, .{ .num = time });
     try cells.appendSlice(a, &.{ .{ .num = time }, surv, .{ .num = at_risk }, .{ .num = events }, censored });
     try cells.appendSlice(a, head);
     try cells.append(a, num);
