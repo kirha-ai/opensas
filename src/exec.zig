@@ -2638,7 +2638,11 @@ pub const Executor = struct {
             .variable => |nm| {
                 const vr = self.pdv.vars.items[self.pdv.indexOf(nm) orelse return null];
                 if (vr.type != .char) return null;
-                return if (vr.len > 0) vr.len else self.inputItemLen(nm);
+                if (vr.len > 0) return vr.len;
+                // BUG-pdvpadlen: a computed variable's own inferred length carries on
+                // (`m = a;` with `a = substr(v,2,5)` is $8 like a).
+                if (vr.desc_len > 0) return vr.desc_len;
+                return self.inputItemLen(nm);
             },
             .binary => |b| {
                 if (b.op != .concat) return null;
@@ -2750,8 +2754,20 @@ pub const Executor = struct {
                     // textual assignment counts (SAS's first-reference rule): a
                     // computed earlier RHS keeps its own (unmodelled) width.
                     const src = a.value.variable;
-                    if (!self.pdv.stampCopyLen(a.target, src, w.fmtWidth(src)))
+                    if (!self.pdv.stampCopyLen(a.target, src, w.fmtWidth(src))) {
+                        // BUG-pdvpadlen: a copy of a COMPUTED char variable (`a =
+                        // substr(v,2,5); m = a;`) inherits its inferred descriptor length.
+                        if (self.pdv.indexOf(src)) |si| {
+                            const sv = self.pdv.vars.items[si];
+                            if (sv.type == .char and sv.len == 0 and sv.desc_len > 0 and
+                                !TextualWalk.has(w.mentioned.items, a.target))
+                            {
+                                try self.desc_lens.append(self.arena, .{ .name = a.target, .len = sv.desc_len });
+                                self.pdv.stampDescLen(a.target, sv.desc_len);
+                            }
+                        }
                         try self.copy_firsts.append(self.arena, .{ .old = a.target, .new = src });
+                    }
                 } else if (a.value.* == .array_ref and !eqi(a.target, "_infile_") and
                     !TextualWalk.has(w.assigned.items, a.target) and !TextualWalk.has(w.mentioned.items, a.target))
                 {

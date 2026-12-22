@@ -400,6 +400,10 @@ pub const Evaluator = struct {
             if (self.pdv.indexOf(c.args[0].variable)) |i| {
                 const v = self.pdv.vars.items[i];
                 if (v.type == .char and v.len > 0) return .{ .num = @floatFromInt(v.len) };
+                // BUG-pdvpadlen: a computed char variable (`a = substr(v,2,5);`) has
+                // no PDV len but the compiler-inferred descriptor length; its value
+                // is blank-padded to that length in SAS, so LENGTHC reports it.
+                if (v.type == .char and v.desc_len > 0) return .{ .num = @floatFromInt(v.desc_len) };
             }
         }
         // `of x:` evaluated AS the call (a CALL statement's args are evaluated
@@ -503,7 +507,7 @@ pub const Evaluator = struct {
             if (prx_subject) |si| if (ai == si and arg.* == .variable) {
                 if (self.pdv.indexOf(arg.variable)) |vi| {
                     const vr = self.pdv.vars.items[vi];
-                    if (vr.type == .char and vr.len > 0) {
+                    if (vr.type == .char and padWidth(vr) > 0) {
                         try argv.append(self.arena, .{ .str = try self.concatStr(arg, try self.eval(arg)) });
                         continue;
                     }
@@ -689,8 +693,9 @@ pub const Evaluator = struct {
         };
         const i = self.pdv.indexOf(name) orelse return v;
         const vr = self.pdv.vars.items[i];
-        if (vr.type != .char or vr.len == 0 or s.len >= vr.len) return v;
-        const out = try self.arena.alloc(u8, vr.len);
+        const w = padWidth(vr);
+        if (vr.type != .char or w == 0 or s.len >= w) return v;
+        const out = try self.arena.alloc(u8, w);
         @memcpy(out[0..s.len], s);
         @memset(out[s.len..], ' ');
         return .{ .str = out };
@@ -715,8 +720,9 @@ pub const Evaluator = struct {
         if (e.* != .variable) return s;
         const i = self.pdv.indexOf(e.variable) orelse return s;
         const vr = self.pdv.vars.items[i];
-        if (vr.type != .char or vr.len == 0 or s.len >= vr.len) return s;
-        const out = try self.arena.alloc(u8, vr.len);
+        const w = padWidth(vr);
+        if (vr.type != .char or w == 0 or s.len >= w) return s;
+        const out = try self.arena.alloc(u8, w);
         @memcpy(out[0..s.len], s);
         @memset(out[s.len..], ' ');
         return out;
@@ -744,6 +750,14 @@ pub const Evaluator = struct {
         self.diags.report(.note, 0, fmt, args) catch {};
     }
 };
+
+/// BUG-pdvpadlen: the width SAS blank-pads a char variable to when a function
+/// or `||` reads it: the declared LENGTH, else the compiler-inferred descriptor
+/// length of a computed assignment (`a = substr(v,2,5)` is $8 and reads as 8
+/// bytes). 0 = unknown width, value read as stored.
+fn padWidth(vr: anytype) usize {
+    return if (vr.len > 0) vr.len else vr.desc_len;
+}
 
 fn boolVal(b: bool) Value {
     return .{ .num = if (b) 1 else 0 };
