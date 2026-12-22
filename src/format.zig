@@ -2642,6 +2642,17 @@ fn stars(arena: std.mem.Allocator, w: usize) Error![]const u8 {
 /// PERCENT8.2 is `   .    ` and even PERCENT8. is `     .  `; NEGPAREN keeps
 /// one. Without decimals (and tail 0) the value is right-justified, as are
 /// BEST, E, date and time formats.
+/// missingAtPoint, but when the decimals leave no room for the point (d + tail + 1 > w)
+/// the character goes to `fallback` instead of the right edge (SAS 9.4 M9: percent32.31
+/// puts it 3 columns from the right, negparen32.31 in column 1).
+fn missingAtPointClamped(arena: std.mem.Allocator, c: u8, w: usize, d: usize, tail: usize, fallback: usize) Error![]const u8 {
+    if (w == 0 or d + tail + 1 <= w) return missingAtPoint(arena, c, w, d, tail);
+    const field = try arena.alloc(u8, w);
+    @memset(field, ' ');
+    field[@min(fallback, w - 1)] = c;
+    return field;
+}
+
 fn missingAtPoint(arena: std.mem.Allocator, c: u8, w: usize, d: usize, tail: usize) Error![]const u8 {
     if ((d == 0 and tail == 0) or d + tail + 1 > w) return justRight(arena, try arena.dupe(u8, &[_]u8{c}), w);
     const field = try arena.alloc(u8, w);
@@ -2998,7 +3009,7 @@ fn buildEBody(arena: std.mem.Allocator, ax: f64, exp_in: i32, exp_digits: usize,
 /// right before the number and blanks both paren slots (SAS 9.4:
 /// `percentn.` of -0.25 is ` -25% `, `percentn5.` `-25% `).
 fn renderPercentN(arena: std.mem.Allocator, x: f64, w: usize, d_in: usize, minus: bool) Error![]const u8 {
-    if (std.math.isNan(x)) return missingAtPoint(arena, missChar(x), w, d_in, 2);
+    if (std.math.isNan(x)) return missingAtPointClamped(arena, missChar(x), w, d_in, 2, w -| 3);
     const scaled = x * 100.0;
     const neg = scaled < 0;
     if (w == 0) {
@@ -3057,9 +3068,15 @@ fn renderSsn(arena: std.mem.Allocator, x: f64, spec_text: []const u8, w: usize) 
 /// (.) as a decimal separator" always, and the NLPCT entry's own example shows
 /// nlpcti output identical under en_US and German_Germany (`-1,234.57%`).
 /// ×100 like PERCENTw.d, but a MINUS sign for negatives (not parens), trailing
-/// `%`, LEFT-justified (Alignment: Left). Default w 6, d 0 (GAP-fmtwrite-unimpl).
+/// `%`, RIGHT-justified (the manual says Left; SAS 9.4 M9 right-aligns,
+/// GAP-fmtdecimalsmore). Default w 6, d 0 (GAP-fmtwrite-unimpl).
 fn renderNlpcti(arena: std.mem.Allocator, x: f64, w: usize, d_in: usize) Error![]const u8 {
-    if (std.math.isNan(x)) return justLeft(arena, missStr(x), w);
+    // A missing value sits at the decimal point, two columns (`%` and a blank) from
+    // the right; with no room for the decimals SAS 9.4 writes a blank field.
+    if (std.math.isNan(x)) {
+        if (w > 0 and @as(usize, @min(d_in, 31)) + 3 > w) return justRight(arena, "", w);
+        return missingAtPoint(arena, missChar(x), w, @min(d_in, 31), 2);
+    }
     const scaled = x * 100.0;
     const neg = scaled < 0;
     const sign: []const u8 = if (neg) "-" else "";
@@ -3070,14 +3087,14 @@ fn renderNlpcti(arena: std.mem.Allocator, x: f64, w: usize, d_in: usize) Error![
     var d: usize = @min(d_in, 31);
     if (try buildFixed(arena, @abs(scaled), d, true, false)) |num| {
         const body = try std.fmt.allocPrint(arena, "{s}{s}%", .{ sign, num });
-        if (w == 0 or body.len <= w) return justLeft(arena, body, w);
+        if (w == 0 or body.len <= w) return justRight(arena, body, w);
     }
     while (true) : (d -= 1) {
         if (try buildFixed(arena, @abs(scaled), d, false, false)) |num| {
             const body = try std.fmt.allocPrint(arena, "{s}{s}%", .{ sign, num });
-            if (w == 0 or body.len <= w) return justLeft(arena, body, w);
+            if (w == 0 or body.len <= w) return justRight(arena, body, w);
             if (std.mem.startsWith(u8, num, "0.") and body.len == w + 1) // the `0` before the point goes first
-                return justLeft(arena, try std.fmt.allocPrint(arena, "{s}{s}%", .{ sign, num[1..] }), w);
+                return justRight(arena, try std.fmt.allocPrint(arena, "{s}{s}%", .{ sign, num[1..] }), w);
         } else break; // too big for the integer path → BEST / asterisks below
         if (d == 0) break;
     }
@@ -3085,7 +3102,7 @@ fn renderNlpcti(arena: std.mem.Allocator, x: f64, w: usize, d_in: usize) Error![
         const best = try bestNumW(arena, @abs(scaled), w - 1 - @intFromBool(neg));
         const bt = std.mem.trim(u8, best, " ");
         const body = try std.fmt.allocPrint(arena, "{s}{s}%", .{ sign, bt });
-        if (body.len <= w) return justLeft(arena, body, w);
+        if (body.len <= w) return justRight(arena, body, w);
     }
     return stars(arena, w);
 }
@@ -3099,7 +3116,18 @@ fn renderNlpcti(arena: std.mem.Allocator, x: f64, w: usize, d_in: usize) Error![
 /// negative or positive" — so the body always ends in one blank (`-2% `; the
 /// Range floor 4 is exactly `-2% `). Default w 6, d 0 (GAP-fmtwrite-unimpl).
 fn renderNlpctn(arena: std.mem.Allocator, x: f64, w: usize, d_in: usize) Error![]const u8 {
-    if (std.math.isNan(x)) return justRight(arena, missStr(x), w);
+    // A missing value sits at the decimal point, two columns from the right; with
+    // no room for the decimals it sits three columns from the right (SAS 9.4 M9).
+    if (std.math.isNan(x)) {
+        const dd: usize = @min(d_in, 31);
+        if (w >= 3) {
+            const field = try arena.alloc(u8, w);
+            @memset(field, ' ');
+            field[if (dd + 3 <= w) w - dd - 3 else w - 3] = missChar(x);
+            return field;
+        }
+        return justRight(arena, missStr(x), w);
+    }
     const scaled = x * 100.0;
     const neg = scaled < 0;
     // SAS 9.4 M9 (GAP-fmtdecimalsmore, measured): the field always reserves the
@@ -3387,7 +3415,7 @@ fn dBody(arena: std.mem.Allocator, x: f64, w: usize, p: usize, u: usize, neg: us
 fn renderNegParen(arena: std.mem.Allocator, x: f64, w: usize, d_in: usize) Error![]const u8 {
     // GAP-missingalign: NEGPAREN10.2 is `      .   ` in SAS (one column kept
     // for the parenthesis), and NEGPAREN8. `      . `.
-    if (std.math.isNan(x)) return missingAtPoint(arena, missChar(x), w, d_in, 1);
+    if (std.math.isNan(x)) return missingAtPointClamped(arena, missChar(x), w, d_in, 1, 0);
     // When the parenthesized form of the magnitude does not fit `w`, SAS 9.4
     // writes COMMAw.d instead, for either sign (`negparen6.` of -1234.5 is
     // `-1,235` and of 1234.5678 ` 1,235`; `negparen9.2` of -1234.5 is
@@ -5243,7 +5271,7 @@ test "Ew. scientific format + BEST rounding-overflow residual (BUG-eformat)" {
     try expectFmt("00000001", .{ .num = 1.5 }, "hex.");
     try expectFmt("FFFFFFFF", .{ .num = -1 }, "hex.");
     try expectFmt("         .", Value.missing, "e10."); // missing → "." right-justified
-    try expectFmt("1.23E+03", .{ .num = 1234 }, "e8.2"); // explicit Ew.d honours d
+    try expectFmt(" 1.2E+03", .{ .num = 1234 }, "e8.2"); // SAS 9.4 ignores the d of Ew.d: the mantissa fills the width (put(1234.5678,e12.3) is 1.23457E+03)
 
     // BEST: a non-integer rounding up to a 13-digit power of 10 must switch to
     // E-notation, not overflow to 13 chars (BESTFMT-edge residual).
@@ -6847,35 +6875,36 @@ test "GAP-fmtwrite-unimpl: NENGOw. writes Japanese era dates (p.257)" {
 test "GAP-fmtwrite-unimpl: EUROw.d/EUROXw.d write the euro symbol (pp.215/218)" {
     // The doc example value 1254.71, all four widths of both logs.
     try expectFmt(" E1,254.71", .{ .num = 1254.71 }, "euro10.2");
-    try expectFmt("1,255", .{ .num = 1254.71 }, "euro5.");
+    try expectFmt("E1255", .{ .num = 1254.71 }, "euro5."); // SAS 9.4: E without grouping, not 1,255
     try expectFmt("E1,254.71", .{ .num = 1254.71 }, "euro9.2");
     try expectFmt("     E1,254.710", .{ .num = 1254.71 }, "euro15.3");
     try expectFmt(" E1.254,71", .{ .num = 1254.71 }, "eurox10.2");
-    try expectFmt("1.255", .{ .num = 1254.71 }, "eurox5.");
+    try expectFmt("E1255", .{ .num = 1254.71 }, "eurox5.");
     try expectFmt("E1.254,71", .{ .num = 1254.71 }, "eurox9.2");
     try expectFmt("     E1.254,710", .{ .num = 1254.71 }, "eurox15.3");
-    // The w=6 default-length logs (p.217, p.220): the ladder drops the SYMBOL
-    // before the grouping (`55,555`, not `E55555`), then BESTw — whose
-    // separators are NOT swapped under EUROX (`7.78E6`).
+    // The w=6 default-length logs (p.217, p.220), as SAS 9.4 M9 writes them: the
+    // grouping goes before the symbol (`E55555`; the manual's `55,555` is not what
+    // runs), then plain w.d, then BESTw — whose separators are NOT swapped under
+    // EUROX (`7.78E6`).
     try expectFmt("E4,444", .{ .num = 4444 }, "euro.");
-    try expectFmt("55,555", .{ .num = 55555 }, "euro.");
+    try expectFmt("E55555", .{ .num = 55555 }, "euro.");
     try expectFmt("666666", .{ .num = 666666 }, "euro.");
     try expectFmt("7.78E6", .{ .num = 7777777 }, "euro.");
     try expectFmt("8.89E7", .{ .num = 88888888 }, "euro.");
     try expectFmt("E4.444", .{ .num = 4444 }, "eurox.");
-    try expectFmt("55.555", .{ .num = 55555 }, "eurox.");
+    try expectFmt("E55555", .{ .num = 55555 }, "eurox.");
     try expectFmt("7.78E6", .{ .num = 7777777 }, "eurox.");
     // Missing → dot right-justified (Alignment: Right), like DOLLAR.
     try expectFmt("     .", .{ .num = std.math.nan(f64) }, "euro.");
 }
 
 test "GAP-fmtwrite-unimpl: NLPCTIw.d/NLPCTNw.d locale-invariant percents (pp.417/418)" {
-    // NLPCTI: minus sign, comma/period ALWAYS, left-justified — the NLPCT
+    // NLPCTI: minus sign, comma/period ALWAYS, right-justified (SAS 9.4 M9) — the NLPCT
     // entry's example shows this exact value identical under en_US and
     // German_Germany (`-1,234.57%`).
-    try expectFmt("-1,234.57%                      ", .{ .num = -12.3456789 }, "nlpcti32.2");
-    try expectFmt("7.5%    ", .{ .num = 0.075 }, "nlpcti8.1");
-    try expectFmt("8%    ", .{ .num = 0.075 }, "nlpcti."); // default w6 d0, left
+    try expectFmt("                      -1,234.57%", .{ .num = -12.3456789 }, "nlpcti32.2");
+    try expectFmt("    7.5%", .{ .num = 0.075 }, "nlpcti8.1");
+    try expectFmt("    8%", .{ .num = 0.075 }, "nlpcti."); // default w6 d0; right-justified in SAS 9.4 M9 (the manual says left)
     // NLPCTN: minus sign, no separators, documented trailing blank (p.418 Tip).
     try expectFmt("  -2% ", .{ .num = -0.02 }, "nlpctn6."); // the doc example
     try expectFmt("   7.5% ", .{ .num = 0.075 }, "nlpctn8.1");
