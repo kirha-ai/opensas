@@ -13489,6 +13489,17 @@ fn parseNestedSpec(arena: std.mem.Allocator, diags: *diag.Diagnostics, toks: []c
         try buf.append(arena, '$');
         i += 1;
     }
+    if (i < toks.len and toks[i].tag == .number and buf.items.len == 0) {
+        // bare `w.d` (`[8.2]`): the plain numeric format, SAS 9.4 accepts it
+        // (BUG-wdlargedecimals). The lexer yields `8.2` as one number token.
+        try buf.appendSlice(arena, toks[i].text);
+        i += 1;
+        if (!atTag(toks, i, .rbrace))
+            return diags.fail(error.ParseError, def_line, "PROC FORMAT: malformed nested-format label — expected [fmtname<w.d>]", .{});
+        i += 1;
+        ip.* = i;
+        return buf.items;
+    }
     if (i >= toks.len or toks[i].tag != .name)
         return diags.fail(error.ParseError, def_line, "PROC FORMAT: nested-format label [..] requires a format name", .{});
     try buf.appendSlice(arena, toks[i].text);
