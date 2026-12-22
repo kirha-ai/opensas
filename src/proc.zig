@@ -5697,6 +5697,51 @@ fn rptLayout(arena: std.mem.Allocator, in: RptLayoutIn) !?RptLayout {
     // header lines per shown column
     const labs = try arena.alloc([]const []const u8, k_n);
     for (in.show, 0..) |j, k| labs[k] = try rptHeaderLines(arena, in.headers[j], width[k], in.split);
+    // The printed lines of each spanning header. A text longer than the
+    // columns it spans (SAS 9.4 M9, 13 runs):
+    //   - over ONE column it is word-wrapped to the column width like a column
+    //     header (a `-text-` fill pattern is then plain text);
+    //   - over several columns it is cut at their width,
+    //   - unless the span ends at the last column: then it prints whole,
+    //     from the span's first column, past the report's right edge.
+    const SpanGeo = struct { f: usize = 0, last: usize = 0, lo: usize = 0, w: usize = 0, lines: []const []const u8 = &.{}, wrapped: bool = false };
+    const geo = try arena.alloc(SpanGeo, in.spans.len);
+    var grid_w = total;
+    for (in.spans, 0..) |sp, s_i| {
+        geo[s_i] = .{};
+        var first: ?usize = null;
+        var last: usize = 0;
+        for (sp.lo..sp.hi) |j| {
+            if (j > max_j) continue;
+            const k = kof[j] orelse continue;
+            if (first == null) first = k;
+            last = k;
+        }
+        const f = first orelse continue; // no shown column: not printed
+        const lo = start[f];
+        const w = start[last] + width[last] - lo;
+        var lines: std.ArrayList([]const u8) = .empty;
+        var wrapped = false;
+        for (sp.texts.items) |txt| {
+            if (txt.len <= w) {
+                try lines.append(arena, txt);
+            } else if (f == last) {
+                wrapped = true;
+                try lines.appendSlice(arena, try rptHeaderLines(arena, txt, w, in.split));
+            } else if (last + 1 == k_n) {
+                // ponytail: how the wider header moves a CENTER report, and a
+                // fill pattern that long, were not measured — loud
+                const patterned = txt.len >= 2 and txt[0] == txt[txt.len - 1] and std.mem.indexOfScalar(u8, "-=_.*+", txt[0]) != null;
+                if (in.center or patterned or lo + txt.len > ls) {
+                    unsupported("PROC REPORT: a spanning header longer than the columns it spans (with CENTER, a fill pattern, or past the line size)");
+                    return null;
+                }
+                grid_w = @max(grid_w, lo + txt.len);
+                try lines.append(arena, txt);
+            } else try lines.append(arena, txt[0..w]);
+        }
+        geo[s_i] = .{ .f = f, .last = last, .lo = lo, .w = w, .lines = lines.items, .wrapped = wrapped };
+    }
     // height of a span: its text lines over the tallest of its direct members
     const sp_h = try arena.alloc(usize, in.spans.len);
     const sp_inner = try arena.alloc(usize, in.spans.len); // tallest member
@@ -5715,7 +5760,7 @@ fn rptLayout(arena: std.mem.Allocator, in: RptLayoutIn) !?RptLayout {
             m = @max(m, sp_h[ci]);
         };
         sp_inner[si] = m;
-        sp_h[si] = if (spanShown(in.spans[si], kof)) sp.texts.items.len + m else 0;
+        sp_h[si] = if (spanShown(in.spans[si], kof)) geo[si].lines.len + m else 0;
     }
     var h: usize = 0;
     for (in.show, 0..) |j, k| if (innermostSpan(in.spans, j) == null) {
@@ -5726,7 +5771,7 @@ fn rptLayout(arena: std.mem.Allocator, in: RptLayoutIn) !?RptLayout {
     };
     const grid = try arena.alloc([]u8, h);
     for (grid) |*g| {
-        g.* = try arena.alloc(u8, total);
+        g.* = try arena.alloc(u8, grid_w);
         @memset(g.*, ' ');
     }
     for (labs, 0..) |lines, k| for (lines, 0..) |ln, r| {
@@ -5735,29 +5780,21 @@ fn rptLayout(arena: std.mem.Allocator, in: RptLayoutIn) !?RptLayout {
         const at = if (isn[k]) start[k] + width[k] - lt.len else start[k];
         @memcpy(grid[row][at .. at + lt.len], lt);
     };
-    for (in.spans, 0..) |sp, s_i| {
+    for (in.spans, 0..) |_, s_i| {
         if (sp_h[s_i] == 0) continue;
-        var first: ?usize = null;
-        var last: usize = 0;
-        for (sp.lo..sp.hi) |j| {
-            if (j > max_j) continue;
-            const k = kof[j] orelse continue;
-            if (first == null) first = k;
-            last = k;
-        }
-        const f = first.?;
-        const lo = start[f];
-        const w = start[last] + width[last] - lo;
-        const top = h - sp_inner[s_i] - sp.texts.items.len;
-        for (sp.texts.items) |txt| if (txt.len > w) {
-            // SAS cuts such a text in some reports and prints it whole in others
-            // (SAS 9.4 runs); the rule is not known — fail loud
-            unsupported("PROC REPORT: a spanning header longer than the columns it spans");
-            return null;
-        };
-        for (sp.texts.items, 0..) |txt, r| {
+        const gs = geo[s_i];
+        const f = gs.f;
+        const last = gs.last;
+        const lo = gs.lo;
+        const w = gs.w;
+        const top = h - sp_inner[s_i] - gs.lines.len;
+        for (gs.lines, 0..) |txt, r| {
             const row = grid[top + r];
-            const fill: ?u8 = if (txt.len >= 2 and txt[0] == txt[txt.len - 1] and std.mem.indexOfScalar(u8, "-=_.*+", txt[0]) != null) txt[0] else null;
+            if (txt.len > w) { // whole, past the right edge (span ends at the last column)
+                @memcpy(row[lo .. lo + txt.len], txt);
+                continue;
+            }
+            const fill: ?u8 = if (!gs.wrapped and txt.len >= 2 and txt[0] == txt[txt.len - 1] and std.mem.indexOfScalar(u8, "-=_.*+", txt[0]) != null) txt[0] else null;
             const body_t = if (fill != null) txt[1 .. txt.len - 1] else txt;
             const st = body_t[0..@min(body_t.len, w)];
             const off = if (fill != null or f != last) (w - st.len) / 2 else if (isn[f]) w - st.len else 0;
@@ -19595,8 +19632,8 @@ test "proc report: BREAK/RBREAK and proc options fail loud, nothing emitted (FEA
         // a data set option group on DATA= is accepted, the layout option after it is not
         "proc report data=d(obs=1) nowd panels=2; column a; run;",
         "proc report nowd ps=40 data=d(where=(a=1)); column a; run;",
-        // a spanning header longer than its columns: SAS's rule is not known
-        "proc report data=d nowd; column ('A much longer spanning header' a); run;",
+        // a spanning header past the report's right edge under CENTER: not measured
+        "proc report data=d nowd center; column ('A much longer spanning header' a a=b); run;",
     }) |src| {
         g_test_last_unsup = "";
         var out: std.ArrayList(u8) = .empty;
