@@ -989,7 +989,14 @@ pub fn dispatch(ev: *eval.Evaluator, name: []const u8, args: []const Value) eval
     // A `?`/`??`-modified call arrives desugared (parser_expr parseCall) and is
     // resolved to base+level by inputNameAndLevel.
     if (inputNameAndLevel(name)) |in| {
-        if (args.len != 2) return badArity(ev, in.base, "2", args.len);
+        // GAP-fmtrest: INPUTN / INPUTC (informat <, w <, d>>), as PUTN above
+        // (SAS 9.4: inputn('1,234.5','comma',5) is 1234, inputn('12345','5.2',4,1) 123.4).
+        if (!eqi(in.base, "input") and (args.len == 3 or args.len == 4)) {
+            const spec = (try specWithWidth(ev, in.base, try specText(ev, args[1]), args[2..])) orelse
+                return if (eqi(in.base, "inputc")) .{ .str = " " } else Value.missing;
+            return dispatch(ev, name, &.{ args[0], .{ .str = spec } });
+        }
+        if (args.len != 2) return badArity(ev, in.base, if (eqi(in.base, "input")) "2" else "2 to 4", args.len);
         const s = try toStr(ev, args[0]); // the DATA: an implicit num→char here DOES note
         // a bare-numeric spec (`input(x, 4.)`) auto-converts 12-wide right-justified
         // (BUG-numcharwidth) — trim back to the spec text, and coerce it SILENTLY:
@@ -1086,8 +1093,16 @@ pub fn dispatch(ev: *eval.Evaluator, name: []const u8, args: []const Value) eval
         @memcpy(out[at .. at + body.len], body);
         return .{ .str = out };
     }
+    // GAP-fmtrest: PUTN / PUTC (format <, w <, d>>). The third and fourth
+    // arguments replace the format's own width and decimals (SAS 9.4:
+    // putn(1234.567,'comma10.2',12,1) is `     1,234.6`, putn(d,'date9.',7) is
+    // `04JUL20`); a missing one leaves the format's own value.
+    if ((eqi(name, "putn") or eqi(name, "putc")) and (args.len == 3 or args.len == 4)) {
+        const spec = (try specWithWidth(ev, name, try specText(ev, args[1]), args[2..])) orelse return .{ .str = " " };
+        return dispatch(ev, name, &.{ args[0], .{ .str = spec } });
+    }
     if (eqi(name, "put") or eqi(name, "putn") or eqi(name, "putc")) {
-        if (args.len != 2) return badArity(ev, name, "2", args.len);
+        if (args.len != 2) return badArity(ev, name, if (eqi(name, "put")) "2" else "2 to 4", args.len);
         // BUG-putbarenumnote: a bare-numeric spec (`put(x, 8.2)`) is a format, not
         // data — coerce it SILENTLY (specText), never toStr's num→char NOTE.
         const spec = try specText(ev, args[1]);
@@ -4138,6 +4153,51 @@ pub fn toStr(ev: *eval.Evaluator, v: Value) eval.Error![]const u8 {
 /// on toStr and still logged the bogus NOTE (QA tick356 F4) — one helper, both
 /// callers, instead of a second copy. Only the SPEC coerces silently: the DATA
 /// argument keeps toStr, so a genuinely implicit `input(123, 8.)` still notes.
+/// The format/informat `spec` with the width and decimals that PUTN / PUTC /
+/// INPUTN / INPUTC take as extra arguments (`extra` is [w] or [w, d]). Null when
+/// one is invalid: SAS writes "Argument 3 to function PUTN(...) is invalid.",
+/// sets _ERROR_ and returns a blank (a width below 1, decimals below 0 or not
+/// below the width; both are truncated to integers first).
+fn specWithWidth(ev: *eval.Evaluator, name: []const u8, spec: []const u8, extra: []const Value) eval.Error!?[]const u8 {
+    const sp = format.parseSpec(spec);
+    var w: usize = sp.w;
+    var d: usize = sp.d;
+    var up_buf: [16]u8 = undefined;
+    const up = std.ascii.upperString(&up_buf, name[0..@min(name.len, up_buf.len)]);
+    const wv = toNum(extra[0]);
+    if (!isMiss(wv)) {
+        // Numeric formats stop at 32 (putn(x,'comma',40,2) is invalid); the few
+        // wider ones keep their own check.
+        const wide = sp.is_char or eqi(sp.name, "binary") or eqi(sp.name, "words") or eqi(sp.name, "wordf");
+        if (!(wv >= 1) or wv > 32767 or (!wide and wv >= 33) or
+            (!sp.is_char and !format.numWidthInRange(sp.name, @intFromFloat(@trunc(@max(wv, 0))))))
+        {
+            try ev.diags.note(0, "Argument 3 to function {s} is invalid.", .{up});
+            try ev.setError();
+            return null;
+        }
+        w = @intFromFloat(@trunc(wv));
+    }
+    if (extra.len > 1) {
+        const dv = toNum(extra[1]);
+        if (!isMiss(dv)) {
+            if (!(dv >= 0) or (w > 0 and @trunc(dv) >= @as(f64, @floatFromInt(w)))) {
+                try ev.diags.note(0, "Argument 4 to function {s} is invalid.", .{up});
+                try ev.setError();
+                return null;
+            }
+            d = @intFromFloat(@trunc(dv));
+        }
+    }
+    var out: std.ArrayList(u8) = .empty;
+    if (sp.is_char) try out.append(ev.arena, '$');
+    try out.appendSlice(ev.arena, sp.name);
+    if (w > 0) try out.print(ev.arena, "{d}", .{w});
+    try out.append(ev.arena, '.');
+    if (d > 0) try out.print(ev.arena, "{d}", .{d});
+    return out.items;
+}
+
 fn specText(ev: *eval.Evaluator, v: Value) eval.Error![]const u8 {
     return std.mem.trim(u8, switch (v) {
         .str => |s| s,

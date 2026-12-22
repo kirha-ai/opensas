@@ -714,6 +714,14 @@ fn numWidthRange(name: []const u8) ?[2]usize {
     return null;
 }
 
+/// Is `w` inside the numeric format's checked width range (numWidthRange)? PUTN
+/// with a width argument asks before it formats: SAS returns a blank with a
+/// NOTE there, not the compile-time ERROR of a literal format.
+pub fn numWidthInRange(name: []const u8, w: usize) bool {
+    const r = numWidthRange(name) orelse return true;
+    return r[0] <= w and w <= r[1];
+}
+
 /// The width (and decimals) SAS ASSIGNS to a width-less numeric format, as
 /// the VFORMAT / VFORMATW / VFORMATD family reports it: `format x f.;`
 /// → VFORMAT `F1.`, `best.` → `BEST12.`, `d.` → `D12.3` (live SAS 9.4,
@@ -2603,6 +2611,9 @@ fn applyNest(arena: std.mem.Allocator, v: Value, spec_text: []const u8, depth: u
     if (eqi(spec.name, "nldatm")) return renderNldatm(arena, valToNum(v), spec.w);
     if (eqi(spec.name, "nltime")) return renderTime(arena, valToNum(v), spec.w, 0, false, false);
     if (eqi(spec.name, "nlmny")) return renderNlmny(arena, valToNum(v), spec.w, spec.d, "$");
+    // NLMNYI: the international twin, `USD` under en_US (GAP-fmtrest; SAS 9.4:
+    // `put 1234.567 nlmnyi.` is `USD1,235 `, nlmnyi10.2 `USD1234.6 `, of -1234.567 ` (USD1235)`).
+    if (eqi(spec.name, "nlmnyi")) return renderNlmny(arena, valToNum(v), spec.w, spec.d, "USD");
     // NLPCTIw.d (p.417) / NLPCTNw.d (p.418) — the two locale-INVARIANT percent
     // formats of the NL family (GAP-fmtwrite-unimpl). NLPCTI: comma grouping +
     // period decimal ALWAYS (the Comparisons paragraph pins it; the NLPCT
@@ -3175,7 +3186,7 @@ fn renderE(arena: std.mem.Allocator, x: f64, w: usize, d_requested: usize) Error
 /// the plain w.d ladder in what is left (no commas, fewer decimals, E notation: nlmny8.2 of 1234.567 is `$1234.6 `, of
 /// -1234.567 ` ($1235)`, nlmny6. of -1234.567 `($1E3)`); -0.004 is `($0)`; a
 /// missing value sits at the decimal point. `prefix` is the currency text (the
-/// international twin NLMNYI writes `USD` the same way; it stays loud).
+/// international twin NLMNYI writes `USD` the same way).
 fn renderNlmny(arena: std.mem.Allocator, x: f64, w_in: usize, d: usize, prefix: []const u8) Error![]const u8 {
     const w = if (w_in == 0) 9 else w_in;
     if (std.math.isNan(x)) return missingAtPoint(arena, missChar(x), w, d, 0);
@@ -7180,11 +7191,12 @@ test "GAP-fmtwrite-unimpl: P/ORDINAL/YEN + locale-driven NL* fail loud (no silen
     //  - `p`, `ordinal`, `yen`: none exists in the SAS 9.4 Formats and
     //    Informats Reference (checked the dictionary, the category lists, and
     //    all nine docs) — D-015: an absent name is never implemented.
-    //  - `nlpct` (p.415), `nlpctp` (p.419), `nlmnyi` (p.410), `nlmnieur`
+    //  - `nlpct` (p.415), `nlpctp` (p.419), `nlmnieur` (NLMNYI is written as
+    //    en_US since GAP-fmtrest, like NLMNY)
     //    (p.331): output depends on the SESSION locale ("The output value
     //    depends on the locale" / separators "locale-specific") and opensas
     //    has no LOCALE= option — any rendering would be a guessed symbol.
-    const names = [_][]const u8{ "p", "ordinal", "yen", "nlpct", "nlpctp", "nlmnyi", "nlmnieur" };
+    const names = [_][]const u8{ "p", "ordinal", "yen", "nlpct", "nlpctp", "nlmnieur" };
     for (names) |n| {
         g_fmt_error = false;
         g_test_last_err = "";
