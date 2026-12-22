@@ -10131,6 +10131,45 @@ fn compIdOrder(b: *const Dataset, bcols: []const usize, br: usize, c: *const Dat
     return .eq;
 }
 
+/// A data set as SAS names it in PROC COMPARE's log: `WORK.A`.
+fn compMember(arena: std.mem.Allocator, ds: *const Dataset) ![]const u8 {
+    const member = try std.ascii.allocUpperString(arena, ds.name);
+    return if (std.mem.indexOfScalar(u8, member, '.') == null) std.fmt.allocPrint(arena, "WORK.{s}", .{member}) else member;
+}
+
+/// PROC COMPARE, ID merge: the first observation of rows [from, to) that
+/// repeats the ID values of the one before it gets SAS's duplicate warning
+/// (SAS 9.4 runs; corpus compare_id_duplicates). `idlist` is the ID statement
+/// as written: a variable the data set does not have (an ID variable missing
+/// from COMPARE=) shows as `name=`. `by` names the BY group (null without BY;
+/// the base group's when the comparison data set has no BY variables). True
+/// when warned.
+/// ponytail: the observation number is the row of the data set as read; under
+/// a WHERE= data set option SAS may count the unfiltered observations.
+const CompByGroup = struct { ds: *const Dataset, row: usize, cols: []const usize };
+
+fn compDupWarn(arena: std.mem.Allocator, diags: *diag.Diagnostics, ds: *const Dataset, idcols: []const usize, idlist: []const []const u8, from: usize, to: usize, by: ?CompByGroup) diag.Error!bool {
+    var r: usize = from + 1;
+    while (r < to) : (r += 1) {
+        if (compIdOrder(ds, idcols, r - 1, ds, idcols, r, &.{}) != .eq) continue;
+        var keys: std.ArrayList(u8) = .empty;
+        for (idlist, 0..) |idn, k| {
+            if (k > 0) try keys.append(arena, ' ');
+            if (ds.indexOf(idn)) |ci| {
+                const info = ds.columns.items[ci];
+                const text = if (info.format) |f| try format.apply(arena, ds.row(r)[ci], f) else try cellText(arena, ds.row(r)[ci]);
+                try keys.print(arena, "{s}={s}", .{ info.name, std.mem.trim(u8, text, " ") });
+            } else try keys.print(arena, "{s}=", .{idn});
+        }
+        try diags.warn(0, "The data set {s} contains a duplicate observation at observation number {d}.", .{ try compMember(arena, ds), r + 1 });
+        try diags.report(.note, 0, "At observation {d} the current and previous ID values are:\n      {s}.", .{ r + 1, keys.items });
+        try diags.report(.note, 0, "Further warnings for duplicate observations in this data set will not be printed.", .{});
+        if (by) |g| try @import("stat/by_groups.zig").reportNote(arena, diags, g.ds, g.ds.row(g.row), g.cols);
+        return true;
+    }
+    return false;
+}
+
 /// True when rows [from, to) of `ds` are in key order (see compIdOrder).
 fn compIdSorted(ds: *const Dataset, idcols: []const usize, desc: []const bool, from: usize, to: usize) bool {
     var r: usize = from + 1;
@@ -10576,8 +10615,12 @@ pub fn runCompare(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) dia
     // An ID variable missing from the comparison data set is dropped with
     // `WARNING: The following N ID variables are not in <compare>: x.` (SAS 9.4
     // run): the rest of the ID list still matches observations, and with none
-    // left the data sets pair by observation number. OUT= would carry the
-    // dropped variable from the base, which is not modeled: fail loud there.
+    // left the data sets pair by observation number. OUT= keeps every ID
+    // variable in ID statement order: a dropped one shows the base value on
+    // BASE, DIF and PERCENT rows and is missing on COMPARE rows (SAS 9.4 runs;
+    // corpus compare_idmissing_out).
+    const IdOut = struct { bi: usize, ci: ?usize };
+    var id_out: std.ArrayList(IdOut) = .empty;
     var id_names: std.ArrayList([]const u8) = .empty;
     var id_missing: std.ArrayList([]const u8) = .empty;
     for (idlist.items) |idn| {
@@ -10585,8 +10628,10 @@ pub fn runCompare(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) dia
         const bi = b.indexOf(idn) orelse return diags.fail(error.ParseError, id_line, "Variable {s} not found", .{idn});
         const ci = c.indexOf(idn) orelse {
             try id_missing.append(arena, idn);
+            try id_out.append(arena, .{ .bi = bi, .ci = null });
             continue;
         };
+        try id_out.append(arena, .{ .bi = bi, .ci = ci });
         if (b.columns.items[bi].type != c.columns.items[ci].type)
             return diags.fail(error.ParseError, id_line, "The ID variable {s} has inconsistent types in the base and comparison data sets", .{idn});
         try id_names.append(arena, idn);
@@ -10594,9 +10639,7 @@ pub fn runCompare(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) dia
         try id_ci.append(arena, ci);
     }
     if (id_missing.items.len > 0) {
-        try diags.warn(id_line, "The following {d} ID variables are not in {s}: {s}.", .{ id_missing.items.len, c.name, try std.mem.join(arena, " ", id_missing.items) });
-        if (out_name != null)
-            return failGap(diags, id_line, "PROC COMPARE: OUT= with an ID variable missing from the comparison data set is not supported", .{});
+        try diags.warn(id_line, "The following {d} ID variables are not in {s}: {s}.", .{ id_missing.items.len, try compMember(arena, c), try std.mem.join(arena, " ", id_missing.items) });
     }
     const use_id = id_bi.items.len > 0;
     // BY variables (GAP-comparemore, SAS 9.4 runs). When none of them is in
@@ -10697,6 +10740,8 @@ pub fn runCompare(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) dia
     // group one to one (SAS's NOTSORTED logic).
     var b_id_warned = false;
     var c_id_warned = false;
+    var b_dup_warned = false;
+    var c_dup_warned = false;
     groups: while (gb < bruns.len or (!by_whole and gc < cruns.len)) {
         // the comparison group about to be read must follow the one before it
         if (use_by and !by_whole and !pb.notsorted and gc > 0 and gc < cruns.len and (gb < bruns.len or (last_matched and by_comp_left == 0)) and
@@ -10739,6 +10784,11 @@ pub fn runCompare(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) dia
             // observation read out of ID order switches the rest of the group
             // to one-to-one pairing, where the first pair whose ID values
             // differ ends the step in ERROR (SAS 9.4 runs).
+            // The first duplicate ID value of each data set warns, once per
+            // step (SAS 9.4: base first, then comparison, each with its BY group).
+            const by_group: ?CompByGroup = if (use_by) .{ .ds = b, .row = b0, .cols = by_bi.items } else null;
+            if (!b_dup_warned) b_dup_warned = try compDupWarn(arena, diags, b, id_bi.items, idlist.items, b0, b1, by_group);
+            if (!c_dup_warned) c_dup_warned = try compDupWarn(arena, diags, c, id_ci.items, idlist.items, c0, c1, by_group);
             var one_to_one = false;
             while (br < b1 and cr < c1) {
                 const o: std.math.Order = if (one_to_one) blk: {
@@ -10764,7 +10814,13 @@ pub fn runCompare(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) dia
                     br += 1;
                     if (br < b1 and compIdOrder(b, id_bi.items, br - 1, b, id_bi.items, br, id_desc.items) == .gt) {
                         one_to_one = true;
-                        if (!b_id_warned) try diags.warn(id_line, "The data set {s} is not sorted by the ID variables. Observations will be matched using NOTSORTED logic with the assumption that the observations correspond one-to-one.", .{b.name});
+                        if (!b_id_warned) {
+                            // SAS 9.4 follows the warning with this NOTE (and no
+                            // value line) and the BY group.
+                            try diags.warn(id_line, "The data set {s} is not sorted by the ID variables. Observations will be matched using NOTSORTED logic with the assumption that the observations correspond one-to-one.", .{try compMember(arena, b)});
+                            try diags.report(.note, 0, "At observation {d} the current and previous ID values are:", .{br + 1});
+                            if (by_group) |g| try @import("stat/by_groups.zig").reportNote(arena, diags, g.ds, g.ds.row(g.row), g.cols);
+                        }
                         b_id_warned = true;
                     }
                 }
@@ -10772,7 +10828,13 @@ pub fn runCompare(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) dia
                     cr += 1;
                     if (cr < c1 and compIdOrder(c, id_ci.items, cr - 1, c, id_ci.items, cr, id_desc.items) == .gt) {
                         one_to_one = true;
-                        if (!c_id_warned) try diags.warn(id_line, "The data set {s} is not sorted by the ID variables. Observations will be matched using NOTSORTED logic with the assumption that the observations correspond one-to-one.", .{c.name});
+                        if (!c_id_warned) {
+                            // SAS 9.4 follows the warning with this NOTE (and no
+                            // value line) and the BY group.
+                            try diags.warn(id_line, "The data set {s} is not sorted by the ID variables. Observations will be matched using NOTSORTED logic with the assumption that the observations correspond one-to-one.", .{try compMember(arena, c)});
+                            try diags.report(.note, 0, "At observation {d} the current and previous ID values are:", .{cr + 1});
+                            if (by_group) |g| try @import("stat/by_groups.zig").reportNote(arena, diags, g.ds, g.ds.row(g.row), g.cols);
+                        }
                         c_id_warned = true;
                     }
                 }
@@ -10905,7 +10967,7 @@ pub fn runCompare(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) dia
             o.columns.items[oi].label = "Observation Number";
         }
         for (by_bi.items) |bi| _ = try o.addColumnLike(b.columns.items[bi].name, b.columns.items[bi]);
-        for (id_bi.items) |bi| _ = try o.addColumnLike(b.columns.items[bi].name, b.columns.items[bi]);
+        for (id_out.items) |idc| _ = try o.addColumnLike(b.columns.items[idc.bi].name, b.columns.items[idc.bi]);
         const char_w = try arena.alloc(usize, cols.items.len); // DIF pattern width
         for (cols.items, 0..) |col, k| {
             const bc = b.columns.items[col.bi];
@@ -10926,7 +10988,7 @@ pub fn runCompare(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) dia
         }
         const want_dif = out_dif or !(out_base or out_comp or out_pct);
         const nby = by_bi.items.len;
-        const nid = nby + id_bi.items.len;
+        const nid = nby + id_out.items.len;
         const w = 2 + nid + cols.items.len;
         for (events.items) |ev| {
             if (ev.kind == .pair and out_noequal and !pair_unequal[ev.pi]) continue;
@@ -10956,8 +11018,12 @@ pub fn runCompare(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) dia
                     r[2 + k] = if (ev.kind == .comp and !by_whole) c.row(ev.cr)[by_ci.items[k]] else b.row(ev.br)[bi];
                 // an ID value comes from the row's own side (they differ only
                 // for a COMPARE row of a pair with equal keys of unequal padding)
-                for (id_bi.items, id_ci.items, 0..) |bi, ci, k|
-                    r[2 + nby + k] = if (ev.kind == .comp or kind == 1) c.row(ev.cr)[ci] else b.row(ev.br)[bi];
+                for (id_out.items, 0..) |idc, k| {
+                    r[2 + nby + k] = if (ev.kind == .comp or kind == 1)
+                        (if (idc.ci) |ci| c.row(ev.cr)[ci] else if (b.columns.items[idc.bi].type == .char) Value{ .str = "" } else Value.missing)
+                    else
+                        b.row(ev.br)[idc.bi];
+                }
                 for (cols.items, 0..) |col, k| {
                     r[2 + nid + k] = switch (kind) {
                         0 => b.row(ev.br)[col.bi],
