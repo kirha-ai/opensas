@@ -59,6 +59,9 @@ pub const Evaluator = struct {
     pdv: *pdv_mod.Pdv,
     diags: *diag.Diagnostics,
     call_fn: ?CallFn = null,
+    /// PROC SQL: `||` accepts only character operands (SAS 9.4: "ERROR: Concatenation (||)
+    /// requires character operands."); the DATA step converts numerics (BUG-missingrender).
+    strict_concat: bool = false,
     // CALL SET links belong to one DATA step, never to a global PDV pointer.
     set_links: std.AutoHashMapUnmanaged(u64, @import("dsfns.zig").SetBinding) = .empty,
     fetch_message: []const u8 = "",
@@ -217,7 +220,9 @@ pub const Evaluator = struct {
             .ge => boolVal(try self.cmp(l, r) != .lt),
             .@"and" => boolVal(l.truthy() and r.truthy()),
             .@"or" => boolVal(l.truthy() or r.truthy()),
-            .concat => .{ .str = try std.mem.concat(self.arena, u8, &.{ try self.concatStr(b.lhs, l), try self.concatStr(b.rhs, r) }) },
+            .concat => if (self.strict_concat and (l == .num or r == .num))
+                return self.diags.fail(error.ExecError, 0, "Concatenation (||) requires character operands.", .{})
+            else .{ .str = try std.mem.concat(self.arena, u8, &.{ try self.concatStr(b.lhs, l), try self.concatStr(b.rhs, r) }) },
         };
     }
 

@@ -2180,7 +2180,7 @@ fn violatesConstraint(arena: std.mem.Allocator, lib: *Library, diags: *diag.Diag
             .check => {
                 var pdv = Pdv.init(arena);
                 try loadForEval(&pdv, ds, cells);
-                var ev: eval.Evaluator = .{ .arena = arena, .pdv = &pdv, .diags = diags, .call_fn = &sqlDispatch };
+                var ev: eval.Evaluator = .{ .arena = arena, .pdv = &pdv, .diags = diags, .call_fn = &sqlDispatch, .strict_concat = true };
                 const v = try evalSpan(arena, diags, &ev, try desugarPredicates(arena, diags, c.pred));
                 // SQL: a CHECK passes when the predicate is TRUE *or* UNKNOWN (missing)
                 if (!v.isMissing() and !v.truthy()) {
@@ -2414,7 +2414,7 @@ fn runUpdate(arena: std.mem.Allocator, lib: *Library, diags: *diag.Diagnostics, 
     }
     const target = if (wtoks) |w| try rowsMatching(arena, lib, diags, ds, w, name, alias) else try allRows(arena, ds);
     var pdv = Pdv.init(arena);
-    var ev: eval.Evaluator = .{ .arena = arena, .pdv = &pdv, .diags = diags, .call_fn = &sqlDispatch };
+    var ev: eval.Evaluator = .{ .arena = arena, .pdv = &pdv, .diags = diags, .call_fn = &sqlDispatch, .strict_concat = true };
     // PERF-sqlupdatecorr: a SET RHS that is exactly a correlated scalar subquery
     // `(select v from t where t.k = m.k)` reuses the SELECT list's hash path
     // (PERF-sqlcorrsubqsel): build the inner key→value map ONCE and probe per
@@ -2531,7 +2531,7 @@ fn splitTopComma(arena: std.mem.Allocator, toks: []const Token) ![]const []const
 /// Evaluate a constant expression token span (VALUES / SET RHS with no row).
 fn evalConst(arena: std.mem.Allocator, diags: *diag.Diagnostics, toks: []const Token) diag.Error!Value {
     var pdv = Pdv.init(arena);
-    var ev: eval.Evaluator = .{ .arena = arena, .pdv = &pdv, .diags = diags, .call_fn = &sqlDispatch };
+    var ev: eval.Evaluator = .{ .arena = arena, .pdv = &pdv, .diags = diags, .call_fn = &sqlDispatch, .strict_concat = true };
     var p = pe.Parser.init(arena, try withEof(arena, toks), diags);
     const e = p.parseExpr() catch return Value.missing;
     return ev.eval(e);
@@ -3982,7 +3982,7 @@ fn rowsMatching(arena: std.mem.Allocator, lib: *Library, diags: *diag.Diagnostic
     // unknown column (not SAS-legal in DML anyway).
     if (!(try validateWhereCols(diags, ds, .{ .table = table, .alias = alias, .where = wtoks }))) return error.ExecError;
     var pdv = Pdv.init(arena);
-    var ev: eval.Evaluator = .{ .arena = arena, .pdv = &pdv, .diags = diags, .call_fn = &sqlDispatch };
+    var ev: eval.Evaluator = .{ .arena = arena, .pdv = &pdv, .diags = diags, .call_fn = &sqlDispatch, .strict_concat = true };
     var kept: std.ArrayList(usize) = .empty;
     // EXISTS / NOT EXISTS or a correlated subquery in a DML WHERE must be resolved
     // per row — mirror the SELECT-WHERE path (execQuery). The old code ran only
@@ -4108,7 +4108,7 @@ fn execQuery(arena: std.mem.Allocator, lib: *Library, diags: *diag.Diagnostics, 
             // each correlated `(select …)` with its per-row value, then desugar and
             // evaluate (BUG-sqlexists, BUG-sqlcorrscalar).
             var pdv = Pdv.init(arena);
-            var ev: eval.Evaluator = .{ .arena = arena, .pdv = &pdv, .diags = diags, .call_fn = &sqlDispatch };
+            var ev: eval.Evaluator = .{ .arena = arena, .pdv = &pdv, .diags = diags, .call_fn = &sqlDispatch, .strict_concat = true };
             for (ds.rows.items, 0..) |_, ri| {
                 try loadForEvalAlias(&pdv, ds, ds.row(ri), q.alias);
                 const e = try substituteExists(arena, lib, diags, q.where.?, ds, ri, q.table, q.alias);
@@ -4128,7 +4128,7 @@ fn execQuery(arena: std.mem.Allocator, lib: *Library, diags: *diag.Diagnostics, 
         const subst = try removeCalculated(arena, subst0);
         const names = if (uses_calc) try itemNames(arena, q) else &.{};
         var pdv = Pdv.init(arena);
-        var ev: eval.Evaluator = .{ .arena = arena, .pdv = &pdv, .diags = diags, .call_fn = &sqlDispatch };
+        var ev: eval.Evaluator = .{ .arena = arena, .pdv = &pdv, .diags = diags, .call_fn = &sqlDispatch, .strict_concat = true };
         // A CASE in the predicate is row-dependent, so it can't parse once — the
         // parser_expr grammar has no CASE. When present, replace each CASE with its
         // per-row value, then parse/eval the resulting ordinary expression per row
@@ -4507,7 +4507,7 @@ fn evalHavingPrepared(arena: std.mem.Allocator, diags: *diag.Diagnostics, ds: *D
     // char computed alias always failed (BUG-sqlremergecharcol). Matches how the
     // two `calculated` binds in execGrouped/execRemerge already do it.
     for (cols, cells) |c, v| try bindCol(&pdv, c.name, if (v == .num) .num else .char, c.len, v);
-    var ev: eval.Evaluator = .{ .arena = arena, .pdv = &pdv, .diags = diags, .call_fn = &sqlDispatch };
+    var ev: eval.Evaluator = .{ .arena = arena, .pdv = &pdv, .diags = diags, .call_fn = &sqlDispatch, .strict_concat = true };
     const resolved = try substituteCase(arena, diags, &ev, pre); // any CASE → its value (BUG-havingcase)
     const cond = (try parseWholeSpan(arena, diags, resolved, "HAVING")) orelse return error.ParseError; // fail loud on a genuinely unparseable HAVING
     return (try ev.eval(cond)).truthy();
@@ -4599,7 +4599,7 @@ fn computeAggExpr(arena: std.mem.Allocator, diags: *diag.Diagnostics, ds: *Datas
         if (caseResultType(inner) == .char) missing = .{ .str = "" };
         // one PDV for the group, not one per row (BUG-sqlrowwiseoom)
         var pdv = Pdv.init(arena);
-        var ev: eval.Evaluator = .{ .arena = arena, .pdv = &pdv, .diags = diags, .call_fn = &sqlDispatch };
+        var ev: eval.Evaluator = .{ .arena = arena, .pdv = &pdv, .diags = diags, .call_fn = &sqlDispatch, .strict_concat = true };
         for (grp, 0..) |ri, k| {
             try loadForEval(&pdv, ds, ds.row(ri));
             // no Library here (computeAggExpr takes only the dataset + group): a
@@ -4609,7 +4609,7 @@ fn computeAggExpr(arena: std.mem.Allocator, diags: *diag.Diagnostics, ds: *Datas
         }
     } else {
         var pdv = Pdv.init(arena);
-        var ev: eval.Evaluator = .{ .arena = arena, .pdv = &pdv, .diags = diags, .call_fn = &sqlDispatch };
+        var ev: eval.Evaluator = .{ .arena = arena, .pdv = &pdv, .diags = diags, .call_fn = &sqlDispatch, .strict_concat = true };
         var wp = pe.Parser.init(arena, try withEof(arena, arg), diags);
         const expr = wp.parseExpr() catch {
             unsupported("PROC SQL: unsupported aggregate argument expression");
@@ -4860,7 +4860,7 @@ fn joinTwo(arena: std.mem.Allocator, diags: *diag.Diagnostics, acc: *Dataset, st
     for (t2.columns.items) |c| _ = try joined.addColumnLike(try qualify(arena, t2q, c.name), c); // GH#49: keep format
 
     var pdv = Pdv.init(arena);
-    var ev: eval.Evaluator = .{ .arena = arena, .pdv = &pdv, .diags = diags, .call_fn = &sqlDispatch };
+    var ev: eval.Evaluator = .{ .arena = arena, .pdv = &pdv, .diags = diags, .call_fn = &sqlDispatch, .strict_concat = true };
     // BUG-sqlonpredicates (GH#18): the ON span never went through
     // desugarPredicates, so every SQL-only predicate in it (BETWEEN, LIKE,
     // CONTAINS, IS [NOT] NULL/MISSING) reached the expression parser raw and was
@@ -6016,7 +6016,7 @@ fn execStarRemerge(arena: std.mem.Allocator, lib: *Library, ds: *Dataset, diags:
     var gidx: GroupIndex = .empty; // group-key tuple → group slot (PERF-sqlgroupscan)
     const rowgrp = try arena.alloc(usize, ds.rows.items.len); // ds row index → its group
     var gpdv = Pdv.init(arena); // one PDV reused across rows (PERF-sqlgroupmem)
-    var gev: eval.Evaluator = .{ .arena = arena, .pdv = &gpdv, .diags = diags, .call_fn = &sqlDispatch };
+    var gev: eval.Evaluator = .{ .arena = arena, .pdv = &gpdv, .diags = diags, .call_fn = &sqlDispatch, .strict_concat = true };
     for (kept) |ri| {
         const key = try groupKey(arena, &gev, ds, ri, gexprs);
         const gop = try gidx.getOrPutContext(arena, key, .{});
@@ -6142,7 +6142,7 @@ fn execRowWise(arena: std.mem.Allocator, lib: *Library, ds: *Dataset, diags: *di
     }
 
     var pdv = Pdv.init(arena);
-    var ev: eval.Evaluator = .{ .arena = arena, .pdv = &pdv, .diags = diags, .call_fn = &sqlDispatch };
+    var ev: eval.Evaluator = .{ .arena = arena, .pdv = &pdv, .diags = diags, .call_fn = &sqlDispatch, .strict_concat = true };
     for (kept) |ri| {
         try loadForEvalAlias(&pdv, ds, ds.row(ri), q.alias);
         const cells = try arena.alloc(Value, q.items.len);
@@ -6915,7 +6915,7 @@ fn execGrouped(arena: std.mem.Allocator, lib: *Library, ds: *Dataset, diags: *di
         const gexprs = try resolveGroupAliases(arena, q);
         var gidx: GroupIndex = .empty; // group-key tuple → group slot (PERF-sqlgroupscan)
         var gpdv = Pdv.init(arena); // one PDV reused across rows (PERF-sqlgroupmem)
-        var gev: eval.Evaluator = .{ .arena = arena, .pdv = &gpdv, .diags = diags, .call_fn = &sqlDispatch };
+        var gev: eval.Evaluator = .{ .arena = arena, .pdv = &gpdv, .diags = diags, .call_fn = &sqlDispatch, .strict_concat = true };
         for (kept) |ri| {
             const key = try groupKey(arena, &gev, ds, ri, gexprs);
             const gop = try gidx.getOrPutContext(arena, key, .{});
@@ -6980,7 +6980,7 @@ fn execGrouped(arena: std.mem.Allocator, lib: *Library, ds: *Dataset, diags: *di
     var srows: std.ArrayList(usize) = .empty; // group row → its rep ds row, for ORDER BY on a non-selected source col
     // one PDV across all groups, not one per group/item (BUG-sqlrowwiseoom)
     var pdv = Pdv.init(arena);
-    var ev: eval.Evaluator = .{ .arena = arena, .pdv = &pdv, .diags = diags, .call_fn = &sqlDispatch };
+    var ev: eval.Evaluator = .{ .arena = arena, .pdv = &pdv, .diags = diags, .call_fn = &sqlDispatch, .strict_concat = true };
     for (idxs.items) |gi| {
         const grp = groups.items[gi].items;
         // zero-row table, no GROUP BY: the single group is empty and reps.items[gi]
@@ -7140,7 +7140,7 @@ fn execRemerge(arena: std.mem.Allocator, lib: *Library, ds: *Dataset, diags: *di
         const gexprs = try resolveGroupAliases(arena, q);
         var gidx: GroupIndex = .empty; // group-key tuple → group slot (PERF-sqlgroupscan)
         var gpdv = Pdv.init(arena); // one PDV reused across rows (PERF-sqlgroupmem)
-        var gev: eval.Evaluator = .{ .arena = arena, .pdv = &gpdv, .diags = diags, .call_fn = &sqlDispatch };
+        var gev: eval.Evaluator = .{ .arena = arena, .pdv = &gpdv, .diags = diags, .call_fn = &sqlDispatch, .strict_concat = true };
         for (kept) |ri| {
             const key = try groupKey(arena, &gev, ds, ri, gexprs);
             const gop = try gidx.getOrPutContext(arena, key, .{});
@@ -7237,7 +7237,7 @@ fn execRemerge(arena: std.mem.Allocator, lib: *Library, ds: *Dataset, diags: *di
     }
     // one PDV across all rows, not one per row/item (BUG-sqlrowwiseoom)
     var pdv = Pdv.init(arena);
-    var ev: eval.Evaluator = .{ .arena = arena, .pdv = &pdv, .diags = diags, .call_fn = &sqlDispatch };
+    var ev: eval.Evaluator = .{ .arena = arena, .pdv = &pdv, .diags = diags, .call_fn = &sqlDispatch, .strict_concat = true };
     for (kept) |ri| {
         const gi = rowgrp[ri];
         const grp = groups.items[gi].items; // aggregates resolve over THIS row's group
@@ -7528,7 +7528,7 @@ fn orderRows(arena: std.mem.Allocator, diags: *diag.Diagnostics, res: *Result, o
         for (order) |o| if (o.case_toks) |ct| if (hasSubquery(ct)) return caseSubqGap(diags, ct);
         // one PDV for all rows, not one per row (BUG-sqlrowwiseoom)
         var pdv = Pdv.init(arena);
-        var ev: eval.Evaluator = .{ .arena = arena, .pdv = &pdv, .diags = diags, .call_fn = &sqlDispatch };
+        var ev: eval.Evaluator = .{ .arena = arena, .pdv = &pdv, .diags = diags, .call_fn = &sqlDispatch, .strict_concat = true };
         for (res.rows, 0..) |row, ri| {
             kv[ri] = try arena.alloc(Value, order.len);
             if (has_expr) {
@@ -7762,7 +7762,7 @@ fn groupKey(arena: std.mem.Allocator, ev: *eval.Evaluator, ds: *Dataset, ri: usi
 fn sortByGroupKeys(arena: std.mem.Allocator, diags: *diag.Diagnostics, ds: *Dataset, q: Query, kept: []const usize) diag.Error![]usize {
     const gexprs = try resolveGroupAliases(arena, q);
     var gpdv = Pdv.init(arena); // one PDV reused across rows (PERF-sqlgroupmem)
-    var gev: eval.Evaluator = .{ .arena = arena, .pdv = &gpdv, .diags = diags, .call_fn = &sqlDispatch };
+    var gev: eval.Evaluator = .{ .arena = arena, .pdv = &gpdv, .diags = diags, .call_fn = &sqlDispatch, .strict_concat = true };
     const keys = try arena.alloc([]Value, kept.len);
     const pos = try arena.alloc(usize, kept.len);
     for (kept, 0..) |ri, i| {
