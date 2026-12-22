@@ -1375,6 +1375,29 @@ pub const Executor = struct {
                 try self.pdv.set(pv, .{ .num = 0 });
         }
 
+        // GAP-pointnobsmore: an END= variable is 1 from the start when its
+        // statement has no observation to read (SAS 9.4: `if _n_=1 then put
+        // last=; set e end=last;` on an empty e shows last=1; the same for a
+        // WHERE= or OBS=0 that leaves nothing, a concatenation or MERGE/UPDATE
+        // whose inputs are all empty, and a second or nested SET) — the idiom
+        // `if last then ...; set e end=last;` depends on it.
+        // ponytail: a WHERE statement filters at read time, so a step with
+        // one keeps the 0 start.
+        if (self.where_expr == null) {
+            if (self.set_end_var) |ev| {
+                const empty = switch (driver) {
+                    .sets => |*sd| noRows(sd.dss),
+                    .merge => |*md| noRows(md.dss),
+                    .update => |*ud| ud.master.rowCount() == 0 and ud.trans.rowCount() == 0,
+                    else => false,
+                };
+                if (empty and !self.point_driven) try self.pdv.set(ev, .{ .num = 1 });
+            }
+            for (self.extra_sets.items) |es| if (es.end_var) |ev| {
+                if (noRows(es.dss)) try self.pdv.set(ev, .{ .num = 1 });
+            };
+        }
+
         try self.freezeNameLists();
         // nobs= must be known BEFORE the step's loops run (BUG-setpoint-doloop) —
         // set it to the source row count up front, not at first read.
@@ -4698,6 +4721,11 @@ pub const Executor = struct {
 
     /// True if the SET sources still hold an observation past the current cursor —
     /// end= is 1 exactly when the row just read was the last one (BUG-setend).
+    fn noRows(dss: []const *Dataset) bool {
+        for (dss) |ds| if (ds.rowCount() != 0) return false;
+        return true;
+    }
+
     fn setsHasMore(sd: *const SetState) bool {
         if (sd.by_cols != null) {
             for (sd.dss, 0..) |ds, d| if (sd.cursors[d] < ds.rowCount()) return true;
