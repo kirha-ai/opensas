@@ -1,0 +1,18 @@
+NOTE: The LOGLOG transform is used to compute the confidence limits for the quartiles of the survivor distribution. To suppress using this transform, specify CONFTYPE=LINEAR in the PROC LIFETEST statement.
+NOTE: The homogeneity tests across strata were omitted since there is only one stratum.
+NOTE: The homogeneity tests across strata were omitted since there is only one stratum.
+NOTE: The homogeneity tests across strata were omitted since there is only one stratum.
+NOTE: The LOGLOG transform is used to compute the confidence limits for the quartiles of the survivor distribution. To suppress using this transform, specify CONFTYPE=LINEAR in the PROC LIFETEST statement.
+NOTE: The homogeneity tests across strata were omitted since there is only one stratum.
+NOTE: The LOGLOG transform is used to compute the confidence limits for the quartiles of the survivor distribution. To suppress using this transform, specify CONFTYPE=LINEAR in the PROC LIFETEST statement.
+NOTE: The LOGLOG transform is used to compute the confidence limits for the quartiles of the survivor distribution. To suppress using this transform, specify CONFTYPE=LINEAR in the PROC LIFETEST statement.
+NOTE: The homogeneity tests across strata were omitted since there is only one stratum.
+NOTE: The LOGLOG transform is used to compute the confidence limits for the quartiles of the survivor distribution. To suppress using this transform, specify CONFTYPE=LINEAR in the PROC LIFETEST statement.
+NOTE: The homogeneity tests across strata were omitted since there is only one stratum.
+NOTE: The LOGLOG transform is used to compute the confidence limits for the quartiles of the survivor distribution. To suppress using this transform, specify CONFTYPE=LINEAR in the PROC LIFETEST statement.
+NOTE: The homogeneity tests across strata were omitted since there is only one stratum.
+NOTE: The LOGLOG transform is used to compute the confidence limits for the quartiles of the survivor distribution. To suppress using this transform, specify CONFTYPE=LINEAR in the PROC LIFETEST statement.
+NOTE: The homogeneity tests across strata were omitted since there is only one stratum.
+NOTE: The LOGLOG transform is used to compute the confidence limits for the quartiles of the survivor distribution. To suppress using this transform, specify CONFTYPE=LINEAR in the PROC LIFETEST statement.
+NOTE: The homogeneity tests across strata were omitted since there is only one stratum.
+NOTE: The homogeneity tests across strata were omitted since there is only one stratum.

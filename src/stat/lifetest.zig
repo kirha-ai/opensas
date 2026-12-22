@@ -1301,6 +1301,8 @@ fn countColumns(cx: proc.ProcCtx, strata: []const Stratum) diag.Error!usize {
     return if (largest < 10) 0 else if (largest < 1000) 1 else 2;
 }
 
+const loglog_note = "The LOGLOG transform is used to compute the confidence limits for the quartiles of the survivor distribution. To suppress using this transform, specify CONFTYPE=LINEAR in the PROC LIFETEST statement.";
+
 /// One-sample analysis (no STRATA): one estimates page and the censoring
 /// summary, no homogeneity tests (SAS listings).
 fn renderSingle(cx: proc.ProcCtx, out: *Out, s: Spec, sel: Selected) diag.Error!void {
@@ -1334,7 +1336,7 @@ fn renderSingle(cx: proc.ProcCtx, out: *Out, s: Spec, sel: Selected) diag.Error!
     try body.appendSlice(a, "Summary of the Number of Censored and Uncensored Values\n \n                                 Percent\n   Total  Failed    Censored    Censored\n\n");
     try body.print(a, "{s:>8}{s:>8}{s:>12}{s:>12}\n", .{ try countText(a, st.total_f), try countText(a, st.failed_f), try countText(a, st.total_f - st.failed_f), try fixed(a, 100 * (st.total_f - st.failed_f) / st.total_f, 2) });
     try deletedNote(a, &body, s, sel);
-    if (!s.notable) try cx.diags.note(0, "The LOGLOG transform is used to compute the confidence limits for the quartiles of the survivor distribution. To suppress using this transform, specify CONFTYPE=LINEAR in the PROC LIFETEST statement.", .{});
+    if (!s.notable) try cx.diags.note(0, loglog_note, .{});
     try out.appendSlice(a, body.items);
 }
 
@@ -1852,7 +1854,6 @@ fn render(cx: proc.ProcCtx, out: *Out, s: Spec, sel_in: Selected) diag.Error!voi
     if (s.frequency != null and censoredTieOrderUnverified(sel.obs)) return gap(cx, 0, "the row order of tied censored times with different FREQ values is not verified", .{});
     if (sel.obs.len == 0) return gap(cx, 0, "the result for an input without usable observations is not verified", .{});
     if (s.strata.len == 0) return renderSingle(cx, out, s, sel);
-    if (sel.levels.len < 2) return gap(cx, 0, "the listing for a single stratum is not verified", .{});
     const time_name = ds.columns.items[s.time].name;
     if (time_name.len > 8) return gap(cx, 0, "listing columns for variable names longer than 8 characters are not verified", .{});
     // Several STRATA variables (SAS runs, corpus stat_lifetest_multi_strata):
@@ -1931,6 +1932,41 @@ fn render(cx: proc.ProcCtx, out: *Out, s: Spec, sel_in: Selected) diag.Error!voi
         }
     }
     const extra = try countColumns(cx, strata);
+    // A single stratum (SAS 9.4 runs, corpus stat_lifetest_one_stratum): the
+    // estimates page has no stratum line, the censoring summary has its
+    // Stratum row without the Total line, and the log says that the
+    // homogeneity tests are omitted.
+    if (K == 1) {
+        var byline1: []const u8 = "";
+        if (sel.by_row) |row| {
+            var tmp: Out = .empty;
+            try by.appendLine(a, &tmp, ds, row, s.by_cols);
+            byline1 = std.mem.trim(u8, tmp.items, " \n");
+        }
+        var body: Out = .empty;
+        if (s.notable) try pageHead(a, &body, s, byline1) else {
+            try stratumPage(a, &body, s, sel, strata[0], null, byline1, titleIndent(s, weighted or isFractional(sel)), extra, tdec);
+            try body.appendSlice(a, "\n");
+        }
+        var w: usize = 0;
+        for (shown, 0..) |col, n| w += col.width + @as(usize, if (n == 0) 0 else 4);
+        try body.appendSlice(a, "\n");
+        try body.appendNTimes(a, ' ', (w + 1) / 2);
+        try body.appendSlice(a, "Summary of the Number of Censored and Uncensored Values\n \n");
+        try body.appendNTimes(a, ' ', 48 + w);
+        try body.appendSlice(a, "Percent\nStratum    ");
+        try strataCells(a, &body, shown, null);
+        try body.appendSlice(a, "       Total  Failed    Censored    Censored\n\n");
+        const st = strata[0];
+        try body.appendSlice(a, "      1    ");
+        try strataCells(a, &body, shown, 0);
+        try body.print(a, "{s:>12}{s:>8}{s:>12}{s:>12}\n", .{ try countText(a, st.total_f), try countText(a, st.failed_f), try countText(a, st.total_f - st.failed_f), try fixed(a, 100 * (st.total_f - st.failed_f) / st.total_f, 2) });
+        try deletedNote(a, &body, s, sel);
+        if (!s.notable) try cx.diags.note(0, loglog_note, .{});
+        try cx.diags.note(0, "The homogeneity tests across strata were omitted since there is only one stratum.", .{});
+        try out.appendSlice(a, body.items);
+        return;
+    }
     const h = if (weighted) try weightedHomogeneity(a, sel.obs, K) else try homogeneity(a, sel.obs, K);
     // Column decimals (see columnDecimals); each column must agree with the
     // per-value rule except where a SAS listing shows the column rule.
@@ -2094,7 +2130,7 @@ fn render(cx: proc.ProcCtx, out: *Out, s: Spec, sel_in: Selected) diag.Error!voi
         try body.appendSlice(a, if (p < 0.0001) "<.0001" else try fixed(a, p, 4));
         try body.appendSlice(a, "  \n");
     }
-    if (!s.notable) try cx.diags.note(0, "The LOGLOG transform is used to compute the confidence limits for the quartiles of the survivor distribution. To suppress using this transform, specify CONFTYPE=LINEAR in the PROC LIFETEST statement.", .{});
+    if (!s.notable) try cx.diags.note(0, loglog_note, .{});
     try out.appendSlice(a, body.items);
 }
 
@@ -2191,7 +2227,7 @@ pub fn run(cx: proc.ProcCtx, out: *Out, t: []const lex.Token) diag.Error!void {
     // WEIGHT, no STRATA, DATA= omitted), NOTABLE drops the LOGLOG NOTE. BY
     // groups (an ERROR per group) have no opensas form yet and stay gaps.
     if (s.input.ds.rows.items.len > 0 and groups.len == 1 and groups[0].obs.len == 0 and s.by_cols.len == 0 and s.method != .lt) {
-        if (!s.notable) try cx.diags.note(0, "The LOGLOG transform is used to compute the confidence limits for the quartiles of the survivor distribution. To suppress using this transform, specify CONFTYPE=LINEAR in the PROC LIFETEST statement.", .{});
+        if (!s.notable) try cx.diags.note(0, loglog_note, .{});
         const list = try roleList(cx.arena, s);
         if (groups[0].read == 1)
             try cx.diags.note(0, "1 observation with invalid {s} values was deleted.", .{list})
