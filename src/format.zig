@@ -3123,7 +3123,7 @@ fn renderNlpctn(arena: std.mem.Allocator, x: f64, w: usize, d_in: usize) Error![
         if (w >= 3) {
             const field = try arena.alloc(u8, w);
             @memset(field, ' ');
-            field[if (dd + 3 <= w) w - dd - 3 else w - 3] = missChar(x);
+            field[if (dd + 3 < w) w - dd - 3 else w - 3] = missChar(x);
             return field;
         }
         return justRight(arena, missStr(x), w);
@@ -6909,7 +6909,7 @@ test "GAP-fmtwrite-unimpl: NLPCTIw.d/NLPCTNw.d locale-invariant percents (pp.417
     try expectFmt("  -2% ", .{ .num = -0.02 }, "nlpctn6."); // the doc example
     try expectFmt("   7.5% ", .{ .num = 0.075 }, "nlpctn8.1");
     try expectFmt("  50% ", .{ .num = 0.5 }, "nlpctn6.");
-    try expectFmt("     .", .{ .num = std.math.nan(f64) }, "nlpctn6.");
+    try expectFmt("   .  ", .{ .num = std.math.nan(f64) }, "nlpctn6."); // at the point, 2 columns from the right (SAS 9.4 M9)
 }
 
 test "GAP-fmtwrite-unimpl: FRACTw. writes reduced fractions (p.224)" {
