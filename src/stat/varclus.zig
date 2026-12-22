@@ -21,6 +21,7 @@ const Value = @import("../value.zig").Value;
 const by = @import("by_groups.zig");
 const lists = @import("variable_lists.zig");
 const dendrogram = @import("dendrogram.zig");
+const dendrogram_ods = @import("dendrogram_ods.zig");
 const pc = @import("princomp.zig");
 const A = std.mem.Allocator;
 const Out = std.ArrayList(u8);
@@ -916,7 +917,52 @@ fn clusterName(label: []const u8) bool {
     return true;
 }
 
-fn dendrogramGraph(cx: proc.ProcCtx, l0: usize, leaves: []const []const u8, h: History, group: ?usize) diag.Error!void {
+/// The rows of ODS OUTPUT Dendrogram= (SAS 9.4 runs; corpus
+/// stat_ods_output_dendrogram_data). Split k (1-based) names the cluster that
+/// keeps its number Clus2k and the new one Clus2k+1; the root is Clus1. Rows:
+/// the clusters that are split, in split order, at the proportion explained
+/// before their split; the final clusters with several variables, by cluster
+/// number, at the final proportion; the variables in VAR order at 1. A
+/// variable alone in its cluster hangs from the cluster that was split.
+pub fn dendrogramNodes(a: A, h: History, leaves: []const []const u8) error{OutOfMemory}![]const dendrogram_ods.Node {
+    const p = leaves.len;
+    const last = h.levels.len - 1;
+    const prop = struct {
+        fn at(hh: History, n: usize, level: usize) f64 {
+            return totalExplained(hh.levels[level].comps) / @as(f64, @floatFromInt(n));
+        }
+    }.at;
+    // Node number of each cluster as it stands, and the parent of each node.
+    const node = try a.alloc(usize, last + 1);
+    const parent = try a.alloc(usize, 2 * last + 2);
+    node[0] = 1;
+    parent[1] = 0;
+    const name = struct {
+        fn of(aa: A, n: usize) ![]const u8 {
+            return if (n == 0) "" else std.fmt.allocPrint(aa, "Clus{d}", .{n});
+        }
+    }.of;
+    var out: std.ArrayList(dendrogram_ods.Node) = .empty;
+    for (0..last) |k| {
+        const c = h.split_cluster[k];
+        const old = node[c];
+        try out.append(a, .{ .name = try name(a, old), .parent = try name(a, parent[old]), .height = prop(h, p, k) });
+        node[c] = 2 * (k + 1);
+        node[k + 1] = 2 * (k + 1) + 1;
+        parent[node[c]] = old;
+        parent[node[k + 1]] = old;
+    }
+    const over = try a.alloc(usize, p); // node above each variable
+    for (0..last + 1) |c| {
+        const m = try members(a, h.levels[last].group, c);
+        if (m.len > 1) try out.append(a, .{ .name = try name(a, node[c]), .parent = try name(a, parent[node[c]]), .height = prop(h, p, last) });
+        for (m) |j| over[j] = if (m.len > 1) node[c] else parent[node[c]];
+    }
+    for (leaves, over) |l, n| try out.append(a, .{ .name = l, .parent = try name(a, n), .height = 1 });
+    return out.items;
+}
+
+fn dendrogramGraph(cx: proc.ProcCtx, l0: usize, s: Spec, rep: []const Value, leaves: []const []const u8, h: History, group: ?usize) diag.Error!void {
     const a = cx.arena;
     const session = cx.graphics.?;
     const order = group orelse 1;
@@ -931,6 +977,13 @@ fn dendrogramGraph(cx: proc.ProcCtx, l0: usize, leaves: []const []const u8, h: H
     };
     const t = try tree(a, h, leaves);
     const far = dendrogram.farthest(t, 1) orelse return proc.missingDefaultGraph(cx.diags, l0, undrawn ++ "clusters that explain all the variance (STAT-VARCLUS-007)", .{});
+    // ponytail: the data set of a history without a split is not verified;
+    // that request stays a loud gap.
+    if (h.levels.len > 1) if (cx.capture) |capture| if (capture.wants("Dendrogram")) {
+        var len: usize = 0;
+        for (leaves) |l| len = @max(len, l.len);
+        try dendrogram_ods.publish(cx, capture, s.input.ds, s.by_cols, rep, try dendrogramNodes(a, h, leaves), .{ .leaf = "Variable", .value = "Proportion", .value_label = "Proportion of Variance Explained", .len = len });
+    };
     try dendrogram.queue(a, session, order, .Varclus, group, try dendrogram.render(a, t, .{ .label = "Proportion of Variance Explained", .leaf = 1 }, far));
 }
 
@@ -1073,7 +1126,7 @@ pub fn run(cx: proc.ProcCtx, out: *Out, t: []const lex.Token) diag.Error!void {
             const leaves = try a.alloc([]const u8, p);
             // The variable label identifies a leaf, the name without one.
             for (leaves, names, labels) |*l, n, lab| l.* = if (std.mem.trim(u8, lab, " ").len > 0) lab else n;
-            try dendrogramGraph(cx, l0, leaves, h, if (s.by_cols.len > 0) gi + 1 else null);
+            try dendrogramGraph(cx, l0, s, group.rows[0], leaves, h, if (s.by_cols.len > 0) gi + 1 else null);
         }
         if (created) |o| {
             const cells = try a.alloc(Value, o.columns.items.len);
