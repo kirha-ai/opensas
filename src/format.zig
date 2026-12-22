@@ -2602,9 +2602,7 @@ fn applyNest(arena: std.mem.Allocator, v: Value, spec_text: []const u8, depth: u
     // NL* en_US approximations, same house pattern as NLDATE→WORDDATE above.
     if (eqi(spec.name, "nldatm")) return renderNldatm(arena, valToNum(v), spec.w);
     if (eqi(spec.name, "nltime")) return renderTime(arena, valToNum(v), spec.w, 0, false, false);
-    // ponytail: d==0 (unspecified or explicit .0 — indistinguishable) → 2
-    // decimals, the en_US currency default; use DOLLARw.0 for 0 decimals.
-    if (eqi(spec.name, "nlmny")) return renderNum(arena, valToNum(v), spec.w, if (spec.d == 0) 2 else spec.d, true, true, false);
+    if (eqi(spec.name, "nlmny")) return renderNlmny(arena, valToNum(v), spec.w, spec.d, "$");
     // NLPCTIw.d (p.417) / NLPCTNw.d (p.418) — the two locale-INVARIANT percent
     // formats of the NL family (GAP-fmtwrite-unimpl). NLPCTI: comma grouping +
     // period decimal ALWAYS (the Comparisons paragraph pins it; the NLPCT
@@ -3132,6 +3130,7 @@ fn renderE(arena: std.mem.Allocator, x: f64, w: usize, d_requested: usize) Error
     if (!std.math.isFinite(x)) return justRight(arena, ".", w);
     const neg = x < 0;
     const ax = @abs(x);
+    if (w >= 7) return renderEWide(arena, ax, neg, w);
     const exp: i32 = if (ax == 0) 0 else @intFromFloat(@floor(@log10(ax)));
     var exp_digits: usize = 2;
     {
@@ -3166,6 +3165,147 @@ fn renderE(arena: std.mem.Allocator, x: f64, w: usize, d_requested: usize) Error
         if (d == 0) break;
     }
     return stars(arena, w);
+}
+
+/// NLMNYw.d under the en_US locale (GAP-fmtmore, measured on SAS 9.4): the
+/// default is NLMNY9.0 (no decimals, unlike the 2 the manual's example suggests:
+/// `put 1234.567 nlmny.` is `  $1,235 `); a negative value is in parentheses
+/// (`($1,234.57)`) and a positive one leaves the column of the `)` blank; the
+/// number between is the comma form at all `d` decimals when that fits, else
+/// the plain w.d ladder in what is left (no commas, fewer decimals, E notation: nlmny8.2 of 1234.567 is `$1234.6 `, of
+/// -1234.567 ` ($1235)`, nlmny6. of -1234.567 `($1E3)`); -0.004 is `($0)`; a
+/// missing value sits at the decimal point. `prefix` is the currency text (the
+/// international twin NLMNYI writes `USD` the same way; it stays loud).
+fn renderNlmny(arena: std.mem.Allocator, x: f64, w_in: usize, d: usize, prefix: []const u8) Error![]const u8 {
+    const w = if (w_in == 0) 9 else w_in;
+    if (std.math.isNan(x)) return missingAtPoint(arena, missChar(x), w, d, 0);
+    const neg = x < 0;
+    // A zero has no `)` column (`put 0 nlmny8.2` is `   $0.00`).
+    const tail: usize = if (neg) 2 else if (x == 0) 0 else 1;
+    const frame: usize = prefix.len + tail;
+    if (w <= frame) return stars(arena, w);
+    const full: ?[]const u8 = try buildFixed(arena, @abs(x), @min(d, 31), true, false);
+    const num = if (full != null and full.?.len <= w - frame)
+        full.?
+    else blk: {
+        // The `0` before the point is never given up here: decimals go first
+        // (nlmny5.2 of 0.5 is `$0.5 `, nlmny4.1 ` $1 `).
+        var dd = d;
+        while (true) : (dd -= 1) {
+            const plain = std.mem.trim(u8, try renderNum(arena, @abs(x), w - frame, dd, false, false, false), " ");
+            if (dd == 0 or plain.len == 0 or plain[0] != '.') break :blk plain;
+        }
+    };
+    if (std.mem.indexOfScalar(u8, num, '*') != null) return stars(arena, w);
+    const body = if (neg)
+        try std.mem.concat(arena, u8, &.{ "(", prefix, num, ")" })
+    else
+        try std.mem.concat(arena, u8, &.{ prefix, num, if (x == 0) "" else " " });
+    return justRight(arena, body, w);
+}
+
+/// Ew. for w >= 7 (GAP-fmtmore, measured on SAS 9.4 at w = 7..13). The mantissa
+/// `d.ddd` gets what the width leaves:
+/// - a 2-digit exponent reserves a sign column and `E+nn` (at w=7 a positive
+///   value uses the sign column for one decimal: `1.5E+00`);
+/// - a 3-digit exponent takes one more column: a positive value gives up its
+///   sign column (`1.2E+100` at w=8), a negative one loses a digit (`-1.E+100`);
+/// - when no `d.` is left the value is written as BESTw. (e7. of -1.2345E100 is
+///   ` -12E99`, of -1E100 ` -1E100`);
+/// - rounding that carries 9.99E+99 up to a 3-digit exponent drops one mantissa
+///   digit and keeps the sign column (` 1.E+100` at w=8); carrying -9.99E-100
+///   down to E-99 turns the freed exponent column into a zero (`-1.0E-99`).
+/// Rounding is half-up on the value's shortest decimal digits (1.2345E100 at 4
+/// digits is 1.235, as SAS prints); past 14 significant digits come zeros.
+fn renderEWide(arena: std.mem.Allocator, ax: f64, neg: bool, w: usize) Error![]const u8 {
+    // Shortest round-trip digits `D` and exponent: ax = D[0].D[1..] * 10^e0.
+    var dbuf: [40]u8 = undefined;
+    var nd: usize = 0;
+    var e0: i32 = 0;
+    if (ax == 0) {
+        dbuf[0] = '0';
+        nd = 1;
+    } else {
+        var sbuf: [64]u8 = undefined;
+        // A subnormal has few digits of its own (the smallest prints as 5e-324
+        // but is 4.94e-324): scale it into the normal range first.
+        const sub = ax < std.math.floatMin(f64);
+        const sci = std.fmt.bufPrint(&sbuf, "{e}", .{if (sub) ax * 1e300 else ax}) catch unreachable;
+        const e_at = std.mem.indexOfScalar(u8, sci, 'e') orelse sci.len;
+        for (sci[0..e_at]) |c| if (c != '.') {
+            dbuf[nd] = c;
+            nd += 1;
+        };
+        if (e_at < sci.len) e0 = std.fmt.parseInt(i32, sci[e_at + 1 ..], 10) catch 0;
+        if (sub) e0 -= 300;
+    }
+    const digits = dbuf[0..nd];
+    const Rounded = struct { buf: [40]u8, n: usize, exp: i32 };
+    const roundTo = struct {
+        /// `n` significant digits of `ds` (half-up), with the exponent after a carry.
+        fn f(ds: []const u8, exp: i32, n: usize) Rounded {
+            var r: Rounded = .{ .buf = undefined, .n = n, .exp = exp };
+            const keep = @min(n, 16);
+            for (0..n) |i| r.buf[i] = if (i < keep and i < ds.len) ds[i] else '0';
+            if (keep < ds.len and ds[keep] >= '5') {
+                var i = keep;
+                while (i > 0) {
+                    i -= 1;
+                    if (r.buf[i] == '9') {
+                        r.buf[i] = '0';
+                    } else {
+                        r.buf[i] += 1;
+                        return r;
+                    }
+                }
+                r.buf[0] = '1'; // 9.99 -> 10.0: the digits are all zeros now
+                r.exp += 1;
+            }
+            return r;
+        }
+    }.f;
+    const abs = struct {
+        fn f(e: i32) i32 {
+            return if (e < 0) -e else e;
+        }
+    }.f;
+    // m: the mantissa's columns (`d.` plus decimals); lead: a blank sign column.
+    var m: usize = undefined;
+    var lead: bool = false;
+    var r: Rounded = undefined;
+    if (abs(e0) < 100) {
+        const narrow_pos = !neg and w == 7;
+        m = if (narrow_pos) 3 else w - 5;
+        lead = !neg and !narrow_pos;
+        r = roundTo(digits, e0, m - 1);
+        if (abs(r.exp) >= 100) {
+            m -= 1;
+            if (m < 2) return justRight(arena, try bestNumW(arena, if (neg) -ax else ax, w), w);
+            r = roundTo(digits, e0, m - 1);
+        }
+    } else {
+        const neg_col: usize = if (neg) 1 else 0;
+        if (w < 5 + neg_col + 2) return justRight(arena, try bestNumW(arena, if (neg) -ax else ax, w), w);
+        m = w - 5 - neg_col;
+        r = roundTo(digits, e0, m - 1);
+        if (abs(r.exp) < 100) { // -9.99E-100 rounds to -1.0E-99: the exponent's column goes to one more zero
+            m += 1;
+            r.buf[r.n] = '0';
+            r.n = m - 1;
+        }
+    }
+    // No more than 14 significant digits are written; the rest are zeros (e22.
+    // of 1/3 is ` 3.333333333333300E-01`, of -2/3 `-6.666666666666600E-01`).
+    if (r.n > 14) @memset(r.buf[14..r.n], '0');
+    var body: std.ArrayList(u8) = .empty;
+    if (neg) try body.append(arena, '-') else if (lead) try body.append(arena, ' ');
+    try body.append(arena, r.buf[0]);
+    try body.append(arena, '.');
+    try body.appendSlice(arena, r.buf[1..r.n]);
+    try body.append(arena, 'E');
+    try body.append(arena, if (r.exp < 0) '-' else '+');
+    try appendPadded(arena, &body, @intCast(abs(r.exp)), 2);
+    return justRight(arena, body.items, w);
 }
 
 /// The E-body `[-]m.dddE±nn` at `d` mantissa decimals, with NO width padding —
@@ -6742,7 +6882,7 @@ test "GAP-fmtwritebatch: YYMON/JULDAY/ROMAN/WORDS/DATEAMPM/MMSS/B8601/NL* write 
     try expectFmt("140506", .{ .num = 50706 }, "b8601tm6.");
     try expectFmt("04Jul2020:14:05:06", .{ .num = 1909490706 }, "nldatm.");
     try expectFmt("14:05:06", .{ .num = 50706 }, "nltime.");
-    try expectFmt(" $1,234.00", .{ .num = 1234 }, "nlmny10.");
+    try expectFmt("   $1,234 ", .{ .num = 1234 }, "nlmny10."); // SAS 9.4: no decimals, `)` column blank (GAP-fmtmore)
     try expectFmt("                  .", .{ .num = std.math.nan(f64) }, "dateampm."); // missing, padded to 19
 }
 
