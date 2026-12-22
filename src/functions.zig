@@ -855,7 +855,17 @@ pub fn dispatch(ev: *eval.Evaluator, name: []const u8, args: []const Value) eval
         }
         if (v.value == .num) ev.diags.note(0, "Numeric values have been converted to character values at the places given by: (Line):(Column).", .{}) catch {}; // BUG-catnote: note lives here, not in catStr
         if (v.value == .num) return .{ .str = try bestFmt(ev.arena, v.value.num, 12) }; // BUG-missingrender: BEST12., right-aligned
-        return .{ .str = try catStr(ev, v.value) }; // unformatted char → itself
+        // unformatted char → itself, at the variable's length (GAP-pdvpadrest:
+        // lengthc(vvalue(w)) is 10 for a $10 w on SAS 9.4)
+        const text = try catStr(ev, v.value);
+        const width = if (v.len > 0) v.len else v.desc_len;
+        if (v.value == .str and width > text.len) {
+            const out = try ev.arena.alloc(u8, width);
+            @memcpy(out[0..text.len], text);
+            @memset(out[text.len..], ' ');
+            return .{ .str = out };
+        }
+        return .{ .str = text };
     }
     if (eqi(name, "vformatx")) { // complete format (uppercased, with period), e.g. COMMA8.2
         if (args.len != 1) return badArity(ev, name, "1", args.len);
@@ -1092,8 +1102,20 @@ pub fn dispatch(ev: *eval.Evaluator, name: []const u8, args: []const Value) eval
         // allocator): $UPCASE/$LOWCASE case-fold, $QUOTE strips quotes, $HEX decodes
         // hex pairs (BUG-upcaseinformat / BUG-quoteinformat). Done here where
         // ev.arena is available; shared with the INPUT-statement path in io.zig.
-        if (v == .str and spec.len > 0 and spec[0] == '$')
-            return .{ .str = try format.charInformat(ev.arena, informatName(spec), v.str) };
+        if (v == .str and spec.len > 0 and spec[0] == '$') {
+            const text = try format.charInformat(ev.arena, informatName(spec), v.str);
+            // GAP-pdvpadrest: $w. / $CHARw. / $UPCASEw. return w bytes (SAS 9.4:
+            // lengthc(input(w,$char12.)) is 12 for a $10 w).
+            if (ps.w > text.len and ps.w <= pdv_mod.max_char_len and
+                (ps.name.len == 0 or eqi(ps.name, "char") or eqi(ps.name, "upcase")))
+            {
+                const out = try ev.arena.alloc(u8, ps.w);
+                @memcpy(out[0..text.len], text);
+                @memset(out[text.len..], ' ');
+                return .{ .str = out };
+            }
+            return .{ .str = text };
+        }
         return v;
     }
     if (eqi(name, "put") and args.len == 3 and args[2] == .str and args[2].str.len == 2 and args[2].str[0] == '-') {
@@ -1133,7 +1155,24 @@ pub fn dispatch(ev: *eval.Evaluator, name: []const u8, args: []const Value) eval
         // zeros dropped) — not a fixed `w.d`. The generic engine treats it as
         // `w.` (d=0) and would round 36.2 → "36"; handle it here, right-justified.
         if (bestWidth(spec)) |w| return .{ .str = try bestFmt(ev.arena, toNum(v), w) };
-        const text = try format.apply(ev.arena, v, spec);
+        var text = try format.apply(ev.arena, v, spec);
+        // GAP-pdvpadrest: a width-less $QUOTE. is the value's length plus the two
+        // quotation marks (SAS 9.4: put(w,$quote.) is `"abcd"` and 6 blanks for
+        // a $10 w; eval.zig hands the variable over at full length).
+        if (v == .str and eqi(spec, "$quote.") and text.len < v.str.len + 2) {
+            const out = try ev.arena.alloc(u8, v.str.len + 2);
+            @memcpy(out[0..text.len], text);
+            @memset(out[text.len..], ' ');
+            text = out;
+        }
+        // PUTC with a width-less $UPCASE. / $QUOTE. writes 8 columns (SAS 9.4:
+        // putc(w,'$quote.') is `"abcd"` and 2 blanks).
+        if (eqi(name, "putc") and (eqi(spec, "$upcase.") or eqi(spec, "$quote.")) and text.len < 8) {
+            const out = try ev.arena.alloc(u8, 8);
+            @memcpy(out[0..text.len], text);
+            @memset(out[text.len..], ' ');
+            text = out;
+        }
         // The PUT function returns a ROMAN or NLDATE result without the
         // trailing blanks of its left-justified field, while PUTN and the PUT
         // statement keep them (SAS 9.4: lengthc(put(7,roman6.)) is 3,
@@ -8237,11 +8276,11 @@ test "cryptographic hashes: md5/sha256/hashing/hmac (Phase F batch 16)" {
     try t.expectEqual(@as(usize, 32), (try dispatch(&e, "sha256", &.{strV("abc")})).str.len);
 
     // SHA256HEX
-    try t.expectEqualStrings("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad", try str(&e, "sha256hex", &.{strV("abc")}));
+    try t.expectEqualStrings("BA7816BF8F01CFEA414140DE5DAE2223B00361A396177A9CB410FF61F20015AD", try str(&e, "sha256hex", &.{strV("abc")})); // SAS 9.4: uppercase (BUG-sha256hexcase)
 
     // SHA256HMACHEX — SAS's own documented example
     try t.expectEqualStrings(
-        "f7bc83f430538424b13298e6aa6fb143ef4d59a14946175997479dbc2d1a3cd8",
+        "F7BC83F430538424B13298E6AA6FB143EF4D59A14946175997479DBC2D1A3CD8",
         try str(&e, "sha256hmachex", &.{ strV("key"), strV("The quick brown fox jumps over the lazy dog") }),
     );
 
@@ -8621,11 +8660,19 @@ test "QA-dollarwdot: plain $w. strips leading blanks and reads a lone '.' as cha
     var e = h.ev();
     // lone '.' (incl. the blank-padded implicit num->char form) -> "" — gen2
     // VSSTRESC = input(<numeric missing>, $40.) must be blank, not "."
-    try t.expectEqualStrings("", (try dispatch(&e, "input", &.{ strV("."), strV("$8.") })).str);
-    try t.expectEqualStrings("", (try dispatch(&e, "input", &.{ strV("           ."), strV("$40.") })).str);
+    // GAP-pdvpadrest: the result is w bytes (SAS 9.4: lengthc(input('ab',$char5.))
+    // is 5, lengthc(input(w,$12.)) 12), so these compare without the padding.
+    const rt = struct {
+        fn f(v: Value) []const u8 {
+            return std.mem.trimEnd(u8, v.str, " ");
+        }
+    }.f;
+    try t.expectEqualStrings("", rt(try dispatch(&e, "input", &.{ strV("."), strV("$8.") })));
+    try t.expectEqualStrings("", rt(try dispatch(&e, "input", &.{ strV("           ."), strV("$40.") })));
+    try t.expectEqual(@as(usize, 8), (try dispatch(&e, "input", &.{ strV("."), strV("$8.") })).str.len);
     // leading blanks stripped ($w. left-aligns); interior dots untouched
-    try t.expectEqualStrings("abc", (try dispatch(&e, "input", &.{ strV("  abc"), strV("$8.") })).str);
-    try t.expectEqualStrings("a.b", (try dispatch(&e, "input", &.{ strV("a.b"), strV("$8.") })).str);
+    try t.expectEqualStrings("abc", rt(try dispatch(&e, "input", &.{ strV("  abc"), strV("$8.") })));
+    try t.expectEqualStrings("a.b", rt(try dispatch(&e, "input", &.{ strV("a.b"), strV("$8.") })));
     // $CHARw. keeps the field verbatim — no strip, no dot rule
     try t.expectEqualStrings("  . ", (try dispatch(&e, "input", &.{ strV("  . "), strV("$char4.") })).str);
 }

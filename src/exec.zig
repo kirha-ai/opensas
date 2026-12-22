@@ -2256,7 +2256,14 @@ pub const Executor = struct {
                 _ = try self.pdv.define(it.name, ty);
             },
             .assign => |aa| {
-                if (eqi(aa.target, "_infile_")) try self.useInfileVar() else _ = try self.pdv.declare(aa.target, self.staticType(aa.value));
+                if (eqi(aa.target, "_infile_")) try self.useInfileVar() else {
+                    const existed = self.pdv.indexOf(aa.target) != null;
+                    const id = try self.pdv.declare(aa.target, self.staticType(aa.value));
+                    // GAP-pdvpadrest: a variable CREATED by assigning a number is
+                    // numeric for certain, not a guess (`n=5; a=substr(n,1,2);`
+                    // makes `a` $12 on SAS 9.4, the BEST12. text of n).
+                    if (!existed and certainlyNumeric(aa.value)) self.pdv.vars.items[id].guessed = false;
+                }
                 // STAT-ARRAYLIST-001: SAS 9.4 `a=1; t=nmiss(of _numeric_);` -> 1,
                 // so the target is defined before the list resolves.
                 try self.freezeOfLists(aa.value);
@@ -2749,7 +2756,16 @@ pub const Executor = struct {
             self.update_names != null or self.modify_names != null;
         for (items) |it| {
             if (!has_src and !TextualWalk.has(w.mentioned.items, it.name) and w.fmtWidth(it.name) == null) {
-                const ps = format.parseSpec(it.fmt);
+                var ps = format.parseSpec(it.fmt);
+                // GAP-pdvpadrest: a width-less $UPCASE. / $CHAR. / $QUOTE. creates
+                // a $8 variable and $HEX. a $1 one (SAS 9.4: `format f $upcase.;
+                // f=upcase(w);` has vlength 8 whatever w's length).
+                if (ps.is_char and ps.w == 0 and it.fmt.len > 0 and it.fmt[0] == '$') {
+                    if (eqi(ps.name, "upcase") or eqi(ps.name, "char") or eqi(ps.name, "quote")) ps.w = 8;
+                    if (eqi(ps.name, "hex")) ps.w = 1;
+                } else if (ps.is_char and eqi(ps.name, "hex")) {
+                    ps.w = @max(ps.w / 2, 1); // `format k $hex8.;` creates a $4 variable
+                }
                 if (ps.is_char and ps.w > 0) {
                     try w.fmt_created.append(self.arena, .{ .name = it.name, .w = ps.w });
                     // the created var's own storage length too: `format q $5.;
@@ -2813,6 +2829,16 @@ pub const Executor = struct {
                 // GETOPTION / RESOLVE / INPUTC / PUTN / MD5 / SHA256 / HASHING /
                 // UUIDGEN / HTMLENCODE / URLENCODE / COLLATE are 200; STNAME /
                 // FIPNAME / ZIPSTATE are 20.
+                // GAP-pdvpadrest: SUBSTRN of a numeric VARIABLE is $32767 on SAS 9.4
+                // (SUBSTR of one is $12).
+                if (eqi(c.name, "substrn") and c.args.len > 0) {
+                    if (c.args[0] == .num) return 8; // a numeric constant: $8
+                    const numeric_arg = switch (c.args[0]) {
+                        .variable => |nm| if (self.pdv.indexOf(nm)) |vi| self.pdv.vars.items[vi].type != .char and !self.pdv.vars.items[vi].guessed else false,
+                        else => false,
+                    };
+                    if (numeric_arg) return pdv_mod.max_char_len;
+                }
                 inline for (.{
                     "substr",  "substrn",   "ksubstr",  "ksubstrb", "upcase",  "lowcase",   "strip",  "trim",
                     "left",    "compress",  "translate", "propcase", "reverse", "compbl",    "scan",   "scanq",
@@ -3296,6 +3322,19 @@ pub const Executor = struct {
     /// guessed var); a never-executed path keeps the guess, so only its
     /// missing-flavor / column type ride on it. ponytail: `input(x, $…)` and
     /// exotic char functions type as num until a real program cares.
+    /// A value that is numeric whatever the variables hold: a number, a missing
+    /// value, a prefix operator, arithmetic or a comparison.
+    fn certainlyNumeric(e: *const ast.Expr) bool {
+        return switch (e.*) {
+            .num, .missing, .unary => true,
+            .binary => |b| switch (b.op) {
+                .add, .sub, .mul, .div, .pow, .eq, .ne, .lt, .le, .gt, .ge => true,
+                else => false,
+            },
+            else => false,
+        };
+    }
+
     fn staticType(self: *const Executor, e: *const ast.Expr) pdv_mod.VarType {
         return switch (e.*) {
             .str => .char,

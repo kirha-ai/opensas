@@ -853,6 +853,11 @@ pub const Evaluator = struct {
         if (eqi(name, "ifc")) return ai >= 1;
         if (eqi(name, "choosec") or eqi(name, "catq")) return ai >= 1;
         if (eqi(name, "hashing") or eqi(name, "hashing_hex")) return ai == 1;
+        // GAP-pdvpadrest: the target and the replacement of TRANWRD / TRANSTRN and
+        // the character lists of TRANSLATE are read at full width too (SAS 9.4:
+        // with fr $3 = 'b', tranwrd('abc b',fr,'x') finds nothing, the target is
+        // `b` and two blanks).
+        if (eqi(name, "tranwrd") or eqi(name, "transtrn") or eqi(name, "translate")) return true;
         if (ai != 0) return false;
         // INPUT / INPUTC: only a character informat reads the blanks as data
         if (eqi(name, "input")) return c.args.len == 2 and c.args[1] == .str and c.args[1].str.len > 0 and c.args[1].str[0] == '$';
@@ -862,12 +867,15 @@ pub const Evaluator = struct {
         if (eqi(name, "put")) {
             if (c.args.len != 2 or c.args[1] != .str) return false;
             const spec = c.args[1].str;
+            // GAP-pdvpadrest: a width-less $UPCASE. / $QUOTE. takes the variable's
+            // length (`put(w,$upcase.)` is 10 bytes, `put(w,$quote.)` 12).
+            if (eqi(spec, "$upcase.") or eqi(spec, "$quote.")) return true;
             return (spec.len >= 5 and eqi(spec[0..5], "$char")) or (spec.len >= 4 and eqi(spec[0..4], "$hex"));
         }
         inline for (.{
             "upcase",    "lowcase",    "left",       "right",   "reverse", "propcase",
             "translate", "tranwrd",    "transtrn",   "compress", "compbl",  "quote",
-            "repeat",    "scan",       "char",       "md5",     "sha256",
+            "repeat",    "scan",       "char",       "md5",     "sha256",  "dequote",
             "sha256hex", "urlencode",  "htmlencode", "inputc",  "kupcase", "klowcase",
             "kreverse",  "kverify",
         }) |f| if (eqi(name, f)) return true;

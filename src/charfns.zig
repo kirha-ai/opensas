@@ -262,7 +262,7 @@ pub fn dispatch(ev: *eval.Evaluator, name: []const u8, args: []const Value) eval
     }
 
     // ── cryptographic message digests (std.crypto). MD5/SHA256 return the RAW
-    // binary digest; the *HEX / HASHING family return a lowercase-hex string.
+    // binary digest; the *HEX / HASHING family return an UPPERCASE hex string.
     if (eqi(name, "md5")) {
         if (args.len != 1) return badArity(ev, name, "1", args.len);
         var d: [16]u8 = undefined;
@@ -275,11 +275,12 @@ pub fn dispatch(ev: *eval.Evaluator, name: []const u8, args: []const Value) eval
         std.crypto.hash.sha2.Sha256.hash(try toStr(ev, args[0]), &d, .{});
         return .{ .str = try ev.arena.dupe(u8, &d) };
     }
-    if (eqi(name, "sha256hex")) { // hex SHA256 digest; optional flag arg accepted (ignored)
+    if (eqi(name, "sha256hex")) { // hex SHA256 digest, UPPERCASE as SAS 9.4 writes it (BUG-sha256hexcase)
         if (args.len < 1 or args.len > 2) return badArity(ev, name, "1 or 2", args.len);
         var d: [32]u8 = undefined;
-        std.crypto.hash.sha2.Sha256.hash(try toStr(ev, args[0]), &d, .{});
-        return .{ .str = try hexEncode(ev, &d) };
+        const msg = (try hexMessage(ev, try toStr(ev, args[0]), if (args.len > 1) args[1] else null)) orelse return domErrChar(ev, name);
+        std.crypto.hash.sha2.Sha256.hash(msg, &d, .{});
+        return .{ .str = try hexEncodeUpper(ev, &d) };
     }
     if (eqi(name, "sha256hmachex")) { // HMAC-SHA256(key,msg) as hex
         if (args.len != 2) return badArity(ev, name, "2", args.len);
@@ -287,7 +288,7 @@ pub fn dispatch(ev: *eval.Evaluator, name: []const u8, args: []const Value) eval
         const msg = try toStr(ev, args[1]);
         var d: [32]u8 = undefined;
         std.crypto.auth.hmac.sha2.HmacSha256.create(&d, msg, key);
-        return .{ .str = try hexEncode(ev, &d) };
+        return .{ .str = try hexEncodeUpper(ev, &d) }; // SAS 9.4: uppercase
     }
     if (eqi(name, "hashing")) { // HASHING(method, message [,flag]) → hex digest
         if (args.len < 2 or args.len > 3) return badArity(ev, name, "2 or 3", args.len);
@@ -298,7 +299,8 @@ pub fn dispatch(ev: *eval.Evaluator, name: []const u8, args: []const Value) eval
         // mode verbatim — "If method is invalid, the returned digest is blank,
         // and a note, warning, or error message is issued stating that the
         // argument is invalid." — so this is doc-mandated, not house consistency.
-        const n = hashDigest(method, try toStr(ev, args[1]), &buf) orelse return domErrChar(ev, name);
+        const hmsg = (try hexMessage(ev, try toStr(ev, args[1]), if (args.len > 2) args[2] else null)) orelse return domErrChar(ev, name);
+        const n = hashDigest(method, hmsg, &buf) orelse return domErrChar(ev, name);
         return .{ .str = try hexEncodeUpper(ev, buf[0..n]) }; // SAS HASHING → UPPERCASE hex (doc p.975)
     }
     if (eqi(name, "hashing_hmac")) { // HASHING_HMAC(method, key, message [,flag]) → hex
@@ -309,7 +311,8 @@ pub fn dispatch(ev: *eval.Evaluator, name: []const u8, args: []const Value) eval
         // BUG-charfnsmissingtype: unknown method → blank CHARACTER, never `.`
         // BUG-charfnsnodomerr: loud, on p.979's own sentence — identical wording
         // to HASHING's ("a note, warning, or error message is issued").
-        const n = hmacDigest(method, key, try toStr(ev, args[2]), &buf) orelse return domErrChar(ev, name);
+        const hmsg = (try hexMessage(ev, try toStr(ev, args[2]), if (args.len > 3) args[3] else null)) orelse return domErrChar(ev, name);
+        const n = hmacDigest(method, key, hmsg, &buf) orelse return domErrChar(ev, name);
         return .{ .str = try hexEncodeUpper(ev, buf[0..n]) }; // SAS → UPPERCASE hex, matches HASHING_TERM
     }
     // ── character classification: position of first char in/not-in a class
@@ -618,17 +621,24 @@ pub fn dispatch(ev: *eval.Evaluator, name: []const u8, args: []const Value) eval
     }
     if (eqi(name, "dequote")) {
         if (args.len != 1) return badArity(ev, name, "1", args.len);
-        const s = std.mem.trim(u8, try toStr(ev, args[0]), " ");
-        if (s.len >= 2 and (s[0] == '"' or s[0] == '\'') and s[s.len - 1] == s[0]) {
+        // GAP-pdvpadrest (SAS 9.4): only a value that STARTS with a quotation mark
+        // is dequoted, up to the matching mark, and what follows is dropped
+        // (dequote('"ab" cd') is `ab`); any other value comes back whole, blanks
+        // included (lengthc(dequote(w)) is 10 for a $10 w, dequote(' "ab"') keeps
+        // its quotes).
+        const s = try toStr(ev, args[0]);
+        if (s.len >= 2 and (s[0] == '"' or s[0] == '\'')) {
             const qc = s[0];
-            const inner = s[1 .. s.len - 1];
             var out: std.ArrayList(u8) = .empty;
-            var i: usize = 0;
-            while (i < inner.len) : (i += 1) {
-                try out.append(ev.arena, inner[i]);
-                if (inner[i] == qc and i + 1 < inner.len and inner[i + 1] == qc) i += 1; // collapse doubled
+            var i: usize = 1;
+            while (i < s.len) : (i += 1) {
+                if (s[i] == qc) {
+                    if (i + 1 < s.len and s[i + 1] == qc) {
+                        i += 1; // a doubled mark is one
+                    } else return .{ .str = out.items };
+                }
+                try out.append(ev.arena, s[i]);
             }
-            return .{ .str = out.items };
         }
         return .{ .str = s };
     }
@@ -1338,6 +1348,25 @@ fn near(actual: f64, expected: f64) !void {
 
 fn constant1(e: *eval.Evaluator, cn: []const u8) !Value {
     return (try dispatch(e, "constant", &.{.{ .str = cn }})) orelse error.NotMine;
+}
+
+/// The message of SHA256HEX / HASHING under its flag argument. A nonzero flag
+/// (SAS 9.4, measured for 1 and 2: hashing('SHA256','abcd',1) is the digest of
+/// the two bytes AB CD) says the message is hexadecimal text; trailing blanks are not part of it.
+/// Null: not hexadecimal, which SAS cannot hash either.
+fn hexMessage(ev: *eval.Evaluator, msg: []const u8, flag: ?Value) eval.Error!?[]const u8 {
+    const f = flag orelse return msg;
+    const fv = toNum(f);
+    if (isMiss(fv) or fv == 0) return msg;
+    const text = std.mem.trimEnd(u8, msg, " ");
+    if (text.len % 2 != 0) return null;
+    const out = try ev.arena.alloc(u8, text.len / 2);
+    for (out, 0..) |*o, k| {
+        const hi = std.fmt.charToDigit(text[2 * k], 16) catch return null;
+        const lo = std.fmt.charToDigit(text[2 * k + 1], 16) catch return null;
+        o.* = hi * 16 + lo;
+    }
+    return out;
 }
 
 test "GAP-constmissing: CONSTANT's documented names + EXACTINT nbytes (doc p.555-559)" {

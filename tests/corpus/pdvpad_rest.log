@@ -1,0 +1,59 @@
+NOTE: Numeric values have been converted to character values at the places given by: (Line):(Column).
+A1 l1=10 l2=10 l3=12 l4=2 l5=4 l6=12 l7=12 l8=12 l9=10
+A2 v1=8 v2=8 v3=8 v4=1 f=ABCD g=abcd h="abcd" k=61
+NOTE: Numeric values have been converted to character values at the places given by: (Line):(Column).
+NOTE: Numeric values have been converted to character values at the places given by: (Line):(Column).
+NOTE: Numeric values have been converted to character values at the places given by: (Line):(Column).
+NOTE: Numeric values have been converted to character values at the places given by: (Line):(Column).
+NOTE: Numeric values have been converted to character values at the places given by: (Line):(Column).
+NOTE: Numeric values have been converted to character values at the places given by: (Line):(Column).
+NOTE: Numeric values have been converted to character values at the places given by: (Line):(Column).
+NOTE: Numeric values have been converted to character values at the places given by: (Line):(Column).
+NOTE: Numeric values have been converted to character values at the places given by: (Line):(Column).
+NOTE: Numeric values have been converted to character values at the places given by: (Line):(Column).
+NOTE: Numeric values have been converted to character values at the places given by: (Line):(Column).
+NOTE: Numeric values have been converted to character values at the places given by: (Line):(Column).
+NOTE: Numeric values have been converted to character values at the places given by: (Line):(Column).
+A3 va=12 vb=12 vc=12 vd=12 ve=12 vu=12 vcc=200 vct=200 vrv=12 vcp=12 vtw=200 vtl=12 vrp=200 vqq=200 vsn=32767 vpn=3
+A4 [            ] [5           ] [5           ] [5           ]
+A5 s=[abc b]
+A5 s=[ax  c]
+A5 s=[abc]
+A5 s=[ax  c]
+A5 s=[axc]
+A5 s=[ax c]
+A5 s=[axyc]
+A5 s=[abc b]
+A5 s=[abc b]
+A5 s=[abcd      ]
+A6 l1=12 l2=10 l3=5 l4=9
+A7 s=[abcd      ]
+A7 s=[abcd        ]
+A7 s=[ABCD      ]
+A7 s=[ABCD        ]
+A7 s=["abcd"      ]
+A7 s=["abcd"        ]
+A7 s=[abc]
+A7 s=[ABCD]
+A7 s=[abcd    ]
+NOTE: Numeric values have been converted to character values at the places given by: (Line):(Column).
+NOTE: Numeric values have been converted to character values at the places given by: (Line):(Column).
+NOTE: Numeric values have been converted to character values at the places given by: (Line):(Column).
+NOTE: Numeric values have been converted to character values at the places given by: (Line):(Column).
+NOTE: Numeric values have been converted to character values at the places given by: (Line):(Column).
+NOTE: Numeric values have been converted to character values at the places given by: (Line):(Column).
+NOTE: Numeric values have been converted to character values at the places given by: (Line):(Column).
+NOTE: Numeric values have been converted to character values at the places given by: (Line):(Column).
+B1 v1=12 v2=12 v3=12 v4=12 v5=12 v6=12 v7=32767 v8=10 v9=8
+B2 v1=12 v2=3 v3=4 v4=12 f1=AB f2=abc f3=61626364 f4="ab"
+B3 l1=10 l2=4 l3=6 l4=7 l5=2 l6=5
+B4 s=[  ab  ]
+B4 s=[  ab      ]
+B4 s=[ab]
+B4 s=[ "ab"  ]
+B6 l1=12 l2=3 l3=12 l4=10
+B7 l1=3 l2=20 l3=5 l4=10 l5=2 l6=12 l7=12
+B8 l1=10 l2=12 l3=20 l4=10 l5=4 l6=2 l7=12 l8=8 l9=8
+B9 s=["  ab"      ]
+B9 s=["abcd"  ]
+B9 s=[xyzd      ]
