@@ -1702,7 +1702,7 @@ fn isTableConstraintStart(tok: Token) bool {
 
 /// True for a PROC SQL column type keyword (`num`, `char`, `date`, …).
 fn isTypeKeyword(tok: Token) bool {
-    inline for (.{ "num", "numeric", "char", "varchar", "character", "int", "integer", "smallint", "dec", "decimal", "float", "real", "double", "date", "time", "datetime" }) |kw|
+    inline for (.{ "num", "numeric", "char", "varchar", "character", "int", "integer", "smallint", "dec", "decimal", "float", "real", "double", "date", "datetime" }) |kw|
         if (tkKw(tok, kw)) return true;
     return false;
 }
@@ -1711,6 +1711,7 @@ fn isTypeKeyword(tok: Token) bool {
 const TypeRegion = struct {
     ty: VarType = .num,
     width: ?usize = null, // declared char(n)/varchar(n) width (GAP-sqldatatypewidth)
+    is_date: bool = false, // DATE (or the DATETIME SAS reads as a misspelt DATE)
     kws: usize = 0, // type keywords in the region
     first_kw: ?usize = null, // index of the first one, relative to `item`
     end: usize, // first token past the region (the suffix start)
@@ -1760,6 +1761,7 @@ fn scanTypeRegion(item: []const Token, start: usize) TypeRegion {
             r.kws += 1;
             if (r.first_kw == null) r.first_kw = i;
         }
+        if (tkKw(item[i], "date") or tkKw(item[i], "datetime")) r.is_date = true;
         if (tkKw(item[i], "char") or tkKw(item[i], "varchar") or tkKw(item[i], "character")) {
             r.ty = .char;
             // `char ( n )` — the declared storage width. A numeric type's `(p,s)` is
@@ -1911,6 +1913,15 @@ fn parseColumnOrConstraint(arena: std.mem.Allocator, diags: *diag.Diagnostics, d
     }
     const col_idx = try ds.addColumn(cname, ty);
     if (width) |w| ds.columns.items[col_idx].len = w;
+    // A DATE column carries FORMAT=DATE. and INFORMAT=DATE. (SAS 9.4 run: a later
+    // format=/informat= modifier replaces its own half). SAS reads DATETIME as a
+    // misspelt DATE with a warning; TIME is not a type there (syntax error).
+    if (tr.is_date) {
+        ds.columns.items[col_idx].format = "DATE.";
+        ds.columns.items[col_idx].informat = "DATE.";
+        if (tkKw(item[tr.first_kw.?], "datetime"))
+            try diags.report(.warning, item[0].line, "Assuming the symbol DATE was misspelled as datetime.", .{});
+    }
     try parseColSuffix(arena, diags, ds, col_idx, cname, cons, item, i, item[0].line);
 }
 
