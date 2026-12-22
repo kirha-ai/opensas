@@ -1903,11 +1903,15 @@ pub fn runMeans(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) diag.
             want = true;
         };
         if (!want) break :blk null;
-        if (fcol != null or exclnpwgt)
-            return failGap(diags, 0, "PROC MEANS: IDGROUP OBS with FREQ or EXCLNPWGT is not yet supported", .{});
+        // SAS 9.4 runs: IDGROUP selects among the observations once each
+        // (FREQ replicates them for the statistics only), but EXCLNPWGT is
+        // not applied to the selection or to _FREQ_ — this path drops those
+        // observations up front, so it stays loud.
+        if (exclnpwgt)
+            return failGap(diags, 0, "PROC MEANS: IDGROUP OBS with EXCLNPWGT is not yet supported", .{});
         const m = try arena.create(ObsPos);
         m.* = .empty;
-        for (ds.rows.items, 1..) |r, n| try m.put(arena, @intFromPtr(r.ptr), n);
+        for (selected_input.ds.rows.items, 1..) |r, n| try m.put(arena, @intFromPtr(r.ptr), n); // before FREQ expansion
         break :blk m;
     };
     if (ccols.items.len > 0 and !missing_opt) {
@@ -2001,7 +2005,7 @@ pub fn runMeans(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) diag.
     for (out_stmts.items, 1..) |*os, os_no| {
         for (os.groups.items) |g| {
             if (g.idg) |spec| {
-                try resolveIdGroup(arena, diags, ds, spec, &os.stats, obs_pos);
+                try resolveIdGroup(arena, diags, ds, spec, &os.stats, obs_pos, fcol != null);
                 continue;
             }
             if (g.names.len == 0) {
@@ -2929,6 +2933,9 @@ const IdGroupSel = struct {
     /// after WHERE (SAS 9.4 runs: BY groups and dropped missing-CLASS rows do
     /// not renumber).
     obs_pos: ?*const ObsPos = null,
+    /// FREQ replicates each row (adjacent copies of one address): select among
+    /// the distinct observations.
+    dedupe: bool = false,
 };
 
 const ObsPos = std.AutoHashMapUnmanaged(usize, usize);
@@ -2951,6 +2958,7 @@ fn idgValue(sel: *const IdGroupSel, rows: []const []const Value, col: usize, k: 
     while (step < k) : (step += 1) {
         var best: ?usize = null;
         for (rows, 0..) |r, p| {
+            if (sel.dedupe and p > 0 and rows[p - 1].ptr == r.ptr) continue;
             if (!sel.missing) {
                 const miss = for (sel.crit_cols) |c| {
                     if (r[c].isMissing()) break true;
@@ -3092,12 +3100,12 @@ fn parseIdGroup(arena: std.mem.Allocator, diags: *diag.Diagnostics, toks: []cons
 /// One OUTPUT column per OUT variable per selected observation: the given
 /// name (else the variable's name), suffixed `_k` when OUT[n] has n > 1,
 /// grouped by variable (SAS 9.4 run).
-fn resolveIdGroup(arena: std.mem.Allocator, diags: *diag.Diagnostics, ds: *const Dataset, spec: *const IdGroupSpec, stats: *std.ArrayList(OutStat), obs_pos: ?*const ObsPos) !void {
+fn resolveIdGroup(arena: std.mem.Allocator, diags: *diag.Diagnostics, ds: *const Dataset, spec: *const IdGroupSpec, stats: *std.ArrayList(OutStat), obs_pos: ?*const ObsPos, dedupe: bool) !void {
     const cols = try arena.alloc(usize, spec.crit_vars.len);
     for (spec.crit_vars, cols) |nm, *c| c.* = ds.indexOf(nm) orelse
         return diags.fail(error.ParseError, 0, "PROC MEANS: IDGROUP variable {s} not in {s}", .{ nm, ds.name });
     const sel = try arena.create(IdGroupSel);
-    sel.* = .{ .crit_cols = cols, .crit_max = spec.crit_max, .missing = spec.missing, .last = spec.last, .obs_pos = obs_pos };
+    sel.* = .{ .crit_cols = cols, .crit_max = spec.crit_max, .missing = spec.missing, .last = spec.last, .obs_pos = obs_pos, .dedupe = dedupe };
     for (spec.out_vars, 0..) |ov, j| {
         const acol = ds.indexOf(ov) orelse
             return diags.fail(error.ParseError, 0, "PROC MEANS: IDGROUP variable {s} not in {s}", .{ ov, ds.name });
