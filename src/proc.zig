@@ -2244,9 +2244,12 @@ const MeansListing = struct {
                         const x = statValueA(sk, s, val_alpha);
                         // Missing or ±inf (BUG-procinf) prints `.`: at the decimal
                         // point under t Value and Pr > |t| (SAS run), else last.
-                        if (sk == .sumwgt and s.n == 0) break :blk ".";
+                        // The period is OPTIONS MISSING='X' when one is set
+                        // (SAS 9.4 M9 run: `X` under Std Dev for N=1).
+                        const dot = missingDot();
+                        if (sk == .sumwgt and s.n == 0) break :blk dot;
                         // MAXDEC=d aligns it at the decimal point as well.
-                        if (!std.math.isFinite(x)) break :blk if (sk == .t) ".  " else if (sk == .probt) ".    " else if (m.maxdec) |d| try std.fmt.allocPrint(arena, ".{s}", .{("        ")[0..d]}) else ".";
+                        if (!std.math.isFinite(x)) break :blk if (sk == .t) try std.fmt.allocPrint(arena, "{s}  ", .{dot}) else if (sk == .probt) try std.fmt.allocPrint(arena, "{s}    ", .{dot}) else if (m.maxdec) |d| try std.fmt.allocPrint(arena, "{s}{s}", .{ dot, ("        ")[0..d] }) else dot;
                         break :blk switch (sk) {
                             .t => std.mem.trim(u8, try format.apply(arena, .{ .num = x }, "7.2"), " "),
                             .probt => std.mem.trim(u8, try format.apply(arena, .{ .num = x }, "pvalue6.4"), " "),
@@ -2335,9 +2338,9 @@ const MeansListing = struct {
                 // a value no range of the user format covers keeps its
                 // right-aligned fallback text (SAS run: `   3` under a
                 // 4-wide format), the labels stay left-aligned
-                std.mem.trimEnd(u8, try cellText(arena, g.rep[ci]), " ")
+                std.mem.trimEnd(u8, try levelText(arena, g.rep[ci]), " ")
             else
-                std.mem.trim(u8, try cellText(arena, g.rep[ci]), " ");
+                std.mem.trim(u8, try levelText(arena, g.rep[ci]), " ");
         };
         data_w = @max(data_w, widest(cells));
         const h = try means_listing.wrapHead(arena, meansLabel(info) orelse info.name, data_w);
@@ -2874,6 +2877,25 @@ test "STAT-CENTER-001 the NOCENTER BY line is flush left" {
     out.clearRetainingCapacity();
     try appendByLine(a, &out, ds, &.{numV(1)}, &.{0});
     try std.testing.expect(std.mem.startsWith(u8, out.items, "\n      "));
+}
+
+/// The one-character text of the ordinary numeric missing in a listing:
+/// OPTIONS MISSING= (default `.`).
+pub fn missingDot() []const u8 {
+    const tab = comptime blk: {
+        var t256: [256]u8 = undefined;
+        for (&t256, 0..) |*b, i| b.* = i;
+        break :blk t256;
+    };
+    return tab[io.global_missing..][0..1];
+}
+
+/// cellText for a value a LISTING shows (a CLASS level, a table cell): the
+/// ordinary missing prints as OPTIONS MISSING= says, a special missing keeps
+/// its letter. cellText itself stays `.` — it also builds keys and data.
+pub fn levelText(arena: std.mem.Allocator, v: Value) ![]const u8 {
+    if (v == .num and std.math.isNan(v.num) and Value.missingChar(v.num) == '.') return missingDot();
+    return cellText(arena, v);
 }
 
 pub fn cellText(arena: std.mem.Allocator, v: Value) ![]const u8 {
@@ -12313,7 +12335,10 @@ fn tabNum(arena: std.mem.Allocator, x: f64) ![]const u8 {
 /// (GAP-tabformat), else the BEST12. default. Width scans must render through
 /// the same path so the column width matches the printed text.
 fn tabCell(arena: std.mem.Allocator, x: f64, fmt: ?[]const u8) ![]const u8 {
-    if (!std.math.isFinite(x)) return "."; // missing stays missing under any format
+    // Missing stays missing under any format; a data CELL shows it as
+    // OPTIONS MISSING= says (SAS 9.4 M9 run: `X`), while a missing CLASS
+    // level keeps its period there (tabNum).
+    if (!std.math.isFinite(x)) return missingDot();
     if (fmt) |spec| return format.apply(arena, .{ .num = x }, spec);
     return tabNum(arena, x);
 }
@@ -13430,30 +13455,16 @@ pub fn runFormat(cx: ProcCtx, toks: []const Token) diag.Error!void {
                     e.skey_hi = toks[i].text;
                     i += 1;
                 }
-            } else if (toks[i].tag == .number or tkKw(toks[i], "low") or tkKw(toks[i], "high") or
+            } else if (toks[i].tag == .number or toks[i].tag == .dot or tkKw(toks[i], "low") or tkKw(toks[i], "high") or
                 (atTag(toks, i, .minus) and i + 1 < toks.len and toks[i + 1].tag == .number))
             {
-                parseNumRange(toks, &i, &e);
-            } else if (atTag(toks, i, .dot)) {
-                // `.` / `.A`-`.Z` / `._` (numeric missing) as a VALUE key. The entry
-                // holds the NaN bits of exactly that missing (lo == hi), the way a
-                // .sas7bcat catalog loads it; numEntryFor matches it bit for bit.
-                // SAS 9.4: put(.A, v.) finds `.A=` only, `.=` matches plain `.`.
-                // A missing RANGE (`.-.Z`, `low-.`) stays unsupported.
-                i += 1;
-                var letter: u8 = '.';
-                if (i < toks.len and toks[i].tag == .name and toks[i].text.len == 1 and
-                    toks[i].line == toks[i - 1].line and !atTag(toks, i + 1, .minus) and
-                    (std.ascii.isAlphabetic(toks[i].text[0]) or toks[i].text[0] == '_'))
-                {
-                    letter = toks[i].text[0];
-                    i += 1;
-                }
-                if (atTag(toks, i, .minus))
-                    return failGap(diags, toks[i].line, "PROC FORMAT: a missing-value RANGE in VALUE ('.-.Z') is not supported", .{});
-                const mv = if (letter == '.') Value.missing else Value.specialMissing(letter);
-                e.lo = mv.num;
-                e.hi = mv.num;
+                // A number or range, or a numeric missing: `.` / `.A`-`.Z` /
+                // `._` and a missing RANGE (`.-.Z`, `._-<.B`). A missing key
+                // holds the NaN bits of exactly that missing, the way a
+                // .sas7bcat catalog loads it. SAS 9.4: put(.A, v.) finds
+                // `.A=` or a missing range that holds .A (`._` < `.` < `.A`
+                // … `.Z`); `.=` matches plain `.` only; `low-.` is an error.
+                try parseNumOrMissingRange(diags, toks, &i, &e);
             } else {
                 return diags.fail(error.ParseError, toks[i].line, "PROC FORMAT: unsupported VALUE entry '{s}' (entries are number/low/high ranges or 'char' keys)", .{toks[i].text});
             }
@@ -14617,12 +14628,33 @@ test "PROC FORMAT fail-loud: INVALUE / unknown statement / (multilabel) / overla
         try runFormat(.{ .arena = a, .lib = &lib, .diags = &diags }, toks);
         try t.expect(!diags.hasErrors());
     }
-    // A missing-value RANGE key errors instead of being silently dropped (a single '.' key is supported, BUG-missingrender).
+    // A missing-value RANGE key (GAP-missingmore). Real SAS 9.4 M9, with
+    // `._` < `.` < `.A` … `.Z`: under `.-.Z` the `._` is not in the range;
+    // `._-<.B` holds ._ . and .A; `.<-.B` holds .A and .B.
     {
         var diags = diag.Diagnostics.init(a);
         var lib = Library.init(a);
-        const toks = try lex.tokenize(a, "proc format; value m .-.Z='miss' 0='zero'; run;", &diags);
+        const toks = try lex.tokenize(a, "proc format; value m .-.Z='miss' 0='zero'; value me ._-<.B='ub' other='o'; value mf .<-.B='ub' other='o'; run;", &diags);
+        try runFormat(.{ .arena = a, .lib = &lib, .diags = &diags }, toks);
+        try t.expect(!diags.hasErrors());
+        const V = Value.specialMissing;
+        try t.expectEqualStrings("miss", try format.apply(a, Value.missing, "m."));
+        try t.expectEqualStrings("miss", try format.apply(a, V('Z'), "m."));
+        try t.expectEqualStrings("_", std.mem.trim(u8, try format.apply(a, V('_'), "m."), " "));
+        try t.expectEqualStrings("zero", try format.apply(a, .{ .num = 0 }, "m."));
+        try t.expectEqualStrings("ub", try format.apply(a, V('_'), "me."));
+        try t.expectEqualStrings("ub", try format.apply(a, V('A'), "me."));
+        try t.expectEqualStrings("o", std.mem.trim(u8, try format.apply(a, V('B'), "me."), " "));
+        try t.expectEqualStrings("o", std.mem.trim(u8, try format.apply(a, Value.missing, "mf."), " "));
+        try t.expectEqualStrings("ub", try format.apply(a, V('B'), "mf."));
+    }
+    // SAS 9.4: "Cannot mix missing and nonmissing values in the same range".
+    inline for (.{ "value mc low-.='x';", "value md .A-high='x';" }) |stmt| {
+        var diags = diag.Diagnostics.init(a);
+        var lib = Library.init(a);
+        const toks = try lex.tokenize(a, "proc format; " ++ stmt ++ " run;", &diags);
         try t.expectError(error.ParseError, runFormat(.{ .arena = a, .lib = &lib, .diags = &diags }, toks));
+        try t.expect(std.mem.indexOf(u8, try diags.render(), "cannot mix missing and nonmissing") != null);
     }
 }
 
@@ -21336,13 +21368,6 @@ test "D-009: a recognized-but-unsupported PROC construct exits 2, a typo stays 1
         diag.resetGap();
         var d = diag.Diagnostics.init(a);
         const toks = try lex.tokenize(a, "proc format; value f (multilabel) 1='a' 1='b'; run;", &d);
-        try t.expectError(error.ParseError, runFormat(.{ .arena = a, .lib = &lib, .diags = &d }, toks));
-        try t.expectEqual(@as(u8, 2), diag.exitCode(diag.gapHit(), d.hasErrors()));
-    }
-    {
-        diag.resetGap();
-        var d = diag.Diagnostics.init(a);
-        const toks = try lex.tokenize(a, "proc format; value f .-.Z='missing' 1='a'; run;", &d);
         try t.expectError(error.ParseError, runFormat(.{ .arena = a, .lib = &lib, .diags = &d }, toks));
         try t.expectEqual(@as(u8, 2), diag.exitCode(diag.gapHit(), d.hasErrors()));
     }

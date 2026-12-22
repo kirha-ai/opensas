@@ -120,6 +120,7 @@ const FmtIndex = struct {
     // Numeric MISSING keys (.A=, .=) by NaN bit pattern: a missing value
     // matches only its exact key, never through FUZZ.
     nan_map: std.AutoHashMapUnmanaged(u64, *const UserFmtEntry) = .empty,
+    miss_ranges: bool = false, // a missing RANGE key (`.-.Z`) exists: scan for it
     other: ?*const UserFmtEntry = null, // precomputed OTHER= entry (first wins), so a miss is O(1)
     // char: discrete keys only, served by char_map. numeric: `ranges` built
     // (non-overlapping) and served by the fuzzed binary search. false → the
@@ -434,7 +435,11 @@ fn buildOne(a: std.mem.Allocator, uf: UserFmt, fi: *FmtIndex) !void {
     // entry goes to the sorted range table the fuzzed binary search walks —
     // discrete codes included, since FUZZ makes even `1=` a [1-f,1+f] range.
     for (uf.entries, 0..) |e, k| {
-        if (e.is_other or !std.math.isNan(e.lo) or @as(u64, @bitCast(e.lo)) != @as(u64, @bitCast(e.hi))) continue;
+        if (e.is_other or !std.math.isNan(e.lo)) continue;
+        if (@as(u64, @bitCast(e.lo)) != @as(u64, @bitCast(e.hi)) or e.lo_excl or e.hi_excl) {
+            fi.miss_ranges = true; // served by numEntryFor's scan
+            continue;
+        }
         const gop = try fi.nan_map.getOrPut(a, @bitCast(e.lo));
         if (!gop.found_existing) gop.value_ptr.* = &uf.entries[k];
     }
@@ -527,10 +532,15 @@ fn numEntryFor(uf: UserFmt, i: usize, v: Value) ?UserFmtEntry {
     const fi: ?*const FmtIndex = if (i < fmt_index.len) &fmt_index[i] else null;
     if (std.math.isNan(x)) {
         if (v != .num) return null;
-        if (fi) |f| if (f.indexed) return if (f.nan_map.get(@bitCast(x))) |ep| ep.* else null;
+        if (fi) |f| if (f.indexed) {
+            if (f.nan_map.get(@bitCast(x))) |ep| return ep.*;
+            if (!f.miss_ranges) return null;
+        };
+        // An exact missing key, or a missing RANGE (`.-.Z`): by the missing
+        // sort order `._` < `.` < `.A` … `.Z`, never through FUZZ=.
         for (uf.entries) |e| {
-            if (!e.is_other and @as(u64, @bitCast(e.lo)) == @as(u64, @bitCast(x)) and
-                @as(u64, @bitCast(e.hi)) == @as(u64, @bitCast(x))) return e;
+            if (!e.is_other and std.math.isNan(e.lo) and std.math.isNan(e.hi) and
+                numKeyMatches(x, e.lo, e.hi, e.lo_excl, e.hi_excl, 0)) return e;
         }
         return null;
     }
