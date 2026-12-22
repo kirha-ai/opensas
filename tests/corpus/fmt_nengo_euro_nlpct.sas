@@ -6,9 +6,9 @@
    ends 29JUL1912, Taisho 1 begins 30JUL1912), pre-Meiji → asterisks (doc
    silent), missing → left-justified dot (Alignment: Left).
    EUROw.d/EUROXw.d (pp.215/218): NOT locale-driven — the DOLLAR/DOLLARX
-   twins with a leading E; the w=6 default-length log's fit ladder drops the
-   SYMBOL before the grouping (55,555 not E55555), BESTw separators NOT
-   swapped under EUROX (7.78E6).
+   twins with a leading E; on SAS 9.4 M9 the w=6 fit ladder drops the GROUPING
+   before the symbol (E55555, not the manual's 55,555; GAP-fmtdecimalsmore),
+   BESTw separators NOT swapped under EUROX (7.78E6).
    NLPCTIw.d (p.417) / NLPCTNw.d (p.418): the two locale-INVARIANT percent
    formats — NLPCTI's comma/period separators are pinned by the Comparisons
    paragraph and shown identical under en_US and German_Germany in the NLPCT
