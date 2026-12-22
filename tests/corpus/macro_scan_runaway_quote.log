@@ -1,0 +1,7 @@
+B=['a] L=2
+ERROR: Unbalanced quotation mark after macro resolution: 'a — SAS reads on past the statement looking for the closing quote. Quote the value with %SUPERQ, %BQUOTE or %QSYSFUNC.
+A=[] L=0
+ERROR: Unbalanced quotation mark after macro resolution: "x — SAS reads on past the statement looking for the closing quote. Quote the value with %SUPERQ, %BQUOTE or %QSYSFUNC.
+C=[] L=0
+ERROR 200-322: The symbol ' is not recognized: a macro-quoted quotation mark is not a quote (%UNQUOTE the value to make it one).
+SYSERR=1012
