@@ -17175,7 +17175,8 @@ test "POINT= with a missing obs number is a NOTE + _ERROR_=1, step CONTINUES (NO
     var x = f.exec();
 
     // data b; set a point=p; e=_error_; output; stop; run; — p never assigned
-    // (missing): same "invalid value of the POINT= variable" path as
+    // (BUG-pointnobsinit: SAS starts the POINT= variable at 0, so the invalid
+    // value is 0, not missing — real SAS run): same "invalid value of the POINT= variable" path as
     // out-of-range: NOTE, _ERROR_=1 (captured into e INSIDE the step, before the
     // loop-top reset), continue — the explicit OUTPUT writes the never-loaded
     // (all-missing) PDV and STOP ends the step. No ExecError, rc 0, no poison.
@@ -17198,7 +17199,7 @@ test "POINT= with a missing obs number is a NOTE + _ERROR_=1, step CONTINUES (NO
     try t.expect(!f.diags.hasStepErrors());
     const last = f.diags.list.items[f.diags.list.items.len - 1];
     try t.expectEqual(diag.Severity.note, last.severity);
-    try t.expectEqualStrings("SET POINT= invalid observation number nan: a has 1 observations", last.message);
+    try t.expectEqualStrings("SET POINT= invalid observation number 0: a has 1 observations", last.message);
     try t.expectEqual(@as(usize, 1), out.rowCount()); // the never-loaded (all-missing) row the user's OUTPUT asked for
     try t.expectEqual(@as(f64, 1), out.row(0)[out.indexOf("e").?].num); // _ERROR_ was 1 at the guard point
     try t.expect(std.math.isNan(out.row(0)[out.indexOf("k").?].num));
