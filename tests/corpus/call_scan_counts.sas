@@ -1,5 +1,7 @@
 /* SAS Studio: distinguish an invalid count from a valid word number
-   beyond the end. CALL SCANQ accepts zero; CALL SCAN does not. */
+   beyond the end. CALL SCANQ accepts zero; CALL SCAN does not.
+   A count outside the signed 32-bit range leaves position and length
+   unchanged and sets only _ERROR_. */
 data _null_;
   input n;
   p=99; l=99;

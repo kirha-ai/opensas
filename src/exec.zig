@@ -7167,6 +7167,7 @@ pub const Executor = struct {
         const spec_opt = try fns.wordSpec(self.ev, routine, list, mods);
         var pos: f64 = 0;
         var len: f64 = 0;
+        var write_vars = true;
         // SAS 9.4 accepts signed 32-bit word counts. SCANQ also accepts
         // zero and returns the same 0/0 as a word past the end.
         const outside = nf < std.math.minInt(i32) or nf > std.math.maxInt(i32);
@@ -7176,8 +7177,15 @@ pub const Executor = struct {
             else
                 try self.diags.note(0, "Argument 2 to function {s} is invalid.", .{routine});
             try self.ev.setError();
-            pos = Value.missing.num;
-            len = Value.missing.num;
+            // SAS leaves position and length unchanged when the count is
+            // outside the signed 32-bit range; the other invalid counts set
+            // both to missing.
+            if (outside) {
+                write_vars = false;
+            } else {
+                pos = Value.missing.num;
+                len = Value.missing.num;
+            }
         } else if (spec_opt) |spec| {
             const s = if (spec.trim) std.mem.trimEnd(u8, s0, " ") else s0;
             const n: i64 = @intFromFloat(nf);
@@ -7191,8 +7199,10 @@ pub const Executor = struct {
                 len = @floatFromInt(w.len);
             }
         }
-        if (c.args[2] == .variable) try self.pdv.set(c.args[2].variable, .{ .num = pos });
-        if (c.args[3] == .variable) try self.pdv.set(c.args[3].variable, .{ .num = len });
+        if (write_vars) {
+            if (c.args[2] == .variable) try self.pdv.set(c.args[2].variable, .{ .num = pos });
+            if (c.args[3] == .variable) try self.pdv.set(c.args[3].variable, .{ .num = len });
+        }
     }
 
     /// CALL CATS/CATT(result, item …): append the stripped (CATS) / trailing-

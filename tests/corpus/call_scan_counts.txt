@@ -17,10 +17,10 @@ log-row SCAN n=-2147483648 p=0 l=0 _ERROR_=0
 log-row SCANQ n=-2147483648 p=0 l=0 _ERROR_=0
 log-row SCAN n=2147483647 p=0 l=0 _ERROR_=0
 log-row SCANQ n=2147483647 p=0 l=0 _ERROR_=0
-log-row SCAN n=-2147483649 p=. l=. _ERROR_=1
-log-row SCANQ n=-2147483649 p=. l=. _ERROR_=1
-log-row SCAN n=2147483648 p=. l=. _ERROR_=1
-log-row SCANQ n=2147483648 p=. l=. _ERROR_=1
+log-row SCAN n=-2147483649 p=99 l=99 _ERROR_=1
+log-row SCANQ n=-2147483649 p=99 l=99 _ERROR_=1
+log-row SCAN n=2147483648 p=99 l=99 _ERROR_=1
+log-row SCANQ n=2147483648 p=99 l=99 _ERROR_=1
 log-row SCAN n=2 p=4 l=2 _ERROR_=0
 log-row SCANQ n=2 p=4 l=2 _ERROR_=0
 log-row LAG _N_=3 p=3 l=6 q=3 m=6
