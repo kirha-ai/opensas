@@ -1,2 +1,2 @@
-ERROR: dataset option sortedby= with a / NODUPKEY or / NODUPREC part is not supported (only a list of variables, each optionally after DESCENDING, or _NULL_)
+ERROR: dataset option sortedby= with '/ ebcdic' is not supported (only / NODUPKEY, / NODUPREC or / ASCII after the variable list)
 NOTE: The SAS System stopped processing this step because of errors.
