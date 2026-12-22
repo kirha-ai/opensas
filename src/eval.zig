@@ -426,7 +426,8 @@ pub const Evaluator = struct {
         // declared width from the variable directly — same bare-var precedent as VLENGTH.
         // A non-var arg, or a var with no declared LENGTH (len==0), falls through to the
         // value-based lengthc (counts the value's bytes). LENGTH/LENGTHN (used/trimmed) unaffected.
-        if (std.ascii.eqlIgnoreCase(c.name, "lengthc") and c.args.len == 1 and c.args[0] == .variable) {
+        // GAP-pdvpadmore: LENGTHM of a variable is the same number (10 for $10).
+        if ((std.ascii.eqlIgnoreCase(c.name, "lengthc") or std.ascii.eqlIgnoreCase(c.name, "lengthm")) and c.args.len == 1 and c.args[0] == .variable) {
             if (self.pdv.indexOf(c.args[0].variable)) |i| {
                 const v = self.pdv.vars.items[i];
                 if (v.type == .char and v.len > 0) return .{ .num = @floatFromInt(v.len) };
@@ -435,6 +436,12 @@ pub const Evaluator = struct {
                 // is blank-padded to that length in SAS, so LENGTHC reports it.
                 if (v.type == .char and v.desc_len > 0) return .{ .num = @floatFromInt(v.desc_len) };
             }
+        }
+        // GAP-pdvpadmore: an ARRAY ELEMENT is a variable too: `lengthc(t{i})` is the
+        // member's length (`array t{3} $5`: 5; `$12 _temporary_`: 12, SAS 9.4 runs).
+        if ((std.ascii.eqlIgnoreCase(c.name, "lengthc") or std.ascii.eqlIgnoreCase(c.name, "lengthm")) and c.args.len == 1 and c.args[0] == .array_ref) {
+            const v = try self.evalPadded(&c.args[0]);
+            if (v == .str) return .{ .num = @floatFromInt(v.str.len) };
         }
         // `of x:` evaluated AS the call (a CALL statement's args are evaluated
         // one by one, never through the loop below): valid SAS there too
@@ -559,7 +566,7 @@ pub const Evaluator = struct {
             // search argument (SAS does not trim it: needle 't' held in $4 is
             // 't   '). Literals and computed values keep their own width, so
             // `index("cat","t ")` stays 0.
-            if (paddedSearchArg(c.name, ai)) {
+            if (paddedSearchArg(c.name, ai) or paddedSourceArg(c, ai)) {
                 try argv.append(self.arena, try self.evalPadded(arg));
                 continue;
             }
@@ -586,6 +593,20 @@ pub const Evaluator = struct {
             const result = try f(self, c.name, argv.items);
             if (literal_prxparse and result == .num and !result.isMissing())
                 try self.prx_literal_ids.put(self.stateArena(), site, @intFromFloat(result.num));
+            // GAP-pdvpadmore: LAGn(var) returns a value of the variable's length
+            // (`lengthc(lag(w))` on $10 is 10, also for the blank first row).
+            if (result == .str and c.args.len == 1 and c.args[0] == .variable and paddedResultFn(c.name)) {
+                if (self.pdv.indexOf(c.args[0].variable)) |vi| {
+                    const vr = self.pdv.vars.items[vi];
+                    const w = padWidth(vr);
+                    if (vr.type == .char and vr.format == null and result.str.len < w) {
+                        const out = try self.arena.alloc(u8, w);
+                        @memcpy(out[0..result.str.len], result.str);
+                        @memset(out[result.str.len..], ' ');
+                        return .{ .str = out };
+                    }
+                }
+            }
             return result;
         }
         try self.diags.report(.err, 0, "function {s}() is not supported yet", .{c.name});
@@ -811,6 +832,62 @@ pub const Evaluator = struct {
         return false;
     }
 
+    /// GAP-pdvpadmore: argument slots of functions that read a bare character
+    /// variable (or array element) at its full length, because in SAS the value
+    /// IS blank-padded and these functions keep or see the trailing blanks. All
+    /// measured on SAS 9.4 with `length w $10; w='abcd';`: upcase / lowcase /
+    /// left / propcase give 10 bytes, right(w) is '      abcd',
+    /// reverse(w) '      dcba', translate(w,'_',' ') and tranwrd(w,' ','_') are
+    /// 'abcd______', compress(w,'a') is 9 bytes, compbl(w) 5, quote(w) 12,
+    /// repeat(w,1) 20, scan(c,2,',') keeps the tail blanks, char(w,7) is a blank,
+    /// md5(w) / sha256(w) hash all 10 bytes, urlencode(w) ends in six %20,
+    /// input(w,$5.) is 5 bytes, notalpha(w) / anyspace(w) are 5, and
+    /// ifc(1,w,'x') / coalescec(w,'x') / choosec(1,w,'x') return the 10 bytes.
+    /// A nested call needs nothing more: `substr(upcase(w),2,7)` is 7 bytes
+    /// because UPCASE already returned 10. TRIM / STRIP / CATS / SCAN with blank
+    /// delimiters drop the blanks themselves, so they are not listed.
+    fn paddedSourceArg(c: ast.Call, ai: usize) bool {
+        const eqi = std.ascii.eqlIgnoreCase;
+        const name = c.name;
+        if (eqi(name, "coalescec")) return true;
+        if (eqi(name, "ifc")) return ai >= 1;
+        if (eqi(name, "choosec") or eqi(name, "catq")) return ai >= 1;
+        if (eqi(name, "hashing") or eqi(name, "hashing_hex")) return ai == 1;
+        if (ai != 0) return false;
+        // INPUT / INPUTC: only a character informat reads the blanks as data
+        if (eqi(name, "input")) return c.args.len == 2 and c.args[1] == .str and c.args[1].str.len > 0 and c.args[1].str[0] == '$';
+        // PUT with $CHARw. / $HEXw.: `put(w,$char.)` is 10 bytes and `put(w,$hex.)`
+        // 20 hex digits. Other character formats are left alone (a user format
+        // looks the trimmed value up).
+        if (eqi(name, "put")) {
+            if (c.args.len != 2 or c.args[1] != .str) return false;
+            const spec = c.args[1].str;
+            return (spec.len >= 5 and eqi(spec[0..5], "$char")) or (spec.len >= 4 and eqi(spec[0..4], "$hex"));
+        }
+        inline for (.{
+            "upcase",    "lowcase",    "left",       "right",   "reverse", "propcase",
+            "translate", "tranwrd",    "transtrn",   "compress", "compbl",  "quote",
+            "repeat",    "scan",       "char",       "md5",     "sha256",
+            "sha256hex", "urlencode",  "htmlencode", "inputc",  "kupcase", "klowcase",
+            "kreverse",  "kverify",
+        }) |f| if (eqi(name, f)) return true;
+        // the ANY* / NOT* character-class searches
+        if (name.len > 3 and (eqi(name[0..3], "any") or eqi(name[0..3], "not"))) {
+            inline for (.{ "alpha", "alnum", "digit", "punct", "space", "upper", "lower", "xdigit", "graph", "print", "cntrl", "name", "first" }) |cls|
+                if (eqi(name[3..], cls)) return true;
+        }
+        return false;
+    }
+
+    fn paddedResultFn(name: []const u8) bool {
+        const eqi = std.ascii.eqlIgnoreCase;
+        if (name.len >= 3 and eqi(name[0..3], "lag")) {
+            for (name[3..]) |ch| if (!std.ascii.isDigit(ch)) return false;
+            return true;
+        }
+        return false;
+    }
+
     /// The argument slot holding what a character search function looks for.
     fn blankSearchArg(name: []const u8) ?usize {
         const first_after_source = [_][]const u8{ "index", "__contains", "indexc", "find", "findc", "findw", "count", "countc", "tranwrd", "transtrn" };
@@ -820,8 +897,14 @@ pub const Evaluator = struct {
 
     fn concatStr(self: *Evaluator, e: *const ast.Expr, v: Value) Error![]const u8 {
         const s = try self.toStr(v);
-        if (e.* != .variable) return s;
-        const i = self.pdv.indexOf(e.variable) orelse return s;
+        // GAP-pdvpadmore: an array element is a variable like any other
+        // (`t{i}||'|'` with `array t{3} $5` is 6 bytes, SAS 9.4 run)
+        const name = switch (e.*) {
+            .variable => |n| n,
+            .array_ref => |ar| if (v == .str) try self.arrayElemName(ar) else return s,
+            else => return s,
+        };
+        const i = self.pdv.indexOf(name) orelse return s;
         const vr = self.pdv.vars.items[i];
         const w = padWidth(vr);
         if (vr.type != .char or w == 0 or s.len >= w) return s;

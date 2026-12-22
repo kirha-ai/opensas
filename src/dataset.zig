@@ -135,7 +135,15 @@ pub const Dataset = struct {
         for (values, 0..) |v, i| {
             cells[i] = switch (v) {
                 .num => v,
-                .str => |s| .{ .str = try self.arena.dupe(u8, s) },
+                // GAP-pdvpadmore: an observation never carries trailing blanks.
+                // A data set value is fixed-width in SAS, so they are padding,
+                // not data; UPCASE / LEFT / TRANSLATE &c. now return a variable's
+                // full width and the listing procedures size a column from the
+                // stored bytes. An all-blank value is kept as written.
+                .str => |s| blk: {
+                    const t = std.mem.trimEnd(u8, s, " ");
+                    break :blk .{ .str = try self.arena.dupe(u8, if (t.len > 0) t else s) };
+                },
             };
         }
         try self.rows.append(self.arena, cells);

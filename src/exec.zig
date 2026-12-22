@@ -2626,6 +2626,10 @@ pub const Executor = struct {
     const TextualWalk = struct {
         assigned: std.ArrayList([]const u8) = .empty, // assignment targets seen so far
         mentioned: std.ArrayList([]const u8) = .empty, // vars a statement already created
+        // GAP-pdvpadmore: `mentioned` minus the statements that name a variable
+        // without giving it a type or length (a RETAIN without initial value, a
+        // LABEL): what stops a later computed assignment from setting the length.
+        defined: std.ArrayList([]const u8) = .empty,
         // char FORMAT/INFORMAT statements that CREATE their variable (no earlier
         // mention), name → spec width: `format q $5.; y=q;` → y $5 (SAS 9.4 run).
         fmt_created: std.ArrayList(struct { name: []const u8, w: usize }) = .empty,
@@ -2662,6 +2666,8 @@ pub const Executor = struct {
                 }
             }
             try w.mentioned.append(self.arena, it.name);
+            // a label (NUL-prefixed item) defines nothing
+            if (!(it.fmt.len > 0 and it.fmt[0] == 0)) try w.defined.append(self.arena, it.name);
         }
     }
 
@@ -2679,9 +2685,15 @@ pub const Executor = struct {
     fn exprDescLen(self: *Executor, e: *const ast.Expr) ?usize {
         switch (e.*) {
             .str => |lit| return if (lit.len > 0) lit.len else null,
+            // GAP-pdvpadmore: a numeric operand converts through BEST12., so it
+            // counts 12 (`n||'x'` is $13, `substr(n,1,2)` / `scan(n,1)` /
+            // `strip(n)` are $12, `(x>1)||'a'` and `x*2||'ab'` $13 and $14).
+            .num => return 12,
+            .unary => return 12,
             .variable => |nm| {
                 const vr = self.pdv.vars.items[self.pdv.indexOf(nm) orelse return null];
-                if (vr.type != .char) return null;
+                // a compile-time type GUESS is not proof the variable is numeric
+                if (vr.type != .char) return if (!vr.guessed) 12 else null;
                 if (vr.len > 0) return vr.len;
                 // BUG-pdvpadlen: a computed variable's own inferred length carries on
                 // (`m = a;` with `a = substr(v,2,5)` is $8 like a).
@@ -2689,16 +2701,48 @@ pub const Executor = struct {
                 return self.inputItemLen(nm);
             },
             .binary => |b| {
-                if (b.op != .concat) return null;
+                switch (b.op) {
+                    .concat => {},
+                    .add, .sub, .mul, .div, .pow, .eq, .ne, .lt, .le, .gt, .ge, .@"and", .@"or" => return 12,
+                    .min, .max => return null, // may be character
+                }
                 const l = self.exprDescLen(b.lhs) orelse return null;
                 const r = self.exprDescLen(b.rhs) orelse return null;
                 return if (l + r <= pdv_mod.max_char_len) l + r else null;
             },
             .call => |c| {
-                inline for (.{ "substr", "substrn", "ksubstr", "ksubstrb", "upcase", "lowcase", "strip", "trim", "left", "compress", "translate", "propcase", "reverse", "compbl", "scan", "scanq" }) |f|
+                // GAP-pdvpadmore adds (SAS 9.4 runs, `length w $10`): TRIMN / RIGHT /
+                // DEQUOTE / SOUNDEX / URLDECODE / PUTC / LAGn and the K twins take
+                // the first argument's length (10); CHOOSEC / TRANSTRN / PRXCHANGE /
+                // SUBPAD / CATQ / NLITERAL / the V* name functions / SYMGET / SYSGET /
+                // GETOPTION / RESOLVE / INPUTC / PUTN / MD5 / SHA256 / HASHING /
+                // UUIDGEN / HTMLENCODE / URLENCODE / COLLATE are 200; STNAME /
+                // FIPNAME / ZIPSTATE are 20.
+                inline for (.{
+                    "substr",  "substrn",   "ksubstr",  "ksubstrb", "upcase",  "lowcase",   "strip",  "trim",
+                    "left",    "compress",  "translate", "propcase", "reverse", "compbl",    "scan",   "scanq",
+                    "trimn",   "right",     "dequote",  "soundex",  "kstrip",  "kleft",     "ktrim",  "kupcase",
+                    "klowcase", "kreverse", "kscan",    "kcompress", "urldecode", "putc",
+                }) |f|
                     if (eqi(c.name, f)) return if (c.args.len > 0) self.exprDescLen(&c.args[0]) else null;
-                inline for (.{ "cat", "cats", "catt", "catx", "tranwrd", "repeat", "ifc", "coalescec", "quote", "vvalue", "vvaluex" }) |f|
+                if (c.name.len >= 3 and eqi(c.name[0..3], "lag") and c.args.len == 1) {
+                    var digits = true;
+                    for (c.name[3..]) |ch| if (!std.ascii.isDigit(ch)) {
+                        digits = false;
+                    };
+                    // LAG of a numeric expression is numeric, not a 12-byte string
+                    if (digits) return if (isCharExpr(self, &c.args[0])) self.exprDescLen(&c.args[0]) else null;
+                }
+                inline for (.{
+                    "cat",      "cats",     "catt",       "catx",      "tranwrd",    "repeat",     "ifc",      "coalescec",
+                    "quote",    "vvalue",   "vvaluex",    "choosec",   "transtrn",   "prxchange",  "subpad",   "catq",
+                    "nliteral", "vname",    "vnamex",     "vlabel",    "vlabelx",    "vformat",    "vformatx", "vinformat",
+                    "vinformatx", "symget", "sysget",     "getoption", "resolve",    "inputc",     "putn",     "md5",
+                    "sha256",   "sha256hex", "hashing",   "uuidgen",   "htmlencode", "urlencode",  "collate",  "ktranslate",
+                }) |f|
                     if (eqi(c.name, f)) return 200;
+                inline for (.{ "stname", "fipname", "zipstate" }) |f|
+                    if (eqi(c.name, f)) return 20;
                 inline for (.{ "byte", "char", "first" }) |f|
                     if (eqi(c.name, f)) return 1;
                 // INPUT with a character informat of explicit width (SAS 9.4
@@ -2724,6 +2768,19 @@ pub const Executor = struct {
             .array_ref => |a| return self.arrayDescLen(a),
             else => return null,
         }
+    }
+
+    /// Whether `e` is certainly a character expression, for the callers that
+    /// must not mistake a numeric argument for a 12-byte string.
+    fn isCharExpr(self: *Executor, e: *const ast.Expr) bool {
+        return switch (e.*) {
+            .str => true,
+            .variable => |nm| if (self.pdv.indexOf(nm)) |i| self.pdv.vars.items[i].type == .char else false,
+            .binary => |b| b.op == .concat,
+            .array_ref => |a| self.arrayDescLen(a) != null,
+            .call => self.exprDescLen(e) != null,
+            else => false,
+        };
     }
 
     /// GAP-charlenunknown: `a{i}` (any subscript, `_temporary_` or not) has the
@@ -2804,7 +2861,7 @@ pub const Executor = struct {
                         if (self.pdv.indexOf(src)) |si| {
                             const sv = self.pdv.vars.items[si];
                             if (sv.type == .char and sv.len == 0 and sv.desc_len > 0 and
-                                !TextualWalk.has(w.mentioned.items, a.target))
+                                !TextualWalk.has(w.defined.items, a.target))
                             {
                                 try self.desc_lens.append(self.arena, .{ .name = a.target, .len = sv.desc_len });
                                 self.pdv.stampDescLen(a.target, sv.desc_len);
@@ -2813,26 +2870,46 @@ pub const Executor = struct {
                         try self.copy_firsts.append(self.arena, .{ .old = a.target, .new = src });
                     }
                 } else if (a.value.* == .array_ref and !eqi(a.target, "_infile_") and
-                    !TextualWalk.has(w.assigned.items, a.target) and !TextualWalk.has(w.mentioned.items, a.target))
+                    !TextualWalk.has(w.assigned.items, a.target) and !TextualWalk.has(w.defined.items, a.target))
                 {
                     // `y=t{i};` is a copy: later stores truncate too (for example:
                     // `y=t{i}; y='abcdefghijklmnop';` with t $5 → 'abcde')
                     if (self.arrayDescLen(a.value.array_ref)) |L| self.pdv.stampLen(a.target, L);
                 } else if ((a.value.* == .call or a.value.* == .binary) and !eqi(a.target, "_infile_") and
-                    !TextualWalk.has(w.assigned.items, a.target) and !TextualWalk.has(w.mentioned.items, a.target))
+                    !TextualWalk.has(w.assigned.items, a.target) and !TextualWalk.has(w.defined.items, a.target))
                 {
-                    if (self.exprDescLen(a.value)) |L| {
+                    // GAP-pdvpadmore: `defined`, not `mentioned`: a bare RETAIN or a
+                    // LABEL names the variable without giving it a length, so the
+                    // assignment after it still decides (`retain r; r =
+                    // substr(w,1,3);` and `label b='q'; b = upcase(w);` are $10).
+                    // A numeric result (`x = a + b;`, `n = (a > b);`) has no
+                    // character length to record.
+                    const numeric = a.value.* == .binary and a.value.binary.op != .concat;
+                    if (!numeric) if (self.exprDescLen(a.value)) |L| {
                         try self.desc_lens.append(self.arena, .{ .name = a.target, .len = L });
                         self.pdv.stampDescLen(a.target, L);
-                    }
+                    };
+                }
+                // GAP-pdvpadmore: first textual assignment and not a literal: the
+                // length is this expression's, whether modelled or not, so no
+                // later literal may set it (stampLiteralLen's guard).
+                if (a.value.* != .str and !TextualWalk.has(w.assigned.items, a.target) and !eqi(a.target, "_infile_")) {
+                    if (self.pdv.indexOf(a.target)) |ti| self.pdv.vars.items[ti].computed_first = true;
                 }
                 try w.assigned.append(self.arena, a.target);
                 try w.mentioned.append(self.arena, a.target);
+                try w.defined.append(self.arena, a.target);
             },
             .format => |items| try self.walkFmtItems(items, w),
             .informat => |items| try self.walkFmtItems(items, w),
-            .input => |items| for (items) |it| if (it.name.len > 0) try w.mentioned.append(self.arena, it.name),
-            .array => |ad| try w.mentioned.appendSlice(self.arena, ad.elements),
+            .input => |items| for (items) |it| if (it.name.len > 0) {
+                try w.mentioned.append(self.arena, it.name);
+                try w.defined.append(self.arena, it.name);
+            },
+            .array => |ad| {
+                try w.mentioned.appendSlice(self.arena, ad.elements);
+                try w.defined.appendSlice(self.arena, ad.elements);
+            },
             // A char-literal RETAIN init stamps at its SOURCE position: ahead
             // of any assignment written before the statement (GH#31's p7),
             // behind any written after it (p5) — first textual occurrence
@@ -2844,6 +2921,7 @@ pub const Executor = struct {
                 if (it.init) |e| if (e.* == .str and specialVarList(it.name) == null)
                     self.pdv.stampLiteralLen(it.name, e.str);
                 try w.mentioned.append(self.arena, it.name);
+                if (it.init != null) try w.defined.append(self.arena, it.name);
             },
             // then before else — the order the source spells them
             .if_ => |f| {
@@ -6642,7 +6720,10 @@ pub const Executor = struct {
                         self.diags.report(.err, 0, "CALL SYMPUT: macro-variable name has a leading blank", .{}) catch {};
                         return;
                     }
-                    const val = switch (try self.ev.eval(&c.args[1])) {
+                    // GAP-pdvpadmore: a character VARIABLE value keeps its trailing
+                    // blanks (`length w $10; w='abcd'; call symput('m',w);` makes
+                    // &m 10 bytes on SAS 9.4; SYMPUTX above trims).
+                    const val = switch (try self.ev.evalPadded(&c.args[1])) {
                         .str => |s| s,
                         .num => |x| blk: {
                             self.diags.note(0, "Numeric values have been converted to character values at the places given by: (Line):(Column).", .{}) catch {};
@@ -10658,6 +10739,14 @@ const char_fns = [_][]const u8{
     "quote",     "dequote",   "byte",    "char",     "coalescec", "ifc",
     "choosec",   "symget",    "resolve", "vname",    "vtype",     "vformat",
     "vinformat", "vlabel",
+    // GAP-pdvpadmore: more character functions (each measured as character on
+    // SAS 9.4). A missing entry made `array v{*} $ a b;` over variables first
+    // assigned from one of them fail as "both character and numeric".
+    "soundex",   "nliteral",  "subpad",  "md5",      "sha256",    "sha256hex",
+    "hashing",   "urldecode", "urlencode", "htmlencode", "putn",  "inputc",
+    "stname",    "fipname",   "zipstate", "prxchange", "kstrip",  "vnamex",
+    "vvalue",    "vvaluex",   "sysget",  "getoption", "collate",  "substrn",
+    "first",
     // `__assignc(rhs, n)` — the parser's own assignment-to-length-n-char-var
     // wrapper; its result is char by construction. Missing here, a var first
     // assigned a literal under a (late) LENGTH guessed NUMERIC in the PDV —
