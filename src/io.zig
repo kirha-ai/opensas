@@ -2994,15 +2994,17 @@ test "CSV round-trip: header, quoting, char/num missing" {
     var ds = Dataset.init(a, "d");
     _ = try ds.addColumn("name", .char);
     _ = try ds.addColumn("age", .num);
+    // GAP-pdvpadmore: an observation drops TRAILING blanks (padding of a
+    // fixed-width SAS value, never data); the leading one stays and still quotes.
     try ds.appendRow(&.{ .{ .str = " A " }, .{ .num = 40 } }); // padded → quoted
     try ds.appendRow(&.{ .{ .str = "" }, Value.missing }); // both missings → empty fields
 
     // INTERNAL libname CSV: a missing numeric writes "." (BUG-csvregress) so the
     // real-SAS goldens and readCsv round-trip hold; PROC EXPORT writes empty.
     const text = try writeCsv(a, &ds);
-    try std.testing.expectEqualStrings("name,age\n\" A \",40\n,.\n", text); // missing num → "."
+    try std.testing.expectEqualStrings("name,age\n\" A\",40\n,.\n", text); // missing num → "."
     const exp = try writeCsvExport(a, &ds);
-    try std.testing.expectEqualStrings("name,age\n\" A \",40\n,\n", exp); // EXPORT → empty (,,)
+    try std.testing.expectEqualStrings("name,age\n\" A\",40\n,\n", exp); // EXPORT → empty (,,)
 
     // parse it back: `name` stays character, `age` is inferred numeric (BUG-csvnumtype)
     const back = try readCsv(a, text, "d2");
@@ -3011,7 +3013,7 @@ test "CSV round-trip: header, quoting, char/num missing" {
     try std.testing.expect(back.columns.items[0].type == .char); // "A"/"" → character
     try std.testing.expect(back.columns.items[1].type == .num); // 40/. → numeric
     try std.testing.expectEqual(@as(usize, 2), back.rowCount());
-    try std.testing.expectEqualStrings(" A ", back.row(0)[0].str); // padding preserved
+    try std.testing.expectEqualStrings(" A", back.row(0)[0].str); // leading blank preserved
     try std.testing.expectEqual(@as(f64, 40), back.row(0)[1].num); // loaded as a number
     try std.testing.expectEqualStrings("", back.row(1)[0].str); // char missing empty
     try std.testing.expect(back.row(1)[1].isMissing()); // numeric missing (.)
