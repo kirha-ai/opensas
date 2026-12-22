@@ -2853,6 +2853,12 @@ pub const Parser = struct {
                 } else if (optvar.len > 0 and
                     (std.ascii.eqlIgnoreCase(base, "end") or std.ascii.eqlIgnoreCase(base, "point")))
                 {
+                    // GAP-pointnobsmore: POINT= belongs to SET and MODIFY. SAS 9.4
+                    // stops `merge x y point=p;` and `update x y point=p;` with
+                    // ERROR 22-322 (it reads `point` as a data set name); opensas
+                    // used to warn "MERGE skipped" and run the step.
+                    if (std.ascii.eqlIgnoreCase(base, "point") and (std.mem.eql(u8, kw, "update") or std.mem.eql(u8, kw, "merge")))
+                        return self.p.diags.fail(error.ParseError, self.p.peek().line, kw ++ " option POINT= is not valid", .{});
                     // Pass end=/point= to exec as a NUL-sentinel entry in the name list
                     // (BUG-setend / BUG-setpoint) — exec pulls these out before resolving
                     // datasets. Keeps the `.set` AST a plain name list (ast.zig untouched).
