@@ -476,7 +476,7 @@ fn parameterName(spec: Spec, model: Model, i: usize) []const u8 {
 }
 /// Keep the CLI continuation admission list beside its owning interpreter.
 pub fn continuationKeyword(word: []const u8) bool {
-    inline for (.{ "add", "delete", "print", "refit", "run", "quit", "model", "mtest", "output", "paint", "plot", "restrict", "reweight", "test", "code" }) |name| {
+    inline for (.{ "add", "delete", "print", "refit", "run", "quit", "model", "mtest", "output", "paint", "plot", "restrict", "reweight", "test", "code", "where" }) |name| {
         if (std.ascii.eqlIgnoreCase(word, name)) return true;
     }
     return false;
@@ -779,6 +779,11 @@ pub const Session = struct {
                 // moment-equivalent rows.
                 if (self.spec.summary) return proc.failGap(cx.diags, t[i].line, "PROC REG: REWEIGHT for TYPE= input is not implemented", .{});
                 try self.reweightStatement(cx, t[i..end]);
+            } else if (eq(t[i].text, "where")) {
+                // GAP-comparerest (SAS 9.4 runs): a WHERE or WHERE ALSO after
+                // the first RUN is refused with this warning and the earlier
+                // subset stays in effect. It was an open-code error here.
+                try cx.diags.warnStatus(t[i].line, "No data sets qualify for WHERE processing.", .{});
             } else if (eq(t[i].text, "restrict")) {
                 try self.restrictStatement(cx, t[i..end], &restricted_in_group);
             } else if (eq(t[i].text, "add") or eq(t[i].text, "delete")) {

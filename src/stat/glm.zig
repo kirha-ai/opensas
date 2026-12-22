@@ -148,6 +148,10 @@ pub const Session = struct {
                 if (end != i + 1) return cx.diags.fail(error.ParseError, token.line, "PROC GLM: invalid RUN boundary", .{});
             } else if (eq(token.text, "absorb") or eq(token.text, "by") or eq(token.text, "freq") or eq(token.text, "weight") or eq(token.text, "id")) {
                 // S154 pp.4065–4072/4106: declarations after first RUN are ignored.
+            } else if (eq(token.text, "where")) {
+                // GAP-comparerest (SAS 9.4 run, `where also g=1;` after the
+                // first RUN): an ERROR, not an opensas gap.
+                return cx.diags.fail(error.ParseError, token.line, "The procedure has disabled changes to the WHERE clause that is currently in effect.", .{});
             } else if (eq(token.text, "model") or eq(token.text, "class")) {
                 return cx.diags.fail(error.ParseError, token.line, "PROC GLM: CLASS/MODEL cannot be redeclared after the first RUN", .{});
             } else if (self.spec.absorb.len > 0 and (eq(token.text, "lsmeans") or eq(token.text, "output"))) {
