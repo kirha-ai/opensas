@@ -6541,7 +6541,7 @@ test "Phase F net-new: spedis/compged/vtypex/vnamex + system fns" {
     // VVALUE: a value rendered with its default format (compact, unformatted).
     try t.expectEqualStrings("        3.14", (try dispatch(&e, "vvalue", &.{numV(3.14)})).str); // BEST12., right-aligned (SAS 9.4)
     try t.expectEqualStrings("hello", (try dispatch(&e, "vvalue", &.{strV("hello")})).str);
-    try t.expectEqualStrings("0", (try dispatch(&e, "vvalue", &.{numV(0)})).str);
+    try t.expectEqualStrings("           0", (try dispatch(&e, "vvalue", &.{numV(0)})).str);
 
     // VLENGTH: storage length — 8 for numeric, value width for character.
     try t.expectEqual(@as(f64, 8), (try dispatch(&e, "vlength", &.{numV(42)})).num);

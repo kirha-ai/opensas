@@ -14280,11 +14280,11 @@ test "PROC FORMAT fail-loud: INVALUE / unknown statement / (multilabel) / overla
         try runFormat(.{ .arena = a, .lib = &lib, .diags = &diags }, toks);
         try t.expect(!diags.hasErrors());
     }
-    // A '.' missing key errors instead of being silently dropped.
+    // A missing-value RANGE key errors instead of being silently dropped (a single '.' key is supported, BUG-missingrender).
     {
         var diags = diag.Diagnostics.init(a);
         var lib = Library.init(a);
-        const toks = try lex.tokenize(a, "proc format; value m .='miss' 0='zero'; run;", &diags);
+        const toks = try lex.tokenize(a, "proc format; value m .-.Z='miss' 0='zero'; run;", &diags);
         try t.expectError(error.ParseError, runFormat(.{ .arena = a, .lib = &lib, .diags = &diags }, toks));
     }
 }
@@ -21005,7 +21005,7 @@ test "D-009: a recognized-but-unsupported PROC construct exits 2, a typo stays 1
     {
         diag.resetGap();
         var d = diag.Diagnostics.init(a);
-        const toks = try lex.tokenize(a, "proc format; value f .='missing' 1='a'; run;", &d);
+        const toks = try lex.tokenize(a, "proc format; value f .-.Z='missing' 1='a'; run;", &d);
         try t.expectError(error.ParseError, runFormat(.{ .arena = a, .lib = &lib, .diags = &d }, toks));
         try t.expectEqual(@as(u8, 2), diag.exitCode(diag.gapHit(), d.hasErrors()));
     }
