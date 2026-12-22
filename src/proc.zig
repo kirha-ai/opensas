@@ -4509,6 +4509,7 @@ pub fn runReport(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) diag
     var headskip = false; // HEADSKIP: a blank line under the column headers
     var proc_spacing: usize = 2; // SPACING=: blanks before each column
     var split_ch: u8 = '/'; // SPLIT=: the header line-break character
+    var out_name: ?[]const u8 = null; // OUT=: the report rows as a data set (detail / one-row summary only)
     var i: usize = 2; // past `proc report`
     while (i < toks.len and toks[i].tag != .semicolon) {
         if (optAt(toks, i, "data")) |v| {
@@ -4526,6 +4527,10 @@ pub fn runReport(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) diag
                 for (toks[open..i]) |tk| bad = bad or tk.tag == .semicolon;
                 if (bad) return diags.fail(error.ParseError, toks[open].line, "PROC REPORT: unbalanced parenthesis in the DATA= data set options", .{});
             }
+        } else if (optAt(toks, i, "out")) |v| {
+            out_name = v;
+            i += 3;
+            if (atTag(toks, i, .lparen)) i = skipParen(toks, i); // out=x(keep=…) — applied by applyOutOptions
         } else if (tkKw(toks[i], "nowd") or tkKw(toks[i], "nowindows")) {
             i += 1; // the windowing toggle is meaningless under this harness — the one accepted no-op
         } else if (tkKw(toks[i], "missing")) {
@@ -5191,6 +5196,33 @@ pub fn runReport(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) diag
         }
     }
 
+    // OUT= (GAP-emptyoutputmore): the report's rows as a data set — one variable
+    // per COLUMN item, in COLUMN order, then `_BREAK_` ($32, blank on a row
+    // that is not a break line). Only the shapes whose data set was compared
+    // with SAS 9.4M9 are built: a detail report and the one-row summary of an
+    // all-analysis report, over data set variables. Anything that adds rows or
+    // values of its own fails loud rather than write a guessed data set.
+    if (out_name != null) {
+        var why: ?[]const u8 = null;
+        if (rows.len == 0) why = "an input without observations";
+        for (src.items, 0..) |m, j| {
+            if (m == null) why = "a column that is not a data set variable";
+            if (!is_num[j] and meta[j].stat != null) why = "a statistic of a character variable";
+            // SAS names an item that is in COLUMN twice without an alias _C2_, _C3_, …
+            for (0..j) |k| if (eqi(onames.items[k], onames.items[j])) {
+                why = "a variable that is in the COLUMN statement twice without an alias";
+            };
+        }
+        if (has_computed or computes.items.len > 0 or after_computes.items.len > 0) why = "a COMPUTE block or a computed column";
+        if (any_break) why = "BREAK/RBREAK";
+        if (gcols.items.len > 0) why = "a GROUP report";
+        if (why) |w| {
+            unsupported(try std.fmt.allocPrint(arena, "PROC REPORT: OUT= with {s} is not supported (only a detail or one-row summary report of data set variables)", .{w}));
+            return;
+        }
+    }
+    var out_rows: std.ArrayList([]const Value) = .empty; // OUT=: one per report row, n values
+
     var body: std.ArrayList(Row) = .empty; // each detail/group row = .cells; LINE rows added to `final` on interleave
     var body_under: std.ArrayList([]const []const Value) = .empty; // raw rows behind each body row (break sums)
     var body_rep: std.ArrayList([]const Value) = .empty; // representative row per body row (break-boundary compare)
@@ -5306,6 +5338,13 @@ pub fn runReport(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) diag
                 texts[j] = try rptCell(arena, v, meta[j], ds.columns.items[ix]);
             }
             try body.append(arena, .{ .cells = texts });
+            if (out_name != null) {
+                // SAS 9.4M9 run: the one summary row, each variable its statistic
+                const vals = try arena.alloc(Value, n + 1);
+                for (src.items, 0..) |maybe_ix, j| vals[j] = rptAnalysisValue(meta[j], rows, maybe_ix.?, false);
+                vals[n] = .{ .str = "" };
+                try out_rows.append(arena, vals);
+            }
         } else {
             // Detail listing — the one path that runs report-item COMPUTE blocks per
             // row: bind the row's source values into the PDV, then evaluate the
@@ -5350,6 +5389,18 @@ pub fn runReport(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) diag
                 }
                 prev = row;
                 try body.append(arena, .{ .cells = texts });
+                if (out_name != null) {
+                    // SAS 9.4M9 run: the row's own values — a repeated ORDER value
+                    // is not blank here, a NOPRINT column is present, an analysis
+                    // column holds its statistic over the one row (N is 1).
+                    const vals = try arena.alloc(Value, n + 1);
+                    for (src.items, 0..) |maybe_ix, j| {
+                        const ix = maybe_ix.?;
+                        vals[j] = if (rptAnalysis(meta[j], is_num[j])) rptAnalysisValue(meta[j], &one_row, ix, true) else row[ix];
+                    }
+                    vals[n] = .{ .str = "" };
+                    try out_rows.append(arena, vals);
+                }
                 if (needs_break) {
                     const one = try arena.alloc([]const Value, 1);
                     one[0] = row;
@@ -5421,6 +5472,25 @@ pub fn runReport(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) diag
     // NOPRINT (tick240 F4): a `/ noprint` column is still computed and used for
     // grouping/ordering above, but omitted from the printed table.
     var show: std.ArrayList(usize) = .empty;
+    if (out_name) |on| {
+        // Each variable keeps the data set variable's type, length and format (a
+        // DEFINE FORMAT= is not carried) under the COLUMN item's name (the alias
+        // of `item=alias`); its label is the column header — the DEFINE header
+        // with its split characters, else the variable's label, else its name
+        // (SAS 9.4M9 runs).
+        const o = try arena.create(Dataset);
+        o.* = Dataset.init(arena, on);
+        for (src.items, 0..) |maybe_ix, j| {
+            var c = ds.columns.items[maybe_ix.?];
+            if (!eqi(c.name, onames.items[j])) c.name = onames.items[j];
+            c.label = headers[j];
+            try o.columns.append(arena, c);
+        }
+        try o.columns.append(arena, .{ .name = "_BREAK_", .type = .char, .len = 32 });
+        try o.rows.appendSlice(arena, out_rows.items);
+        try applyOutOptions(arena, o, toks, diags, "out");
+        try lib.put(on, o);
+    }
     for (0..n) |j| if (!meta[j].noprint) try show.append(arena, j);
     if (show.items.len == 0) return; // every column suppressed → nothing to print
     // an input without observations prints nothing, not even the headers (SAS 9.4 run)
