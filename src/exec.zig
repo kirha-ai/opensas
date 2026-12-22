@@ -3334,6 +3334,28 @@ pub const Executor = struct {
     /// gates) or a POINT= read (buildDriver's direct-access path) — is promoted
     /// to set_names when no top-level source exists, so both paths see it.
     /// Anything else is stashed in extra_src_names for collectExtraSetsStmt.
+    /// True when a SET name list (sentinels included) names exactly the
+    /// step's POINT= source: the same POINT= variable, the same data sets in
+    /// the same order, and no END=.
+    fn samePointSource(self: *const Executor, names: []const []const u8) bool {
+        const driver = self.set_names orelse return false;
+        const pv = self.set_point_var orelse return false;
+        var k: usize = 0;
+        for (names) |nm| {
+            if (std.mem.startsWith(u8, nm, "\x00point=")) {
+                if (!eqi(nm["\x00point=".len..], pv)) return false;
+            } else if (std.mem.startsWith(u8, nm, "\x00nobs=")) {
+                continue;
+            } else if (nm.len > 0 and nm[0] == 0) {
+                return false;
+            } else {
+                if (k >= driver.len or !eqi(nm, driver[k])) return false;
+                k += 1;
+            }
+        }
+        return k == driver.len;
+    }
+
     fn extractNestedSetOpts(self: *Executor, s: *const ast.Stmt, seen_driver: *bool, nested: bool, in_dow: bool) Error!void {
         switch (s.*) {
             .set => |names| {
@@ -3346,10 +3368,17 @@ pub const Executor = struct {
                 // source, so a SECOND POINT= source stays loud.
                 var has_point = false;
                 for (expanded) |nm| has_point = has_point or std.mem.startsWith(u8, nm, "\x00point=");
-                if (has_point and self.set_point_var != null)
-                    // Two POINT= SET sources in one step is valid SAS — our
+                if (has_point and self.set_point_var != null) {
+                    // GAP-pointnobsmore: another `set x point=p;` on the SAME
+                    // data sets and POINT= variable as the step's direct-access
+                    // source is the same source read again (SAS 9.4: `p=2; set x
+                    // point=p; p=9; set x point=p; ...` runs); runStmt reads at
+                    // every such node.
+                    if (self.set_point_node == null and self.samePointSource(expanded)) return;
+                    // Two DIFFERENT POINT= SET sources in one step is valid SAS — our
                     // one-direct-access-source limit, so rc 2 (D-009).
                     return failGap(self.diags, "POINT= is not supported on a second or nested SET source", .{});
+                }
                 // GAP-secondsetstmt — Statements ref p.341 Example 6, verbatim:
                 //   data south; set revenue; if region=4; set expense point=_n_; run;
                 // ONE sequential driver + a SECOND SET that is a direct-access
