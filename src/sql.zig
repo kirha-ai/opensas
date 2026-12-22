@@ -4132,8 +4132,94 @@ fn validateScopeQualifiers(diags: *diag.Diagnostics, q: Query) diag.Error!bool {
     return true;
 }
 
-fn execQuery(arena: std.mem.Allocator, lib: *Library, diags: *diag.Diagnostics, q_in: Query) diag.Error!?Result {
+/// SAS 9.4 runs: in a join a table that has an alias still answers to its own
+/// name (`select t.v from t as a, u as b where a.v=b.v`). Columns are stored under
+/// the alias, so rewrite the real-table qualifier to the alias in the query's own
+/// spans (a nested query keeps its names). A table named twice stays ambiguous and
+/// is not rewritten.
+fn rewriteRealTableQualifiers(arena: std.mem.Allocator, q_in: Query) !Query {
+    if (q_in.joins.len == 0) return q_in;
+    const Map = struct { real: []const u8, alias: []const u8 };
+    var maps: std.ArrayList(Map) = .empty;
+    const n_tabs = 1 + q_in.joins.len;
+    for (0..n_tabs) |k| {
+        const tname = if (k == 0) q_in.table else q_in.joins[k - 1].table;
+        const talias = if (k == 0) q_in.alias else q_in.joins[k - 1].alias;
+        const al = talias orelse continue;
+        if (tname.len == 0 or eqi(unqualify(tname), al)) continue;
+        var dup = false;
+        for (0..n_tabs) |m| {
+            if (m == k) continue;
+            const on = if (m == 0) q_in.table else q_in.joins[m - 1].table;
+            const oa = if (m == 0) q_in.alias else q_in.joins[m - 1].alias;
+            if (eqi(unqualify(on), unqualify(tname)) or (oa != null and eqi(oa.?, unqualify(tname)))) dup = true;
+        }
+        if (!dup) try maps.append(arena, .{ .real = unqualify(tname), .alias = al });
+    }
+    if (maps.items.len == 0) return q_in;
+    const R = struct {
+        maps: []const Map,
+        arena: std.mem.Allocator,
+        fn name(self: @This(), text: []const u8) ![]const u8 {
+            const dot = std.mem.lastIndexOfScalar(u8, text, '.') orelse return text;
+            for (self.maps) |m| if (eqi(text[0..dot], m.real))
+                return try std.fmt.allocPrint(self.arena, "{s}{s}", .{ m.alias, text[dot..] });
+            return text;
+        }
+        fn span(self: @This(), toks: []const Token) ![]const Token {
+            const out = try self.arena.dupe(Token, toks);
+            var i: usize = 0;
+            while (i < out.len) : (i += 1) {
+                if (out[i].tag == .lparen and atKw(out, i + 1, "select")) { // a nested query keeps its own names
+                    var depth: usize = 0;
+                    while (i < out.len) : (i += 1) {
+                        if (out[i].tag == .lparen) depth += 1 else if (out[i].tag == .rparen) {
+                            depth -= 1;
+                            if (depth == 0) break;
+                        }
+                    }
+                    continue;
+                }
+                if (out[i].tag == .name and !atTag(out, i + 1, .lparen)) out[i].text = try self.name(out[i].text);
+            }
+            return out;
+        }
+    };
+    const r: R = .{ .maps = maps.items, .arena = arena };
     var q = q_in;
+    const items = try arena.dupe(Item, q.items);
+    for (items) |*it| {
+        if (it.expr_toks) |tk| it.expr_toks = try r.span(tk);
+        if (it.case_toks) |tk| it.case_toks = try r.span(tk);
+        if (it.agg_arg) |tk| it.agg_arg = try r.span(tk);
+        if (it.col) |c| it.col = try r.name(c);
+        if (it.star_qual) |c| for (maps.items) |m| if (eqi(c, m.real)) {
+            it.star_qual = m.alias;
+        };
+    }
+    q.items = items;
+    if (q.where) |w| q.where = try r.span(w);
+    if (q.having) |h| q.having = try r.span(h);
+    const ge = try arena.dupe([]const Token, q.group_exprs);
+    for (ge) |*g| g.* = try r.span(g.*);
+    q.group_exprs = ge;
+    const ord = try arena.dupe(Order, q.order);
+    for (ord) |*o| {
+        if (o.expr_toks) |tk| o.expr_toks = try r.span(tk);
+        if (o.case_toks) |tk| o.case_toks = try r.span(tk);
+        if (o.col.len > 0) o.col = try r.name(o.col);
+    }
+    q.order = ord;
+    const js = try arena.dupe(JoinStep, q.joins);
+    for (js) |*j| if (j.on) |on| {
+        j.on = try r.span(on);
+    };
+    q.joins = js;
+    return q;
+}
+
+fn execQuery(arena: std.mem.Allocator, lib: *Library, diags: *diag.Diagnostics, q_in: Query) diag.Error!?Result {
+    var q = try rewriteRealTableQualifiers(arena, q_in);
     // GAP-sqlstataggs: unimplemented statistic aggregates (std/var/…) must not
     // fall through to the per-row expression path (silent wrong numbers — see
     // statAggCall). ponytail: guards SELECT items + HAVING; a std() buried in a
@@ -4194,7 +4280,7 @@ fn execQuery(arena: std.mem.Allocator, lib: *Library, diags: *diag.Diagnostics, 
 
     // `alias.*` / bare `*` items now expand against the resolved (possibly joined)
     // dataset — each becomes a plain-column item (ISS-sqlaliasstar).
-    q.items = try expandStars(arena, ds, q);
+    q.items = try expandStars(arena, diags, ds, q);
     // F7 FEEDBACK: capture the star-expanded statement for runStmt to echo.
     if (g_opts.feedback) g_feedback = try feedbackEcho(arena, ds, q);
 
@@ -6101,7 +6187,7 @@ fn synthDictView(arena: std.mem.Allocator, lib: *Library, name: []const u8) !?*D
 /// star `a.*` yields only table/alias `a`'s columns; a bare `*` item yields every
 /// column. Non-star items pass through untouched. A qualified star naming an unknown
 /// table/alias matches nothing → fail LOUD (never silently drop the columns).
-fn expandStars(arena: std.mem.Allocator, ds: *Dataset, q: Query) ![]Item {
+fn expandStars(arena: std.mem.Allocator, diags: *diag.Diagnostics, ds: *Dataset, q: Query) ![]Item {
     var any = false;
     for (q.items) |it| if (it.is_star) {
         any = true;
@@ -6123,6 +6209,12 @@ fn expandStars(arena: std.mem.Allocator, ds: *Dataset, q: Query) ![]Item {
             matched += 1;
         }
         if (matched == 0) {
+            // SAS 9.4 run: a qualifier naming no table/correlation name is an ERROR pair.
+            if (it.star_qual) |ql| if (!scopeKnows(ql)) {
+                try diags.report(.err, 0, "PROC SQL: Could not expand {s}.*, correlation name not found.", .{ql});
+                try diags.report(.err, 0, "PROC SQL: The following columns were not found in the contributing tables: {s}.", .{ql});
+                return error.ExecError;
+            };
             unsupported(try std.fmt.allocPrint(arena, "PROC SQL: SELECT {s}.* — no columns for table/alias '{s}'", .{ it.star_qual orelse "", it.star_qual orelse "" }));
         }
     }
