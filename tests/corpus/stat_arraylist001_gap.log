@@ -1,0 +1,3 @@
+BEFORE GAP
+ERROR: a _NUMERIC_/_CHARACTER_/_ALL_ list in a step with a SET/MERGE/UPDATE statement after the list beside another source is not supported by opensas (the list's members at its statement are not tracked there).
+NOTE: The SAS System stopped processing this step because of errors.

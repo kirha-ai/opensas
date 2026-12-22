@@ -1,0 +1,4 @@
+NOTE: Variable ghost is uninitialized.
+NOTE: Missing values were generated as a result of performing an operation on missing values.
+NOTE: Missing values were generated as a result of performing an operation on missing values.
+acc=1  y=.  z=.  seen=7

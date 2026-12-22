@@ -1,0 +1,2 @@
+d=5 h=5 l=1
+ERROR(L5): dim: the argument must be an ARRAY name; x is not a declared array

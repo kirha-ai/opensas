@@ -1,0 +1,5 @@
+SET g=A lvl=[9 ]
+SET vtype(lvl)=C
+SET g=B lvl=[9 ]
+SET vtype(lvl)=C
+NOTE: The query requires remerging summary statistics back with the original data.

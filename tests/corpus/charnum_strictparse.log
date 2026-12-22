@@ -1,0 +1,30 @@
+NOTE: Character values have been converted to numeric values at the places given by: (Line):(Column).
+NOTE: Invalid numeric data, '0x1F'.
+NOTE: Missing values were generated as a result of performing an operation on missing values.
+hex=.
+NOTE: Character values have been converted to numeric values at the places given by: (Line):(Column).
+NOTE: Invalid numeric data, '1_000'.
+NOTE: Missing values were generated as a result of performing an operation on missing values.
+under=.
+NOTE: Character values have been converted to numeric values at the places given by: (Line):(Column).
+NOTE: Invalid numeric data, '0b101'.
+NOTE: Missing values were generated as a result of performing an operation on missing values.
+binary=.
+NOTE: Character values have been converted to numeric values at the places given by: (Line):(Column).
+NOTE: Invalid numeric data, '1,234'.
+NOTE: Missing values were generated as a result of performing an operation on missing values.
+comma=.
+NOTE: Character values have been converted to numeric values at the places given by: (Line):(Column).
+dec=3.14
+NOTE: Character values have been converted to numeric values at the places given by: (Line):(Column).
+sci=1000
+NOTE: Character values have been converted to numeric values at the places given by: (Line):(Column).
+blank=42
+NOTE: Character values have been converted to numeric values at the places given by: (Line):(Column).
+dot=5
+NOTE: Character values have been converted to numeric values at the places given by: (Line):(Column).
+neg=-7
+NOTE: Invalid argument to function INPUT.
+in_hex=.
+in_sci=1000
+hexv=. underv=. binv=. commav=. decv=3.14 sciv=1000 blankv=42 dotv=5 negv=-7 inhex=. insci=1000 _ERROR_=1 _N_=1

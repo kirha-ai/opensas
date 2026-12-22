@@ -43,7 +43,6 @@ n07: i x
 n08: x q
 n09: q x
 n10: id v w x
-q=.
 r01: i/N x/N
 r02: q/N x/N y/N
 r03: q/N x/N

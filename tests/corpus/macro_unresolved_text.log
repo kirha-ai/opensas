@@ -1,0 +1,27 @@
+WARNING: Apparent invocation of macro TARGET not resolved.
+like: g=IG.TRTARGET
+WARNING: Apparent invocation of macro NOMAC not resolved.
+x=a%Nomac(1, 2)b
+WARNING: Apparent invocation of macro NOMAC not resolved.
+x=%nomac(unbalanced y=%nomac
+WARNING: Apparent invocation of macro NOMAC not resolved.
+WARNING: Apparent invocation of macro _X not resolved.
+x=it's %nomac;
+y=50%% %1 of %_x
+WARNING: Apparent invocation of macro ABC not resolved.
+x=see %abc: now
+WARNING: Apparent invocation of macro NOMAC not resolved.
+WARNING: Apparent invocation of macro NOMAC not resolved.
+x=p%nomac q
+WARNING: Apparent invocation of macro NOARG not resolved.
+WARNING: Apparent invocation of macro NOKW not resolved.
+WARNING: Apparent invocation of macro NOARG not resolved.
+WARNING: Apparent invocation of macro NOKW not resolved.
+x=%noarg|%nokw
+WARNING: Apparent invocation of macro NOMAC not resolved.
+WARNING: Apparent invocation of macro NOMAC not resolved.
+WARNING: Apparent invocation of macro NOMAC not resolved.
+WARNING: Apparent invocation of macro NOMAC not resolved.
+up=A%NOMAC len=6 str=a%nomac
+WARNING: Apparent invocation of macro NOMAC not resolved.
+WARNING: Apparent invocation of macro SALES not resolved.

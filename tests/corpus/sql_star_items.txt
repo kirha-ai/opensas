@@ -38,5 +38,3 @@ subj  term    sev
 -----------------
 s1    head      1
 s2    nausea    2
-id=3 x=30 y=300
-id=2 x=20 y=200

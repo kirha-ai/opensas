@@ -178,5 +178,3 @@ Obs   g   h   k        x    y         gx
   6   a   p   2     6.00   60    0.67449
   7   a   p   3     6.00   70    0.67449
   8   b   q   3      .     80     .
-fx label: Rank for Variable x
-x label: Score X

@@ -1,0 +1,10 @@
+ERROR(expanded L2): Data set u is not sorted in ascending sequence.
+NOTE: The SAS System stopped processing this step because of errors.
+ERROR(expanded L3): Data set u is not sorted in ascending sequence.
+NOTE: The SAS System stopped processing this step because of errors.
+ERROR(expanded L3): Data set v is not sorted in ascending sequence.
+NOTE: The SAS System stopped processing this step because of errors.
+base 0
+comp 0
+comp_passed_over 0
+k=1

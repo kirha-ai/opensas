@@ -1,0 +1,3 @@
+WARNING(L5): Apparent symbolic reference N not resolved.
+same-step=[&n ]
+next-step=[42]

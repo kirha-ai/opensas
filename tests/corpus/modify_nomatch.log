@@ -1,0 +1,6 @@
+before id=1  v=10
+before id=2  v=20
+ERROR: No matching observation was found in m data set.
+id=9 v=90 _ERROR_=1 _N_=2
+NOTE: The SAS System stopped processing this step because of errors.
+NOTE: The SAS System stopped processing this step because of errors.

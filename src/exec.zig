@@ -729,7 +729,8 @@ pub const Executor = struct {
     diags: *diag.Diagnostics,
     ev: *eval.Evaluator,
     lib: *Library,
-    log: std.ArrayList(u8) = .empty, // `put` output, for the CLI to print
+    log: std.ArrayList(u8) = .empty, // PUT to the log (stderr in the CLI)
+    print_out: std.ArrayList(u8) = .empty, // FILE PRINT, part of the listing
     // GAP-printlayout: FILE PRINT writes listing pages — the TITLE lines
     // (rendered by the caller) open each page.
     print_titles: []const u8 = "",
@@ -973,7 +974,8 @@ pub const Executor = struct {
     infile: ?ast.Infile = null, // current source's options (or test injection)
     infile_end_var: ?[]const u8 = null, // current source's END= target (FEAT-infileend)
     where_expr: ?*const ast.Expr = null, // `where expr;` — pre-read input filter (GAP-vtabledisk)
-    file: ?ast.File = null, // `file "path" …;` — external `put` destination + DLM=/DSD options
+    file: ?ast.File = null, // the FILE statement in effect in this iteration (PUT destination)
+    ext_file: ?ast.File = null, // the external file written at step end (the last one named)
     file_out: std.ArrayList(u8) = .empty, // buffered FILE output, flushed at step end
 
     pub fn init(arena: std.mem.Allocator, p: *Pdv, d: *diag.Diagnostics, ev: *eval.Evaluator, lib: *Library) Executor {
@@ -1429,6 +1431,7 @@ pub const Executor = struct {
         };
 
         while (true) {
+            self.file = null; // FILE is executable: each iteration starts at the log
             for (self.pdv.vars.items) |*v| {
                 if (!self.isRetained(v.name)) v.value = missingOf(v.type);
             }
@@ -1608,8 +1611,8 @@ pub const Executor = struct {
         try self.printPageEnd();
         // FILE: flush the buffered `put` output to the external file. A
         // print/log keyword destination (GAP-fileprint) writes NO file — its
-        // PUT output already went to the log via putBuf.
-        if (self.file) |f| if (!f.print_log) if (self.io) |io_| {
+        // PUT output is in `print_out` or `log`.
+        if (self.ext_file) |f| if (self.io) |io_| {
             Io.Dir.cwd().writeFile(io_, .{ .sub_path = f.path, .data = self.file_out.items }) catch |e|
                 return self.diags.fail(error.ExecError, 0, "Cannot write to the external file {s}: {t}.", .{ f.path, e });
         };
@@ -1835,7 +1838,9 @@ pub const Executor = struct {
                     if (inf.end_var) |ev| try self.drops.append(self.arena, ev); // END= var is temporary, like SET end= (FEAT-infileend)
                     if (inf.length_var) |lv| try self.drops.append(self.arena, lv); // LENGTH= var is temporary too
                 },
-                .file => |f| self.file = f,
+                .file => |f| if (!f.print_log) {
+                    self.ext_file = f;
+                },
                 .format => |items| for (items) |it| {
                     // A LABEL statement / ATTRIB label= rides the `.format` node with a
                     // NUL-prefixed fmt (parser sentinel) — route those to the label store.
@@ -6301,7 +6306,8 @@ pub const Executor = struct {
             },
             // declaratives and top-level driver readers: consumed by `scan` /
             // loadNext, inert when reached in statement order.
-            .drop, .length_pos, .keep, .rename, .retain, .by, .array, .datalines, .format, .informat, .file => {},
+            .drop, .length_pos, .keep, .rename, .retain, .by, .array, .datalines, .format, .informat => {},
+            .file => |f| self.file = f,
         }
         return .normal;
     }
@@ -8526,7 +8532,12 @@ pub const Executor = struct {
     /// external-file destination and its column pointer are set aside for the
     /// statement and restored afterwards.
     fn runPut(self: *Executor, items: []const ast.PutItem) Error!void {
-        if (items.len == 0 or items[0] != .to_log) return self.runPutBody(items);
+        if (items.len == 0 or items[0] != .to_log) {
+            // A held line belongs to its destination: writing elsewhere ends it,
+            // so its column pointer never carries into another buffer.
+            if (self.put_held) |b| if (b != self.putBuf()) try self.releasePutHold();
+            return self.runPutBody(items);
+        }
         const saved_file = self.file;
         const saved_cursor = self.put_cursor;
         self.file = null;
@@ -8970,13 +8981,14 @@ pub const Executor = struct {
         return null;
     }
 
-    /// Where `put` writes: the external FILE buffer when a `file "path";` is in
-    /// effect, otherwise the SAS log (the CLI's stdout). `file print;`/`file log;`
-    /// (GAP-fileprint) target the log too — opensas has one stdout stream for
-    /// both listing and log (main.zig), so both keywords route there.
+    /// Where `put` writes: the listing under `file print;`, the external FILE
+    /// buffer under `file "path";`, otherwise the SAS log (D-037).
     fn putBuf(self: *Executor) *std.ArrayList(u8) {
         if (self.put_redirect) |b| return b;
-        if (self.file) |f| return if (f.print_log) &self.log else &self.file_out;
+        if (self.file) |f| {
+            if (!f.print_log) return &self.file_out;
+            if (eqi(f.path, "print")) return &self.print_out;
+        }
         return &self.log;
     }
 
@@ -8990,9 +9002,7 @@ pub const Executor = struct {
     /// GAP-printlayout: the first PUT to FILE PRINT in a step, and the first
     /// after `put _page_;`, opens a listing page: the current TITLE lines come
     /// first unless FILE PRINT NOTITLES (SAS 9.4: each DATA step writing to
-    /// FILE PRINT starts a page). ponytail: a page opened in the middle of a
-    /// held output line (`put 'a' @;` to the log, then FILE PRINT) gets no
-    /// titles.
+    /// FILE PRINT starts a page).
     fn printPageStart(self: *Executor) Error!void {
         const f = self.filePrint() orelse return;
         if (self.print_page_open) return;

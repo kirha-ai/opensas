@@ -1,6 +1,7 @@
 //! Conformance corpus runner (`zig build corpus`). Runs the built `sas` binary
-//! over every `tests/corpus/*.sas`, diffs its stdout against the sibling
-//! `*.txt`, and prints `corpus: P/Q passing`. For each failure it surfaces the
+//! over every `tests/corpus/*.sas`, diffs its stdout (the listing) against the
+//! sibling `*.txt` (a missing `.txt` means an empty listing) and, when there is
+//! one, its stderr (the log) against the sibling `*.log`, and prints `corpus: P/Q passing`. For each failure it surfaces the
 //! first unsupported feature the interpreter reported — a stderr line prefixed
 //! `UNSUPPORTED:` — else the first line where output diverged.
 //!
@@ -89,10 +90,17 @@ pub fn main(init: std.process.Init) !void {
 
         const txt_name = try std.fmt.allocPrint(gpa, "{s}.txt", .{entry.name[0 .. entry.name.len - ".sas".len]});
         defer gpa.free(txt_name);
-        dir.access(io, txt_name, .{}) catch |e| {
-            std.debug.print("  {s}: SKIP — no expected {s} ({t})\n", .{ entry.name, txt_name, e });
+        // A fixture needs `.txt` (the listing) or `.log` (the log). With only a
+        // `.log` the listing must be empty: a PUT-only program writes nothing
+        // to stdout, and PUT leaking back there fails the run.
+        const log_name = try std.fmt.allocPrint(gpa, "{s}.log", .{entry.name[0 .. entry.name.len - ".sas".len]});
+        defer gpa.free(log_name);
+        const has_txt = if (dir.access(io, txt_name, .{})) true else |_| false;
+        const has_log = if (dir.access(io, log_name, .{})) true else |_| false;
+        if (!has_txt and !has_log) {
+            std.debug.print("  {s}: SKIP — no expected {s} or {s}\n", .{ entry.name, txt_name, log_name });
             continue;
-        };
+        }
 
         const src = dir.readFileAlloc(io, entry.name, gpa, max_file) catch |e| {
             std.debug.print("  {s}: SKIP — could not read source ({t})\n", .{ entry.name, e });
@@ -203,11 +211,15 @@ fn runOneInner(ctx: *Ctx, dir: Io.Dir, name: []const u8) !void {
     const txt_name = try std.fmt.allocPrint(gpa, "{s}.txt", .{name[0 .. name.len - ".sas".len]});
     defer gpa.free(txt_name);
 
-    const expected = dir.readFileAlloc(io, txt_name, gpa, max_file) catch |e| {
-        ctx.print_mu.lockUncancelable(io);
-        defer ctx.print_mu.unlock(io);
-        std.debug.print("  {s}: FAIL — could not read expected {s} ({t})\n", .{ name, txt_name, e });
-        return;
+    // No `.txt` means the program writes no listing (discovery guarantees a `.log`).
+    const expected = dir.readFileAlloc(io, txt_name, gpa, max_file) catch |e| switch (e) {
+        error.FileNotFound => try gpa.dupe(u8, ""),
+        else => {
+            ctx.print_mu.lockUncancelable(io);
+            defer ctx.print_mu.unlock(io);
+            std.debug.print("  {s}: FAIL — could not read expected {s} ({t})\n", .{ name, txt_name, e });
+            return;
+        },
     };
     defer gpa.free(expected);
 
@@ -245,6 +257,7 @@ fn runOneInner(ctx: *Ctx, dir: Io.Dir, name: []const u8) !void {
     defer gpa.free(norm_got);
 
     if (std.mem.eql(u8, norm_exp, norm_got)) {
+        if (try logMismatch(ctx, dir, name, res.stderr)) return;
         _ = ctx.pass.fetchAdd(1, .monotonic);
         return;
     }
@@ -257,6 +270,30 @@ fn runOneInner(ctx: *Ctx, dir: Io.Dir, name: []const u8) !void {
         const d = firstDiffLine(norm_exp, norm_got);
         std.debug.print("  {s}: FAIL — output differs (expected \"{s}\" | got \"{s}\")\n", .{ name, d.expected, d.got });
     }
+}
+
+/// Compare stderr with `<name>.log` when the fixture has one. True after a
+/// failure was reported.
+fn logMismatch(ctx: *Ctx, dir: Io.Dir, name: []const u8, stderr: []const u8) !bool {
+    const io = ctx.io;
+    const gpa = ctx.gpa;
+    const log_name = try std.fmt.allocPrint(gpa, "{s}.log", .{name[0 .. name.len - ".sas".len]});
+    defer gpa.free(log_name);
+    const expected = dir.readFileAlloc(io, log_name, gpa, max_file) catch |e| switch (e) {
+        error.FileNotFound => return false,
+        else => return e,
+    };
+    defer gpa.free(expected);
+    const want = try normalize(gpa, expected);
+    defer gpa.free(want);
+    const got = try normalize(gpa, stderr);
+    defer gpa.free(got);
+    if (std.mem.eql(u8, want, got)) return false;
+    ctx.print_mu.lockUncancelable(io);
+    defer ctx.print_mu.unlock(io);
+    const d = firstDiffLine(want, got);
+    std.debug.print("  {s}: FAIL — log differs (expected \"{s}\" | got \"{s}\")\n", .{ name, d.expected, d.got });
+    return true;
 }
 
 /// SAS may generate several graphs with the same filenames across programs.

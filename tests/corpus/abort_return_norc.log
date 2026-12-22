@@ -1,0 +1,4 @@
+before abort
+ERROR: Execution terminated by an ABORT statement, return code 1
+NOTE: The SAS System stopped processing this step because of errors.
+NOTE: The SAS System stopped processing this step because of errors.

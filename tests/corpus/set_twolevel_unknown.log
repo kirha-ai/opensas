@@ -1,0 +1,4 @@
+have x=10
+have x=20
+ERROR: File ghostlib.ghost does not exist
+NOTE: The SAS System stopped processing this step because of errors.

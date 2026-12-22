@@ -1,0 +1,15 @@
+it's
+t=IT'S
+superq: it's
+bquote: it's
+nrbquote: it's
+qsysfunc: IT'S
+qupcase: IT'S
+ERROR: Unbalanced quotation mark after macro resolution: it's — SAS reads on past the statement looking for the closing quote. Quote the value with %SUPERQ, %BQUOTE or %QSYSFUNC.
+ERROR: Unbalanced quotation mark after macro resolution: IT'S — SAS reads on past the statement looking for the closing quote. Quote the value with %SUPERQ, %BQUOTE or %QSYSFUNC.
+ERROR: Unbalanced quotation mark after macro resolution: IT'S — SAS reads on past the statement looking for the closing quote. Quote the value with %SUPERQ, %BQUOTE or %QSYSFUNC.
+plain ref: empty
+sysfunc: empty
+upcase: empty
+ERROR: Unbalanced quotation mark after macro resolution: it's — SAS reads on past the statement looking for the closing quote. Quote the value with %SUPERQ, %BQUOTE or %QSYSFUNC.
+ERROR(expanded L4): expected an expression

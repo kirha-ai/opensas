@@ -1,0 +1,13 @@
+ERROR(expanded L2): File nosuch does not exist
+NOTE: The SAS System stopped processing this step because of errors.
+ERROR(expanded L3): File nosuch does not exist
+NOTE: The SAS System stopped processing this step because of errors.
+ERROR(expanded L3): Variable nosuch not found
+ERROR(expanded L3): A VAR statement must be used when a WITH statement is specified
+ERROR(expanded L3): No matching variables were found in the comparison dataset v2
+NOTE: The SAS System stopped processing this step because of errors.
+missing_base 32768
+missing_comp 32768
+var_nosuch 32768
+with_no_var 32768
+no_matching 1024

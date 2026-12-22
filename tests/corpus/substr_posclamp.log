@@ -1,0 +1,8 @@
+NOTE: Invalid second argument to function SUBSTR.
+NOTE: Invalid second argument to function SUBSTR.
+NOTE: Invalid second argument to function SUBSTR.
+a=[  ]
+b=[  ]
+c=[  ]
+d=[ll ]
+a=  b=  c=  d=ll _ERROR_=1 _N_=1

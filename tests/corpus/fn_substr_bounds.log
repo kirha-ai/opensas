@@ -1,0 +1,5 @@
+NOTE: Invalid second argument to function SUBSTR.
+NOTE: Invalid third argument to function SUBSTR.
+NOTE: Invalid second argument to function SUBSTR.
+a=bcde  b=bc  c=[  ] d=cde  e= 
+s=abcde a=bcde b=bc c=  d=cde e=  _ERROR_=1 _N_=1

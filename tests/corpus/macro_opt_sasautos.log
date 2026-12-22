@@ -1,0 +1,9 @@
+NOTE: The macro GREET completed compilation without errors.
+DIR2 A
+NOTE: The macro SHOUT completed compilation without errors.
+[B]
+WARNING: Apparent invocation of macro WHISPER not resolved.
+%whisper(C)
+NOTE: The macro WHISPER completed compilation without errors.
+psst D
+END

@@ -1,0 +1,26 @@
+ERROR: The informat zzznotreal was not found or could not be loaded.
+ERROR: The informat zzznotreal was not found or could not be loaded.
+ERROR: The informat zzznotreal was not found or could not be loaded.
+ERROR: The informat zzznotreal was not found or could not be loaded.
+ERROR: The informat zzznotreal was not found or could not be loaded.
+ERROR: The informat zzznotreal was not found or could not be loaded.
+ERROR: The informat zzznotreal was not found or could not be loaded.
+NOTE: Invalid argument to function INPUT.
+b=[. ]
+ERRORVAR=1
+c=[. ] d=[. ] e=[. ]
+NOTE: Invalid argument to function INPUTN.
+g=[. ]
+f=[2025 ]
+b=. c=. d=. e=. g=. f=2025 _ERROR_=1 _N_=1
+Q=[. ]
+Q_ERR=1
+q=. _ERROR_=1 _N_=1
+R=[. ]
+R_ERR=0
+NOTE: Invalid argument to function INPUT.
+S=[. ] T=[. ]
+ST_ERR=1
+s=. t=. _ERROR_=1 _N_=1
+U=[. ]
+U_ERR=0

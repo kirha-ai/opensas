@@ -1,4 +1,3 @@
-inserted=2
 usubjid   aeterm
 
 S01       Headache

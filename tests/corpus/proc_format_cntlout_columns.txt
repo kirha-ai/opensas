@@ -49,9 +49,6 @@ Obs   FMTNAME   MIN   MAX   DEFAULT   LENGTH    FUZZ   PREFIX   MULT   FILL   NO
  10   SEX         1    40         6        6       0               0               0   C      Y       N
  11   SEX         1    40         6        6       0               0               0   C      N       N
  12   SEX         1    40         6        6       0               0               0   C      N       N
-MIN=1 MAX=40 DEFAULT=7 LENGTH=7 FUZZ=1E-12 MULT=0 NOEDIT=0
-n=12
-a=Child b=1.23% d=1,235 e=01JAN1960 f=Range g=Senior
 
                           The COMPARE Procedure
   Comparison of c with c2
@@ -77,4 +74,3 @@ a=Child b=1.23% d=1,235 e=01JAN1960 f=Range g=Senior
     Total unequal values: 0
 
   NOTE: No unequal values were found. All values compared are exactly equal.
-a=abc c=xy

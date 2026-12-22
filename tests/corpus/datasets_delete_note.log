@@ -1,0 +1,2 @@
+NOTE(L4): The file WORK.NOSUCH (memtype=DATA) was not found, but appears on a DELETE statement.
+after=ok

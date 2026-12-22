@@ -1,0 +1,4 @@
+NOTE: Character values have been converted to numeric values at the places given by: (Line):(Column).
+MERGE vt=N v=99 w=.
+NOTE: Character values have been converted to numeric values at the places given by: (Line):(Column).
+SET vt=N v=99 w=.

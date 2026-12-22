@@ -1,0 +1,2 @@
+WARNING(L13): INTO clause specifies fewer host variables than columns listed in the SELECT clause.
+n=[       3] i=[       1] g=[a] l=[a,b,a] a1=[1] a3=[3] b2=[20] x=[       1] y=[       2] p=[       2]

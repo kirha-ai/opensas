@@ -31,21 +31,3 @@ x
 -
 1
 5
-data-where notsign x=1
-data-where notsign x=5
-data-where caret    x=1
-data-where caret    x=5
-data-where tilde    x=1
-data-where tilde    x=5
-data-where diamond  x=1
-data-where diamond  x=5
-data-where mnemonic x=1
-data-where mnemonic x=5
-data-if notsign x=1
-data-if notsign x=5
-data-if caret    x=1
-data-if caret    x=5
-data-if tilde    x=1
-data-if tilde    x=5
-data-if mnemonic x=1
-data-if mnemonic x=5

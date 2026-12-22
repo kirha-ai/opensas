@@ -116,6 +116,16 @@ run;
 
 <img src="docs/sgscatter.svg" alt="PROC SGSCATTER scatter plot of petal length against petal width, rendered by OpenSAS" width="720">
 
+### Output
+
+The listing (`PROC PRINT` and other results, and `PUT` under `file print;`) goes
+to stdout. The SAS log (`PUT`, `PUTLOG`, `NOTE`, `WARNING`, `ERROR`) goes to
+stderr, the same split as SAS with `-stdio`:
+
+```sh
+opensas program.sas > program.lst 2> program.log
+```
+
 ### Exit codes
 
 | Code | Meaning |
@@ -147,8 +157,8 @@ python3 -m http.server -d web    # open http://localhost:8000
 
 Three test suites run in CI on every push and before every release.
 
-- **Unit tests.** `zig build test` runs 3,399 tests across four Zig test suites.
-- **Conformance corpus.** `zig build corpus` runs the 3,806 SAS programs directly under `tests/corpus/`, including 238 statistical cases verified against SAS 9.4 M9. [Corpus fixtures](tests/corpus)
+- **Unit tests.** `zig build test` runs 3,410 tests across four Zig test suites.
+- **Conformance corpus.** `zig build corpus` runs the 3,810 SAS programs directly under `tests/corpus/`, including 238 statistical cases verified against SAS 9.4 M9. [Corpus fixtures](tests/corpus)
 - **End-to-end programs.** 12 whole programs in [`tests/programs/`](tests/programs), datasets in and datasets out. Every output column and value is diffed against the golden dataset.
 
 The `.sas7bdat` and `.xpt` readers and writers are round-tripped against files

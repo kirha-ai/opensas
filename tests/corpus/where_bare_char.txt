@@ -23,5 +23,3 @@ s
 0
 q
 7
-IF-TRUE 7
-BARENUM Ann

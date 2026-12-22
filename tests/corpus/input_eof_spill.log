@@ -1,0 +1,7 @@
+1 iter p=1  q=2  r=3
+NOTE: SAS went to a new line when INPUT statement reached past the end of a line.
+2 iter a=1  b=2
+NOTE: SAS went to a new line when INPUT statement reached past the end of a line.
+NOTE: SAS went to a new line when INPUT statement reached past the end of a line.
+4 iter p=1  q=2  r=3
+4 iter p=4  q=5  r=.

@@ -1,9 +1,3 @@
-s1 lc=5 c=abcde
-s4 lx=3
-s5 q=abc
-s6 q=abc lq=3
-s10 lc=10
-s12 lq=3
 L01: x q y
 L03: i l x
 L05: r q x

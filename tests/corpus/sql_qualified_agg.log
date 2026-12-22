@@ -1,0 +1,72 @@
+NOTE: The query requires remerging summary statistics back with the original data.
+NOTE: The query as specified involves ordering by an item that doesn't appear in its SELECT clause.
+NOTE: The query as specified involves ordering by an item that doesn't appear in its SELECT clause.
+NOTE: The query requires remerging summary statistics back with the original data.
+NOTE: The query as specified involves ordering by an item that doesn't appear in its SELECT clause.
+o1 usubjid=S1 adt=1 aval=10 nadir=.
+o1 usubjid=S1 adt=2 aval=5 nadir=10
+o1 usubjid=S1 adt=3 aval=8 nadir=5
+o2 id=1 m=30
+o2 id=1 m=30
+o2 id=2 m=20
+o2 id=3 m=5
+o3 id=3 v=2 bv=5
+o3 id=1 v=3 bv=10
+o3 id=2 v=1 bv=20
+o3 id=1 v=3 bv=30
+o4 v=-1
+o4 v=-2
+o4 v=-3
+o5 id=1
+o5 id=3
+o5 id=2
+o6 v=-3
+o6 v=-2
+o6 v=-1
+o7 id=1 v=3
+o7 id=2 v=1
+o7 id=1 v=3
+o7 id=3 v=2
+o8 v=20 id=2
+o8 v=5 id=3
+o8 v=10 id=1
+o8 v=30 id=1
+o9 k=1 j=.
+o9 k=2 j=.
+o9 k=3 j=1
+o9 k=3 j=1
+o9 k=. j=2
+o9 k=. j=3
+o10 id=1 v=30 s=6
+o10 id=2 v=20 s=1
+o10 id=3 v=5 s=2
+o11 id=1 mx=30
+o11 id=2 mx=20
+s1 g=x d=6 m=2
+s1 g=y d=14 m=4
+s2 d=100 e=10
+s3 g=y n=2
+s4 f=1 tot=3
+s4 f=2 tot=7
+th g=x sw=30 sc=303 cs=200
+th g=y sw=30 sc=307 cs=200
+sj g=x v=1 bv=2 mx=2
+sj g=y v=3 bv=4 mx=4
+rm g=x v=2 mx=2 e=2
+rm g=x v=1 mx=2 e=2
+rm g=y v=4 mx=4 e=4
+rm g=y v=3 mx=4 e=4
+wk k=1 m=10
+wk k=2 m=20
+wk2 g=y m=20
+wk2 g=x m=20
+cr g=x v=2
+cr g=y v=4
+o12 v=-4
+o12 v=-3
+o12 v=-2
+o12 v=-1
+o13 v=3
+o13 v=1
+o14 g=y mx=4
+o14 g=x mx=2

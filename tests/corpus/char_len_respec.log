@@ -1,0 +1,7 @@
+WARNING: Length of character variable x has already been set. Use the LENGTH statement as the very first statement in the DATA STEP.
+a vlen=20  x=[abcdefghij ]
+WARNING: Length of character variable x has already been set. Use the LENGTH statement as the very first statement in the DATA STEP.
+b vlen=20  x=[abcdefghij ]
+WARNING: Length of character variable x has already been set. Use the LENGTH statement as the very first statement in the DATA STEP.
+c vlen=5  x=[abcde ]
+p vlen=5  y=[abcde ]

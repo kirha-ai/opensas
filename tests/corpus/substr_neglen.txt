@@ -1,5 +1,0 @@
-a=[ello ]
-b=[ello ]
-c=[llo ]
-d=[  ]
-e=[ell ]

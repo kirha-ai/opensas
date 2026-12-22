@@ -1,0 +1,4 @@
+MASKED=x&y z
+WARNING: Apparent symbolic reference UNDEF not resolved.
+UNDEF=[  ]
+INDIRECT=x&y z

@@ -1,0 +1,16 @@
+report for id 1
+report for id 2
+program finished
+step: before any call
+IMMEDIATE A - acc is now A
+mid1=A
+IMMEDIATE B - acc is now AB
+mid2=AB
+step: after both calls
+deferred: acc was A
+deferred: acc was AB
+open code: acc = AB
+WARNING(expanded L9): Apparent symbolic reference SPECIAL not resolved.
+saleitem=&special
+saleitem=&special
+saleitem=&special

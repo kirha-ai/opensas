@@ -1,0 +1,3 @@
+VARINFMT(name)=$20.
+VARLEN(name)=20
+VARFMT(wt)=8.2

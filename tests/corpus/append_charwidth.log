@@ -1,0 +1,9 @@
+WARNING(L26): PROC APPEND: length mismatch on s; values truncated to the BASE= length (FORCE)
+WARNING(L35): Variable s was not found on DATA file.
+WARNING(L35): PROC APPEND: variable t not in BASE= dropped (FORCE)
+READBACK=[abc ] len=3
+READBACK=[abc ] len=3
+READBACK=[pq ] len=2
+READBACK=[wxy ] len=3
+READBACK=[  ] len=0
+ERROR(L59): PROC APPEND: variable s length differs between BASE= and DATA= (use FORCE to append with the BASE= length)

@@ -1,0 +1,32 @@
+NOTE: Numeric values have been converted to character values at the places given by: (Line):(Column).
+concat=[           5x]
+NOTE: Numeric values have been converted to character values at the places given by: (Line):(Column).
+assign20=[                   5]
+NOTE: Numeric values have been converted to character values at the places given by: (Line):(Column).
+assign8=[       5]
+NOTE: Numeric values have been converted to character values at the places given by: (Line):(Column).
+big=[123456789012! ]
+NOTE: Numeric values have been converted to character values at the places given by: (Line):(Column).
+huge=[1.2345679E12! ]
+NOTE: Numeric values have been converted to character values at the places given by: (Line):(Column).
+small=[    0.000123!]
+NOTE: Numeric values have been converted to character values at the places given by: (Line):(Column).
+tiny=[       1E-11!]
+NOTE: Numeric values have been converted to character values at the places given by: (Line):(Column).
+neg=[         -42!]
+NOTE: Numeric values have been converted to character values at the places given by: (Line):(Column).
+dec=[        3.25!]
+NOTE: Numeric values have been converted to character values at the places given by: (Line):(Column).
+third=[0.3333333333! ]
+NOTE: Numeric values have been converted to character values at the places given by: (Line):(Column).
+miss=[           .!]
+NOTE: Numeric values have been converted to character values at the places given by: (Line):(Column).
+special=[           K!]
+NOTE: Numeric values have been converted to character values at the places given by: (Line):(Column).
+lengthfn=12
+NOTE: Numeric values have been converted to character values at the places given by: (Line):(Column).
+trim=[           5]
+NOTE: Numeric values have been converted to character values at the places given by: (Line):(Column).
+left=[5           ]
+explicit_put=[       5]
+explicit_best=[           5]

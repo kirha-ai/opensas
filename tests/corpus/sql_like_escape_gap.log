@@ -1,0 +1,3 @@
+ok=100x sure
+ERROR(L29): WHERE LIKE: the ESCAPE clause is not supported (SQL Procedure User's Guide printed p.389; Statements ref printed p.364)
+NOTE: The SAS System stopped processing this step because of errors.

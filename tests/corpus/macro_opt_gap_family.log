@@ -1,0 +1,27 @@
+ERROR(L16): system option NOMCOMPILE is not supported
+ERROR(L16): system option MCOVERAGE is not supported
+ERROR(L16): system option NOMCOVERAGE is not supported
+ERROR(L16): system option MCOVERAGELOC is not supported
+ERROR(L17): system option MEXECNOTE is not supported
+ERROR(L17): system option NOMEXECNOTE is not supported
+ERROR(L17): system option MEXECSIZE is not supported
+ERROR(L17): system option MFILE is not supported
+ERROR(L17): system option NOMFILE is not supported
+ERROR(L18): system option MLOGICNEST is not supported
+ERROR(L18): system option NOMLOGICNEST is not supported
+ERROR(L18): system option MPRINTNEST is not supported
+ERROR(L18): system option NOMPRINTNEST is not supported
+ERROR(L19): system option MSYMTABMAX is not supported
+ERROR(L19): system option MVARSIZE is not supported
+ERROR(L20): system option CMDMAC is not supported
+ERROR(L20): system option NOCMDMAC is not supported
+ERROR(L20): system option IMPLMAC is not supported
+ERROR(L20): system option NOIMPLMAC is not supported
+ERROR(L21): system option MAUTOCOMPLOC is not supported
+ERROR(L21): system option NOMAUTOCOMPLOC is not supported
+ERROR(L21): system option MAUTOLOCDISPLAY is not supported
+ERROR(L21): system option NOMAUTOLOCDISPLAY is not supported
+ERROR(L22): system option MAUTOLOCINDES is not supported
+ERROR(L22): system option NOMAUTOLOCINDES is not supported
+STEP-RAN
+SECOND-STEP-RAN

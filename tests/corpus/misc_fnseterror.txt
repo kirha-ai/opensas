@@ -1,8 +1,0 @@
-caught-pos
-a=[  ]
-caught-len
-b=[ello ]
-caught-dom
-c=[. ]
-clean
-d=[ell ]

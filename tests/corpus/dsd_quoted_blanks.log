@@ -1,0 +1,10 @@
+[7       ][x       ][       7  ][y       ]
+[z       ][z       ][   z      ][        ]
+[q       ][q       ][  q       ][r       ]
+[z       ][   z    ]
+NOTE: SAS went to a new line when INPUT statement reached past the end of a line.
+a=x b=y
+NOTE: SAS went to a new line when INPUT statement reached past the end of a line.
+a=p b=q
+a=r b= 
+a=abc b=gh l=3

@@ -1,0 +1,16 @@
+NOTE: Invalid numeric data, 'J23', at line 1 column 1.
+STMT: x=.  y=5  _ERROR_=1  _N_=1
+x=. y=5 _ERROR_=1 _N_=1
+STMT: x=10  y=20  _ERROR_=0  _N_=2
+NOTE: Invalid numeric data, 'notadate!!', at line 1 column 1.
+NONCONF: dt=.  _error_=1
+dt=. _ERROR_=1 _N_=1
+QQ: x=.  y=5  _ERROR_=0
+Q: x=.  y=5  _ERROR_=1
+x=. y=5 _ERROR_=1 _N_=1
+NOTE: Invalid numeric data, 'xy', at line 1 column 1.
+DLM: a=.  b=2  _ERROR_=1
+a=. b=2 _ERROR_=1 _N_=1
+NOTE: Invalid numeric data, 'J23', at line 1 column 1.
+COL: a=.  b=45  _ERROR_=1
+a=. b=45 _ERROR_=1 _N_=1

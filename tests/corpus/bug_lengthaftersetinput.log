@@ -1,0 +1,16 @@
+WARNING: Length of character variable s has already been set. Use the LENGTH statement as the very first statement in the DATA STEP.
+after-set    s=[abcdefghij ]
+WARNING: Length of character variable s has already been set. Use the LENGTH statement as the very first statement in the DATA STEP.
+after-set-at s=[abcdefghij ]
+WARNING: Length of character variable s has already been set. Use the LENGTH statement as the very first statement in the DATA STEP.
+after-input  s=[abcdefghij ]
+WARNING: Length of character variable s has already been set. Use the LENGTH statement as the very first statement in the DATA STEP.
+after-inp-at s=[abcdefghij ]
+WARNING: Length of character variable s has already been set. Use the LENGTH statement as the very first statement in the DATA STEP.
+after-assign s=[abcdefghij ]
+WARNING: Length of character variable s has already been set. Use the LENGTH statement as the very first statement in the DATA STEP.
+after-asn-at s=[abcdefghij ]
+new-after-set   newv=[xyz ] s=[abcdefghij ]
+new-after-input newv=[xyz ]
+WARNING: Multiple lengths were specified for the variable s by input data set(s). This may cause truncation of data.
+before-set   s=[abc ]
