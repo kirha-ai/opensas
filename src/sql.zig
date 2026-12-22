@@ -286,7 +286,7 @@ fn sqlExprLen(cx: *LenCtx, toks: []const Token) ?usize {
     for (toks, 0..) |tk, i| {
         if (tk.tag == .lparen or tkKw(tk, "case")) {
             depth += 1;
-        } else if (tk.tag == .rparen or tkKw(tk, "end")) {
+        } else if (tk.tag == .rparen or isCaseEnd(toks, i)) {
             if (depth == 0) return null;
             depth -= 1;
         } else if (depth == 0 and tk.tag == .concat) {
@@ -500,7 +500,7 @@ fn sqlCaseLen(cx: *LenCtx, toks: []const Token) ?usize {
     for (toks, 0..) |tk, i| {
         if (tk.tag == .lparen or tkKw(tk, "case")) {
             depth += 1;
-        } else if (tk.tag == .rparen or tkKw(tk, "end")) {
+        } else if (tk.tag == .rparen or isCaseEnd(toks, i)) {
             if (depth == 0) return null;
             depth -= 1;
         }
@@ -1503,7 +1503,7 @@ fn alterItemEnd(stmt: []const Token, start: usize) usize {
 /// `DROP TABLE t [, …]` / `DROP VIEW v [, …]` — remove the named member(s) from
 /// the library, in memory AND on disk (BUG-sqlupdatedropcol: this was a 100%
 /// silent no-op, exit 0, the table stayed in the library). A member that isn't
-/// there is the SAS "does not exist" ERROR. DROP VIEW always errors here:
+/// there is the SAS "does not exist" WARNING (two, step continues). DROP VIEW always errors here:
 /// CREATE VIEW is unsupported, so no view can exist — and a same-named TABLE
 /// is not a view (SAS errors on that too).
 fn runDrop(arena: std.mem.Allocator, lib: *Library, diags: *diag.Diagnostics, stmt: []const Token) diag.Error!void {
@@ -1520,8 +1520,14 @@ fn runDrop(arena: std.mem.Allocator, lib: *Library, diags: *diag.Diagnostics, st
         if (is_view)
             return diags.fail(error.ExecError, line, "PROC SQL: view {s} does not exist", .{name});
         if (lib.readonlyOut(name)) return lib.failReadonly(name);
-        if (!libRemove(arena, lib, name))
-            return diags.fail(error.ExecError, line, "PROC SQL: table {s} does not exist", .{name});
+        if (!libRemove(arena, lib, name)) {
+            // SAS 9.4 run: a missing table is two WARNINGs, the step goes on and
+            // the later names in the list are still dropped (SYSCC 4).
+            const up = try std.ascii.allocUpperString(arena, name);
+            const q = if (std.mem.indexOfScalar(u8, up, '.') == null) try std.fmt.allocPrint(arena, "WORK.{s}", .{up}) else up;
+            try diags.warn(line, "File {s}.DATA does not exist.", .{q});
+            try diags.warn(line, "Table {s} has not been dropped.", .{q});
+        }
         if (atTag(stmt, i, .comma)) i += 1 else break;
     }
 }
@@ -2778,7 +2784,7 @@ fn parseQuery(arena: std.mem.Allocator, toks: []const Token) !Query {
                 const tk = toks[i];
                 if (tk.tag == .lparen or tkKw(tk, "case")) {
                     depth += 1;
-                } else if (tk.tag == .rparen or tkKw(tk, "end")) {
+                } else if (tk.tag == .rparen or isCaseEnd(toks, i)) {
                     if (depth > 0) depth -= 1;
                 } else if (depth == 0 and (tk.tag == .comma or tkKw(tk, "where") or tkKw(tk, "group") or
                     tkKw(tk, "having") or tkKw(tk, "order") or tkKw(tk, "inner") or tkKw(tk, "left") or
@@ -2813,7 +2819,7 @@ fn parseQuery(arena: std.mem.Allocator, toks: []const Token) !Query {
             var depth: usize = 0;
             var start2 = i;
             while (i < toks.len and !(depth == 0 and (tkKw(toks[i], "having") or tkKw(toks[i], "order")))) : (i += 1) {
-                if (toks[i].tag == .lparen or tkKw(toks[i], "case")) depth += 1 else if (toks[i].tag == .rparen or tkKw(toks[i], "end")) {
+                if (toks[i].tag == .lparen or tkKw(toks[i], "case")) depth += 1 else if (toks[i].tag == .rparen or isCaseEnd(toks, i)) {
                     if (depth > 0) depth -= 1;
                 } else if (depth == 0 and toks[i].tag == .comma) {
                     if (i > start2) try exprs.append(arena, toks[start2..i]);
@@ -2844,7 +2850,7 @@ fn parseQuery(arena: std.mem.Allocator, toks: []const Token) !Query {
                 var depth: usize = 0;
                 while (i < toks.len) : (i += 1) {
                     const tk = toks[i];
-                    if (tk.tag == .lparen or tkKw(tk, "case")) depth += 1 else if (tk.tag == .rparen or tkKw(tk, "end")) {
+                    if (tk.tag == .lparen or tkKw(tk, "case")) depth += 1 else if (tk.tag == .rparen or isCaseEnd(toks, i)) {
                         if (depth > 0) depth -= 1;
                     } else if (depth == 0 and (tk.tag == .comma or tkKw(tk, "asc") or tkKw(tk, "desc"))) break;
                 }
@@ -2927,7 +2933,7 @@ fn parseItem(arena: std.mem.Allocator, toks: []const Token, start: usize) !struc
     var depth: usize = 0;
     while (i < toks.len) : (i += 1) {
         const tk = toks[i];
-        if (tk.tag == .lparen or tkKw(tk, "case")) depth += 1 else if (tk.tag == .rparen or tkKw(tk, "end")) {
+        if (tk.tag == .lparen or tkKw(tk, "case")) depth += 1 else if (tk.tag == .rparen or isCaseEnd(toks, i)) {
             if (depth > 0) depth -= 1;
         } else if (depth == 0 and (tk.tag == .comma or tkKw(tk, "from") or tkKw(tk, "as") or tkKw(tk, "into") or isColModAt(toks, i))) break;
     }
@@ -3000,7 +3006,7 @@ fn isPureCase(span: []const Token) bool {
     if (span.len < 2 or !tkKw(span[0], "case")) return false;
     var depth: usize = 0;
     for (span, 0..) |tk, k| {
-        if (tkKw(tk, "case")) depth += 1 else if (tkKw(tk, "end")) {
+        if (tkKw(tk, "case")) depth += 1 else if (isCaseEnd(span, k)) {
             depth -= 1;
             if (depth == 0) return k == span.len - 1;
         }
@@ -3719,6 +3725,13 @@ fn endsOperand(tk: Token) bool {
     };
 }
 
+/// True when the `end` at `toks[i]` closes a CASE: it follows an operand. After
+/// WHEN/THEN/ELSE/an operator/`(`/`,` it is a COLUMN named end (SAS 9.4 run:
+/// `case when end > 15 then end else 0 end` works).
+fn isCaseEnd(toks: []const Token, i: usize) bool {
+    return tkKw(toks[i], "end") and i > 0 and endsOperand(toks[i - 1]);
+}
+
 /// The `case` that the `end` at `toks[at]` closes, or null when `end` is a
 /// column name.
 fn caseStart(toks: []const Token, at: usize) ?usize {
@@ -3730,7 +3743,7 @@ fn caseStart(toks: []const Token, at: usize) ?usize {
         if (tkKw(toks[i], "case")) {
             depth -= 1;
             if (depth == 0) return i;
-        } else if (tkKw(toks[i], "end") and i > 0 and endsOperand(toks[i - 1])) depth += 1;
+        } else if (isCaseEnd(toks, i)) depth += 1;
     }
     return null;
 }
@@ -3801,7 +3814,7 @@ fn scanOperand(arena: std.mem.Allocator, diags: *diag.Diagnostics, toks: []const
             .name => {
                 if (tkKw(tk, "case")) {
                     cases += 1;
-                } else if (cases > 0 and tkKw(tk, "end")) {
+                } else if (cases > 0 and isCaseEnd(toks, k)) {
                     cases -= 1;
                 } else if (depth == 0 and cases == 0 and (isOperandBoundary(tk.text) or closesCaseArm(toks, start, k))) break :scan;
                 prev_name = true;
@@ -3844,7 +3857,7 @@ fn operandEnd(toks: []const Token, start: usize) usize {
 /// begun at `start` — the predicate was inside a CASE and the operand is over.
 fn closesCaseArm(toks: []const Token, start: usize, k: usize) bool {
     if (k == start or !endsOperand(toks[k - 1])) return false;
-    return tkKw(toks[k], "when") or tkKw(toks[k], "then") or tkKw(toks[k], "else") or tkKw(toks[k], "end");
+    return tkKw(toks[k], "when") or tkKw(toks[k], "then") or tkKw(toks[k], "else") or isCaseEnd(toks, k);
 }
 
 /// True when toks[i] is `min`/`max` sitting BETWEEN two operands — the infix
@@ -3922,6 +3935,14 @@ pub fn desugarPredicates(arena: std.mem.Allocator, diags: *diag.Diagnostics, tok
                     return diags.fail(error.ParseError, tok.line, "WHERE BETWEEN: expected AND between the range bounds", .{});
                 j += 1;
                 const hi = try scanOperand(arena, diags, toks, &j, tok.line, "BETWEEN", true);
+                // SAS 9.4 run: `x between 1 and 5 = 0` is a syntax error (ERROR 22-322);
+                // the BETWEEN predicate cannot be an operand of a comparison.
+                if (j < toks.len and (switch (toks[j].tag) {
+                    .eq, .ne, .lt, .le, .gt, .ge => true,
+                    .name => tkKw(toks[j], "eq") or tkKw(toks[j], "ne") or tkKw(toks[j], "lt") or tkKw(toks[j], "le") or tkKw(toks[j], "gt") or tkKw(toks[j], "ge"),
+                    else => false,
+                }))
+                    return diags.fail(error.ParseError, toks[j].line, "BETWEEN predicate cannot be an operand of a comparison (SAS 9.4: ERROR 22-322)", .{});
                 i = j - 1; // loop's `i += 1` lands past hi
                 if (neg) try appendAll(arena, &out, &.{ synName("not"), synTok(.lparen, "(") });
                 try out.append(arena, synTok(.lparen, "("));
@@ -6517,7 +6538,7 @@ fn topKw(toks: []const Token, start: usize, kw1: []const u8, kw2: []const u8) us
     var depth: usize = 0;
     var i = start;
     while (i < toks.len) : (i += 1) {
-        if (tkKw(toks[i], "case")) depth += 1 else if (tkKw(toks[i], "end")) {
+        if (tkKw(toks[i], "case")) depth += 1 else if (isCaseEnd(toks, i)) {
             if (depth > 0) depth -= 1;
         } else if (depth == 0 and (tkKw(toks[i], kw1) or (kw2.len > 0 and tkKw(toks[i], kw2)))) return i;
     }
@@ -6951,7 +6972,7 @@ fn substituteMonotonic(arena: std.mem.Allocator, toks: []const Token, n: usize) 
 fn firstWhen(toks: []const Token) usize {
     var depth: usize = 0;
     for (toks, 0..) |tk, i| {
-        if (tkKw(tk, "case")) depth += 1 else if (tkKw(tk, "end")) {
+        if (tkKw(tk, "case")) depth += 1 else if (isCaseEnd(toks, i)) {
             if (depth > 0) depth -= 1;
         } else if (depth == 0 and tkKw(tk, "when")) return i;
     }
@@ -6978,7 +6999,7 @@ fn substituteCase(arena: std.mem.Allocator, diags: *diag.Diagnostics, ev: *eval.
             var depth: usize = 1;
             var j = i + 1;
             while (j < toks.len) : (j += 1) {
-                if (tkKw(toks[j], "case")) depth += 1 else if (tkKw(toks[j], "end")) {
+                if (tkKw(toks[j], "case")) depth += 1 else if (isCaseEnd(toks, j)) {
                     depth -= 1;
                     if (depth == 0) break;
                 }
@@ -11201,13 +11222,13 @@ test "UPDATE SET bad col / SELECT bad col fail loud; DROP TABLE/VIEW implemented
     try runSql(a, &lib, &d4, "proc sql; drop table t; quit;");
     try t.expect(lib.find("t") == null); // t is GONE
 
-    // DROP of an absent table → loud "does not exist" ERROR
+    // DROP of an absent table → "does not exist" WARNING, no error (SAS 9.4 run)
     var d5 = diag.Diagnostics.init(a);
     runSql(a, &lib, &d5, "proc sql; drop table nonesuch; quit;") catch {};
-    try t.expect(d5.hasErrors());
+    try t.expect(!d5.hasErrors());
     var named5 = false;
     for (d5.list.items) |m|
-        if (m.severity == .err and std.mem.indexOf(u8, m.message, "does not exist") != null and std.mem.indexOf(u8, m.message, "nonesuch") != null) {
+        if (m.severity == .warning and std.mem.indexOf(u8, m.message, "does not exist") != null and std.mem.indexOf(u8, m.message, "nonesuch") != null) {
             named5 = true;
         };
     try t.expect(named5);
