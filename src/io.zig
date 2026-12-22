@@ -1575,7 +1575,7 @@ pub fn deleteMemberFiles(a: std.mem.Allocator, dir_path: []const u8, stem: []con
 /// through readCsv and matches every real-SAS golden (BUG-csvregress). The data CSV
 /// stays CLEAN (header + rows); labels persist in a `.labels` sidecar.
 pub fn writeCsv(a: std.mem.Allocator, ds: *const Dataset) diag.Error![]const u8 {
-    return writeCsvImpl(a, ds, .internal);
+    return writeCsvImpl(a, ds, .internal, .{});
 }
 
 /// PROC EXPORT (dbms=csv) differs from the internal writer in two policies, never
@@ -1587,7 +1587,26 @@ pub fn writeCsv(a: std.mem.Allocator, ds: *const Dataset) diag.Error![]const u8 
 /// code path — the libname TARGET engine keeps the internal rendering (D-001:
 /// scope to the caller, never the shared writer).
 pub fn writeCsvExport(a: std.mem.Allocator, ds: *const Dataset) diag.Error![]const u8 {
-    return writeCsvImpl(a, ds, .exporting);
+    return writeCsvImpl(a, ds, .exporting, .{});
+}
+
+/// How PROC EXPORT shapes a delimited file beyond the CSV defaults
+/// (GAP-emptyoutputmore; every rule is a SAS 9.4M9 run):
+/// - `delim`: DBMS=TAB writes a tab, DBMS=DLM a blank, and the DELIMITER=
+///   statement overrides either (and the comma of DBMS=CSV). A value is quoted
+///   when it holds the delimiter or a double quote (`"a b"` under a blank,
+///   `x,y` bare under a tab).
+/// - `label`: the LABEL option writes each variable's label (its name when it
+///   has none) in the header record, always in double quotes.
+/// - `trim`: SAS writes a character value without its leading blanks
+///   (` lead` -> `lead`). On for TAB/DLM; DBMS=CSV keeps its own long-standing
+///   rule (a value with a leading blank is quoted, blank kept), not re-ruled here.
+pub const ExportShape = struct { delim: u8 = ',', label: bool = false, trim: bool = false };
+
+/// PROC EXPORT's delimited writer for any single-character delimiter; with
+/// the default shape it is `writeCsvExport` byte for byte.
+pub fn writeDlmExport(a: std.mem.Allocator, ds: *const Dataset, shape: ExportShape) diag.Error![]const u8 {
+    return writeCsvImpl(a, ds, .exporting, shape);
 }
 
 /// Which caller is serializing. The impl below forks on this for exactly the two
@@ -1614,7 +1633,7 @@ fn loudUnsup(comptime fmt: []const u8, args: anytype) void {
     }
 }
 
-fn writeCsvImpl(a: std.mem.Allocator, ds: *const Dataset, variant: CsvVariant) diag.Error![]const u8 {
+fn writeCsvImpl(a: std.mem.Allocator, ds: *const Dataset, variant: CsvVariant, shape: ExportShape) diag.Error![]const u8 {
     const missing_empty = variant == .exporting;
     // BUG-csvzerocolphantom. CSV CANNOT EXPRESS A 0-VARIABLE DATA SET, on two
     // independent grounds, so writing one produces a file that is a lie:
@@ -1663,13 +1682,20 @@ fn writeCsvImpl(a: std.mem.Allocator, ds: *const Dataset, variant: CsvVariant) d
     }
     var buf: std.ArrayList(u8) = .empty;
     for (ds.columns.items, 0..) |c, i| {
-        if (i > 0) try buf.append(a, ',');
-        try appendCsvField(a, &buf, c.name);
+        if (i > 0) try buf.append(a, shape.delim);
+        if (shape.label) {
+            try buf.append(a, '"');
+            for (c.label orelse c.name) |ch| {
+                if (ch == '"') try buf.append(a, '"');
+                try buf.append(a, ch);
+            }
+            try buf.append(a, '"');
+        } else try appendDlmField(a, &buf, c.name, shape);
     }
     try buf.append(a, '\n');
     for (ds.rows.items) |row| {
         for (row, 0..) |v, i| {
-            if (i > 0) try buf.append(a, ',');
+            if (i > 0) try buf.append(a, shape.delim);
             // GH#25 (EXPORT ONLY — D-001): live SAS 9.4 EFI PRESERVES an attached
             // format; the in-tree NOTE-exportformatraw ruling over-generalized the
             // doc's SASHELP.CLASS example (whose numerics carry NO formats, so its
@@ -1686,7 +1712,7 @@ fn writeCsvImpl(a: std.mem.Allocator, ds: *const Dataset, variant: CsvVariant) d
                 // convention). GH#60 makes a quoted `''` a single blank, so `x=""`
                 // must still export empty, not " ". Values with content are written
                 // verbatim (padding like " A " is preserved for round-trip fidelity).
-                .str => |s| if (std.mem.trim(u8, s, " ").len != 0) try appendCsvField(a, &buf, s),
+                .str => |s| if (std.mem.trim(u8, s, " ").len != 0) try appendDlmField(a, &buf, s, shape),
                 .num => |x| if (!std.math.isNan(x)) {
                     if (fmt) |f| {
                         // Render exactly as `put v f;` does (the same format.apply
@@ -1699,7 +1725,7 @@ fn writeCsvImpl(a: std.mem.Allocator, ds: *const Dataset, variant: CsvVariant) d
                         // appendCsvField quotes per DSD because a rendered value
                         // can contain the delimiter or a quote just like a char
                         // field can (`"$8,765.40"`).
-                        try appendCsvField(a, &buf, std.mem.trimStart(u8, try format.apply(a, v, f), " "));
+                        try appendDlmField(a, &buf, std.mem.trimStart(u8, try format.apply(a, v, f), " "), shape);
                     } else try buf.appendSlice(a, try fmtCsvNum(a, x));
                 } else if (!missing_empty)
                     try buf.append(a, '.') // internal libname: missing → "."
@@ -2189,6 +2215,22 @@ pub const NameSet = struct {
         return self.taken.contains(key);
     }
 };
+
+/// One field of a delimited export record. The comma shape is `appendCsvField`
+/// unchanged; any other shape quotes on its own delimiter (see `ExportShape`).
+fn appendDlmField(a: std.mem.Allocator, buf: *std.ArrayList(u8), raw: []const u8, shape: ExportShape) !void {
+    if (shape.delim == ',' and !shape.trim) return appendCsvField(a, buf, raw);
+    const s = if (shape.trim) std.mem.trim(u8, raw, " ") else raw;
+    const quote = std.mem.indexOfScalar(u8, s, shape.delim) != null or std.mem.indexOfAny(u8, s, "\"\n") != null or
+        (!shape.trim and s.len > 0 and (s[0] == ' ' or s[s.len - 1] == ' '));
+    if (!quote) return buf.appendSlice(a, s);
+    try buf.append(a, '"');
+    for (s) |c| {
+        if (c == '"') try buf.append(a, '"');
+        try buf.append(a, c);
+    }
+    try buf.append(a, '"');
+}
 
 fn appendCsvField(a: std.mem.Allocator, buf: *std.ArrayList(u8), s: []const u8) !void {
     const quote = s.len > 0 and (s[0] == ' ' or s[s.len - 1] == ' ' or

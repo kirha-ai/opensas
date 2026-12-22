@@ -12477,9 +12477,10 @@ fn optAny(toks: []const Token, i: usize, name: []const u8) ?[]const u8 {
     };
 }
 
-/// `PROC EXPORT data=DS outfile="path" [dbms=csv] [replace];` — serialize DS to a
-/// CSV file through the shared CSV engine. ponytail: only DBMS=CSV is wired; any
-/// other DBMS is a NOTE + no-op, never a silent success.
+/// `PROC EXPORT data=DS outfile="path" [dbms=csv|tab|dlm] [replace] [label];` —
+/// serialize DS to a delimited file through the shared CSV engine. ponytail:
+/// only the delimited types are wired; any other DBMS (XLSX, …) is a loud gap,
+/// never a silent success.
 /// Documented SAS 9.4 PROC EXPORT options opensas does NOT implement — the
 /// gap arms of the two catch-alls (rc 2); anything else is the user's typo
 /// (rc 1). Closed sets from the EXPORT syntax block (Base SAS 9.4 Procedures
@@ -12488,11 +12489,11 @@ fn optAny(toks: []const Token, i: usize, name: []const u8) ?[]const u8 {
 /// file sub-statements DELIMITER=/PUTNAMES= and the JMP ones DBENCODING=/
 /// FMTLIB=/META=.
 fn isExportGapOption(kw: []const u8) bool {
-    return eqi(kw, "outtable") or eqi(kw, "label");
+    return eqi(kw, "outtable");
 }
 
 fn isExportStmtGapOption(kw: []const u8) bool {
-    inline for (.{ "delimiter", "dbencoding", "fmtlib", "meta" }) |opt|
+    inline for (.{ "dbencoding", "fmtlib", "meta" }) |opt|
         if (eqi(kw, opt)) return true;
     return false;
 }
@@ -12521,11 +12522,16 @@ pub fn runExport(cx: ProcCtx, toks: []const Token) diag.Error!void {
     var outfile: ?[]const u8 = null;
     var dbms_opt: ?[]const u8 = null;
     var putnames = true; // SAS default YES: header row written
+    var label_opt = false; // LABEL: the header record holds the labels
+    var delim_opt: ?u8 = null; // DELIMITER= statement
     var i: usize = 2;
     while (i < toks.len and toks[i].tag != .semicolon) {
         if (optAny(toks, i, "data")) |v| {
             data_name = v;
             i += 3;
+        } else if (tkKw(toks[i], "label")) {
+            label_opt = true;
+            i += 1;
         } else if (optAny(toks, i, "outfile") orelse optAny(toks, i, "file")) |v| {
             outfile = v;
             i += 3;
@@ -12564,6 +12570,17 @@ pub fn runExport(cx: ProcCtx, toks: []const Token) diag.Error!void {
         if (tkKw(toks[i], "run") or tkKw(toks[i], "quit")) break;
         if (optAny(toks, i, "putnames")) |v| {
             putnames = !eqi(v, "no");
+            i += 3;
+            continue;
+        }
+        // DELIMITER='c' | 'nn'x — one character. SAS 9.4M9 run: it replaces the
+        // delimiter of every delimited DBMS (TAB and CSV included). A longer
+        // string is a gap: SAS writes the whole string between the names and
+        // only its first character between the values.
+        if (tkKw(toks[i], "delimiter") and atTag(toks, i + 1, .eq) and atTag(toks, i + 2, .string)) {
+            if (toks[i + 2].text.len != 1)
+                return failGap(diags, toks[i].line, "PROC EXPORT: a DELIMITER= of more than one character is not supported", .{});
+            delim_opt = toks[i + 2].text[0];
             i += 3;
             continue;
         }
@@ -12612,11 +12629,17 @@ pub fn runExport(cx: ProcCtx, toks: []const Token) diag.Error!void {
     // extension put comma text into a .txt (SAS: tab) or .xlsx file.
     const dbms = dbms_opt orelse importDbms(path) orelse
         return diags.fail(error.ExecError, toks[0].line, "Unable to determine datasource type.  Please use the DBMS= option.", .{});
-    if (!eqi(dbms, "csv")) {
-        unsupported("PROC EXPORT: only DBMS=CSV is supported");
+    // Delimited files: CSV (comma), TAB (tab), DLM (blank), each overridden by
+    // DELIMITER= (SAS 9.4M9 runs). Workbooks and the other PC file types are
+    // not written.
+    const is_csv = eqi(dbms, "csv");
+    if (!is_csv and !eqi(dbms, "tab") and !eqi(dbms, "dlm")) {
+        unsupported(try std.fmt.allocPrint(arena, "PROC EXPORT: DBMS={s} is not supported (CSV, TAB and DLM are)", .{try std.ascii.allocUpperString(arena, dbms)}));
         return;
     }
-    var csv = try io.writeCsvExport(arena, ds); // empty field for numeric missing, not "." (GH#68)
+    const base_delim: u8 = if (is_csv) ',' else if (eqi(dbms, "tab")) '\t' else ' ';
+    // empty field for numeric missing, not "." (GH#68)
+    var csv = try io.writeDlmExport(arena, ds, .{ .delim = delim_opt orelse base_delim, .label = label_opt, .trim = !is_csv });
     // PUTNAMES=NO: drop the header row — the writer's first line is always the
     // column names, so slicing past it is byte-identical to not writing it.
     if (!putnames) if (std.mem.indexOfScalar(u8, csv, '\n')) |nl| {
@@ -21650,10 +21673,10 @@ test "D-009: a recognized-but-unsupported PROC construct exits 2, a typo stays 1
         try t.expectError(error.ParseError, runDatasets(.{ .arena = a, .lib = &lib, .diags = &d }, &out, toks));
         try t.expectEqual(@as(u8, 1), diag.exitCode(diag.gapHit(), d.hasErrors()));
     }
-    { // EXPORT header: LABEL is documented (rc 2); `dbm=csv` is a typo (rc 1)
+    { // EXPORT header: OUTTABLE= is documented (rc 2); `dbm=csv` is a typo (rc 1)
         diag.resetGap();
         var d = diag.Diagnostics.init(a);
-        const toks = try lex.tokenize(a, "proc export data=have outfile=\"/tmp/x.csv\" dbms=csv label; run;", &d);
+        const toks = try lex.tokenize(a, "proc export data=have outtable=\"t\" dbms=csv; run;", &d);
         try t.expectError(error.ParseError, runExport(.{ .arena = a, .lib = &lib, .diags = &d }, toks));
         try t.expectEqual(@as(u8, 2), diag.exitCode(diag.gapHit(), d.hasErrors()));
     }
@@ -21664,10 +21687,11 @@ test "D-009: a recognized-but-unsupported PROC construct exits 2, a typo stays 1
         try t.expectError(error.ParseError, runExport(.{ .arena = a, .lib = &lib, .diags = &d }, toks));
         try t.expectEqual(@as(u8, 1), diag.exitCode(diag.gapHit(), d.hasErrors()));
     }
-    { // EXPORT sub-statement: DELIMITER= is documented (rc 2); `putname` is a typo (rc 1)
+    { // EXPORT sub-statement: a DELIMITER= longer than one character and
+      // DBENCODING= are documented (rc 2); `putname` is a typo (rc 1)
         diag.resetGap();
         var d = diag.Diagnostics.init(a);
-        const toks = try lex.tokenize(a, "proc export data=have outfile=\"/tmp/x.csv\" dbms=csv; delimiter=','; run;", &d);
+        const toks = try lex.tokenize(a, "proc export data=have outfile=\"/tmp/x.csv\" dbms=csv; delimiter='ab'; run;", &d);
         try t.expectError(error.ParseError, runExport(.{ .arena = a, .lib = &lib, .diags = &d }, toks));
         try t.expectEqual(@as(u8, 2), diag.exitCode(diag.gapHit(), d.hasErrors()));
     }
