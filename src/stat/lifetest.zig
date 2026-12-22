@@ -1669,21 +1669,25 @@ fn publishSurvivalPlot(cx: proc.ProcCtx, capture: *@import("../ods.zig").Capture
     const ds = s.input.ds;
     const time = ds.columns.items[s.time];
     const stratified = s.strata.len > 0 and sel.levels.len >= 2;
-    // WEIGHT (SAS runs): AtRisk and Event hold the weighted counts, formatted
-    // (digits + 2).1 for the digits of the widest weighted total; Survival is the
-    // adjusted (weighted) estimate. Noninteger weights have no SAS run.
+    // WEIGHT (SAS runs, integer and noninteger weights): AtRisk and Event
+    // hold the weighted counts; their format shows three significant digits
+    // of the widest weighted total (5 -> 4.2, 10 and 99.95 -> 4.1, 165 -> 3.,
+    // 1502.5 -> 4., 0.2 -> 4.3, 0.05 -> 5.4); Survival is the adjusted
+    // (weighted) estimate.
     const weighted = s.weight != null;
-    for (sel.obs) |o| if (o.weight != @floor(o.weight)) return gap(cx, 0, "ODS OUTPUT SurvivalPlot= with noninteger WEIGHT values is not verified", .{});
     if (isFractional(sel)) return gap(cx, 0, "ODS OUTPUT SurvivalPlot= with noninteger FREQ values is not verified", .{});
     if (time.format != null) return gap(cx, 0, "ODS OUTPUT SurvivalPlot= for a formatted time variable is not verified", .{});
-    if (s.strata.len > 0 and !stratified) return gap(cx, 0, "ODS OUTPUT SurvivalPlot= for a single STRATA level is not verified", .{});
     if (s.strata.len > 1 or s.strata_cuts != null) return gap(cx, 0, "ODS OUTPUT SurvivalPlot= for several STRATA variables or interval lists is not verified", .{});
-    // A zero EVENT time is a normal row after the time-0 start row (SAS run);
-    // a censoring time of 0 has no SAS run.
-    for (sel.obs) |o| if (o.time == 0 and !o.event) return gap(cx, 0, "ODS OUTPUT SurvivalPlot= with a censored zero survival time is not verified", .{});
+    // A single STRATA level (SAS runs): the one-sample layout with STRATUM,
+    // then Stratum2 (character, labelled and sized like Stratum) before
+    // StratumNum = 1. SAS leaves Stratum2 filled with null characters;
+    // opensas writes blanks and says so.
+    const one_level = s.strata.len > 0 and !stratified;
+    // A zero time, event or censored, is a normal row after the time-0 start
+    // row (SAS runs).
     var stratum_len: usize = 0;
     var labels: []const []const u8 = &.{"1"};
-    if (stratified) {
+    if (s.strata.len > 0) {
         const info = ds.columns.items[s.strata[0]];
         const texts = try a.alloc([]const u8, sel.levels.len);
         for (sel.levels, texts) |row, *text| {
@@ -1694,17 +1698,17 @@ fn publishSurvivalPlot(cx: proc.ProcCtx, capture: *@import("../ods.zig").Capture
                 text.* = std.mem.trim(u8, try format.apply(a, v, f), " ");
                 if (text.len == 0) return gap(cx, 0, "ODS OUTPUT SurvivalPlot= for a missing STRATA level is not verified", .{});
             } else if (v == .num) {
-                if (std.math.isNan(v.num)) return gap(cx, 0, "ODS OUTPUT SurvivalPlot= for a missing STRATA level is not verified", .{});
-                text.* = std.mem.trim(u8, try format.bestNum(a, v.num), " ");
+                // a missing level (STRATA / MISSING) shows as `.` (SAS run)
+                text.* = if (std.math.isNan(v.num)) "." else std.mem.trim(u8, try format.bestNum(a, v.num), " ");
                 // ponytail: SAS writes the level with BEST8.; longer BEST12.
                 // texts (1.2346E8 for 123456789) are not reproduced.
                 if (text.len > 8) return gap(cx, 0, "ODS OUTPUT SurvivalPlot= for STRATA values wider than 8 characters is not verified", .{});
             } else {
+                // a blank level (STRATA / MISSING) stays blank (SAS run)
                 text.* = std.mem.trimEnd(u8, v.str, " ");
-                if (text.len == 0) return gap(cx, 0, "ODS OUTPUT SurvivalPlot= for a missing STRATA level is not verified", .{});
             }
         }
-        labels = texts;
+        if (stratified) labels = texts;
         var width: usize = if (info.type == .num) 8 else info.len orelse 8;
         if (info.format != null) for (texts) |text| {
             width = @max(width, text.len); // SAS runs: the longest formatted label can widen the column
@@ -1720,7 +1724,13 @@ fn publishSurvivalPlot(cx: proc.ProcCtx, capture: *@import("../ods.zig").Capture
         widest = @max(widest, n);
     }
     const digits: usize = @intCast(std.fmt.count("{d}", .{@as(u64, @intFromFloat(widest))}));
-    const count_format = if (weighted) try std.fmt.allocPrint(a, "{d}.1", .{digits + 2}) else try std.fmt.allocPrint(a, "{d}.", .{digits});
+    const count_format = if (weighted) blk: {
+        if (!(widest > 0)) return gap(cx, 0, "ODS OUTPUT SurvivalPlot= without a positive weighted total is not verified", .{});
+        const lead: i64 = @intFromFloat(@floor(@log10(widest)) + 1); // integer digits; <= 0 below 1
+        const dec: usize = @intCast(@max(0, 3 - lead));
+        const int_digits: usize = @intCast(@max(0, lead));
+        break :blk try std.fmt.allocPrint(a, "{d}.{d}", .{ int_digits + (if (dec > 0) dec + 1 else 0), dec });
+    } else try std.fmt.allocPrint(a, "{d}.", .{digits});
     const dup_time = std.ascii.eqlIgnoreCase(time.name, "Time");
     var t = try ods_table.Builder.init(a, ds, s.by_cols, sel.by_row);
     t.ds.label = if (stratified) "Product-Limit Survival Curves" else "Product-Limit Survival Curve";
@@ -1743,9 +1753,10 @@ fn publishSurvivalPlot(cx: proc.ProcCtx, capture: *@import("../ods.zig").Capture
     t.ds.setLabel("AtRisk", "At Risk");
     try t.num("Event", count_format);
     try t.num("Censored", null);
-    if (stratified) {
-        try t.char("Stratum", stratum_len);
-        t.ds.setLabel("Stratum", ds.columns.items[s.strata[0]].name);
+    if (s.strata.len > 0) {
+        const stratum_column = if (stratified) "Stratum" else "Stratum2";
+        try t.char(stratum_column, stratum_len);
+        t.ds.setLabel(stratum_column, ds.columns.items[s.strata[0]].name);
     }
     try t.num("StratumNum", null);
     if (capture.published("SurvivalPlot")) |prior| {
@@ -1754,7 +1765,7 @@ fn publishSurvivalPlot(cx: proc.ProcCtx, capture: *@import("../ods.zig").Capture
         // Column names are case-insensitive: STRATUM (numeric, one sample)
         // and Stratum (character, STRATA) tell the layouts apart by type.
         const prior_stratified = if (prior.indexOf("Stratum")) |c| prior.columns.items[c].type == .char else false;
-        const same_layout = prior_stratified == stratified;
+        const same_layout = prior_stratified == stratified and (prior.indexOf("Stratum2") != null) == one_level;
         const prior_format = prior.columns.items[prior.indexOf("AtRisk") orelse return gap(cx, 0, "ODS OUTPUT SurvivalPlot= across these BY groups is not verified", .{})].format orelse "";
         const prior_digits = std.fmt.parseInt(usize, std.mem.trimEnd(u8, prior_format, "."), 10) catch 0;
         if (!same_layout or prior_digits < digits)
@@ -1776,7 +1787,7 @@ fn publishSurvivalPlot(cx: proc.ProcCtx, capture: *@import("../ods.zig").Capture
             if (std.mem.indexOfScalar(f64, times.items, o.time) == null) try times.append(a, o.time);
         }
         std.mem.sort(f64, times.items, {}, std.sort.asc(f64));
-        const head: []const Value = if (stratified) &.{.{ .str = label }} else &.{};
+        const head: []const Value = if (stratified) &.{.{ .str = label }} else if (one_level) &.{.{ .str = "" }} else &.{};
         const num = Value{ .num = @floatFromInt(level + 1) };
         try survivalRow(a, &t, stratified, dup_time, 0, .{ .num = 1 }, total, 0, missing, head, num);
         var current: f64 = 1;
@@ -1794,12 +1805,14 @@ fn publishSurvivalPlot(cx: proc.ProcCtx, capture: *@import("../ods.zig").Capture
             const last = n + 1 == times.items.len;
             if (events > 0) {
                 current = st.survival[std.mem.indexOfScalar(f64, st.event_times, time_value).?];
-                if (last and censored > 0) return gap(cx, 0, "ODS OUTPUT SurvivalPlot= with events and censoring at the last time is not verified", .{});
+                // events and censoring at the last time (SAS runs): the event
+                // row, then the censoring row carrying the same estimate
                 try survivalRow(a, &t, stratified, dup_time, time_value, .{ .num = current }, at_risk, events, missing, head, num);
             }
             if (censored > 0) try survivalRow(a, &t, stratified, dup_time, time_value, if (last) .{ .num = current } else missing, at_risk, 0, .{ .num = current }, head, num);
         }
     }
+    if (one_level) try cx.diags.note(0, "ODS OUTPUT SurvivalPlot=: for a single stratum SAS fills Stratum2 with null characters; opensas leaves it blank.", .{});
     try capture.publish(a, cx.diags, "SurvivalPlot", &t.ds);
 }
 
