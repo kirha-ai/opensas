@@ -22737,8 +22737,8 @@ test "GH#68 PROC COMPARE ID: sorted merge pairs duplicate keys in sequence; unso
     // one to one; 1,2,3,4 against 4,3,2,1 leaves 3 observations on each side
     // unmatched (&SYSINFO 192), never a positional or order-blind match.
     for ([_][2][]const u8{
-        .{ "proc compare base=uniq compare=rev; id id; run;", "The data set rev is not sorted by the ID variables." },
-        .{ "proc compare base=uniq compare=rev; id descending id; run;", "The data set uniq is not sorted by the ID variables." },
+        .{ "proc compare base=uniq compare=rev; id id; run;", "The data set WORK.REV is not sorted by the ID variables." },
+        .{ "proc compare base=uniq compare=rev; id descending id; run;", "The data set WORK.UNIQ is not sorted by the ID variables." },
     }) |cs| {
         diag.resetGap();
         var d = diag.Diagnostics.init(a);
