@@ -2432,6 +2432,8 @@ pub fn applyDatasetOptionsObs(a: std.mem.Allocator, ds: *Dataset, opt_toks: []co
     var rn_old: std.ArrayList([]const u8) = .empty;
     var rn_new: std.ArrayList([]const u8) = .empty;
 
+    var sortedby: ?[]const lex.Token = null; // SORTEDBY= value tokens, applied last
+
     var i: usize = 0;
     while (i < opt_toks.len) {
         // an option is `key = …`; anything else we skip past
@@ -2500,6 +2502,12 @@ pub fn applyDatasetOptionsObs(a: std.mem.Allocator, ds: *Dataset, opt_toks: []co
                 }
                 i += pv.?.consumed;
             } else if (i < opt_toks.len) i += 1;
+        } else if (eqiTok(key, "sortedby")) {
+            // `sortedby=[descending] var … | _null_`: the value runs to the next
+            // `key =` or the end of the list; applied below, after rename=/keep=/drop=.
+            const from = i;
+            while (i < opt_toks.len and (opt_toks[i].tag == .name or opt_toks[i].tag == .slash) and !(i + 1 < opt_toks.len and opt_toks[i + 1].tag == .eq)) i += 1;
+            sortedby = opt_toks[from..i];
         } else if (eqiTok(key, "in")) {
             // Single-token value, consumed by exec.inVarOf.
             if (i < opt_toks.len) i += 1;
@@ -2685,6 +2693,60 @@ pub fn applyDatasetOptionsObs(a: std.mem.Allocator, ds: *Dataset, opt_toks: []co
         ds.sorted_by = null;
         break;
     };
+    if (sortedby) |sb| try applySortedby(a, ds, sb, diags, input);
+}
+
+/// The SORTEDBY= data set option (GAP-sortedbyopt; SAS 9.4M9 runs): it puts a
+/// sort record on the data set WITHOUT looking at the rows — CONTENTS shows
+/// Sortedby with Validated NO, OUT= SORTED is 0 — and replaces the record a
+/// procedure just made (`proc sort out=o(sortedby=x); by g;` is Sortedby x).
+/// The names are the data set's own after RENAME=/KEEP=/DROP= (`sortedby=g2
+/// rename=(g=g2)` works, `sortedby=g rename=(g=g2)` and `sortedby=g drop=g`
+/// are the ERROR pair below); `_NULL_` removes the record. On an input data
+/// set the record sits on the step's copy only: PROC SORT trusts it, a BY
+/// statement still checks the rows.
+/// ponytail: `sortedby=by-clause / NODUPKEY|NODUPREC` and a collating
+/// sequence name after the clause are not built — loud.
+pub fn applySortedby(a: std.mem.Allocator, ds: *Dataset, toks: []const lex.Token, diags: *diag.Diagnostics, input: bool) diag.Error!void {
+    const fail = struct {
+        fn f(d: *Dataset, in: bool) void {
+            if (in) d.rows = .empty;
+        }
+    }.f;
+    if (toks.len == 1 and toks[0].tag == .name and eqiTok(toks[0].text, "_null_")) {
+        ds.sorted_by = null;
+        ds.sorted_nodupkey = false;
+        ds.sorted_noduprec = false;
+        ds.sorted_validated = true;
+        return;
+    }
+    var keys: std.ArrayList(@import("dataset.zig").SortedKey) = .empty;
+    var desc = false;
+    for (toks) |t| {
+        if (t.tag != .name) {
+            try diags.report(.err, 0, "dataset option sortedby= with a / NODUPKEY or / NODUPREC part is not supported (only a list of variables, each optionally after DESCENDING, or _NULL_)", .{});
+            return fail(ds, input);
+        }
+        if (eqiTok(t.text, "descending") and ds.indexOf(t.text) == null) {
+            desc = true;
+            continue;
+        }
+        const ci = ds.indexOf(t.text) orelse {
+            try diags.report(.err, 0, "Variable {s} not found.", .{t.text});
+            try diags.report(.err, 0, "Invalid value for the SORTEDBY option.", .{});
+            return fail(ds, input);
+        };
+        try keys.append(a, .{ .name = ds.columns.items[ci].name, .desc = desc });
+        desc = false;
+    }
+    if (keys.items.len == 0 or desc) {
+        try diags.report(.err, 0, "Invalid value for the SORTEDBY option.", .{});
+        return fail(ds, input);
+    }
+    ds.sorted_by = keys.items;
+    ds.sorted_nodupkey = false;
+    ds.sorted_noduprec = false;
+    ds.sorted_validated = false;
 }
 
 /// Report every `names` entry that resolves to no column of `ds` — the "never
@@ -2913,7 +2975,7 @@ fn documentedDsoptGap(name: []const u8) bool {
         "alter",   "bufno",      "bufsize",          "cntllev",   "compress", "dldmgaction",
         "encrypt", "encryptkey", "extendobscounter", "fileclose", "genmax",   "gennum",
         "idxname", "idxwhere",   "obsbuf",    "outrep",   "pw",
-        "pwreq",   "read",       "repempty",          "replace",   "reuse",    "sortedby",
+        "pwreq",   "read",       "repempty",          "replace",   "reuse",
         "sortseq", "spill",      "tobsno",            "type",      "whereup",  "write",
     };
     for (words) |w| if (eqiTok(name, w)) return true;

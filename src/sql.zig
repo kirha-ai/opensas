@@ -229,7 +229,7 @@ const Result = struct { cols: []OutCol, rows: [][]Value, sort: ?SortInfo = null 
 
 /// The sort record a table created from a SELECT carries (CONTENTS OUT=
 /// SORTED, SORTEDBY, NODUPKEY): keys by output column name, major first.
-const SortInfo = struct { keys: []const SortedKey, nodupkey: bool = false };
+const SortInfo = struct { keys: []const SortedKey, nodupkey: bool = false, validated: bool = true };
 
 /// Copy a Result's output columns onto a freshly-created dataset, carrying each
 /// pass-through column's attached format/informat/label (GH#49). Used by every
@@ -4573,9 +4573,19 @@ fn querySort(arena: std.mem.Allocator, lib: *Library, ds: *Dataset, q: Query, re
             try from.append(arena, .{ .name = cols[k].name, .desc = key.desc });
         };
     };
-    if (q.order.len == 0) return sortInfo(from.items, false);
+    // The input's record comes with its Validated state (SAS 9.4M9 run: a
+    // table made by `select *` from a SORTEDBY= data set is Validated NO).
+    // ponytail: with an ORDER BY over such an unvalidated record SAS checks the
+    // rows and stops ("The sort order validation of SQL table ... failed");
+    // here the ORDER BY just sorts, so that result is a validated record.
+    const from_valid = if (from.items.len > 0) lib.find(q.table).?.sorted_validated else true;
+    if (q.order.len == 0) {
+        var si = sortInfo(from.items, false) orelse return null;
+        si.validated = from_valid;
+        return si;
+    }
     const ord = try orderKeys(arena, q, cols, q.order);
-    if (ord.len > 0 and ord.len <= from.items.len) {
+    if (from_valid and ord.len > 0 and ord.len <= from.items.len) {
         for (ord, from.items[0..ord.len]) |a, b| {
             if (a.desc != b.desc or !eqi(a.name, b.name)) break;
         } else return sortInfo(from.items, false);
@@ -4611,8 +4621,11 @@ fn recordSort(ds: *Dataset, sort: ?SortInfo, out_opts: ?[]const Token, diags: *d
         try keys.append(ds.arena, .{ .name = ds.columns.items[j].name, .desc = k.desc });
     }
     if (keys.items.len == 0) return;
+    // a SORTEDBY= among the table's own options (applied above) wins
+    if (out_opts != null and !ds.sorted_validated) return;
     ds.sorted_by = keys.items;
     ds.sorted_nodupkey = info.nodupkey and keys.items.len == info.keys.len;
+    ds.sorted_validated = info.validated;
 }
 
 /// Hash + eql context for a row tuple → membership set (PERF-sqldistinct). eql

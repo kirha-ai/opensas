@@ -1,0 +1,2 @@
+ERROR: dataset option sortedby= with a / NODUPKEY or / NODUPREC part is not supported (only a list of variables, each optionally after DESCENDING, or _NULL_)
+NOTE: The SAS System stopped processing this step because of errors.

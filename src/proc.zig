@@ -321,6 +321,7 @@ pub fn runSort(cx: ProcCtx, toks: []const Token) diag.Error!void {
     var nodupkey = false;
     var noduprec = false; // NODUPREC/NODUP/NODUPRECS: drop fully-identical rows
     var dupout_name: ?[]const u8 = null; // DUPOUT=: the removed duplicates
+    var presorted = false; // PRESORTED: check the order first, sort only when needed
     var linguistic = io.global_sortseq_linguistic; // SORTSEQ=LINGUISTIC: case-folded dictionary collation (the system option supplies the default, BUG-optionsstmtswallow; the PROC option below overrides)
     var i: usize = 2; // past `proc sort`
     while (i < toks.len and toks[i].tag != .semicolon) {
@@ -352,6 +353,9 @@ pub fn runSort(cx: ProcCtx, toks: []const Token) diag.Error!void {
                 return;
             }
             i += 3;
+        } else if (tkKw(toks[i], "presorted")) {
+            presorted = true;
+            i += 1;
         } else if (tkKw(toks[i], "nodupkey")) {
             nodupkey = true;
             i += 1;
@@ -560,7 +564,70 @@ pub fn runSort(cx: ProcCtx, toks: []const Token) diag.Error!void {
     // every sort key indexes a real column of the target (indexOf guaranteed it);
     // sortRows reads row[key.idx] on each row, so an out-of-range key = wrong sort.
     for (keys.items) |k| assert(k.idx < target.columns.items.len);
-    sortRowsColl(target.rows.items, keys.items, linguistic);
+    if (presorted and (nodupkey or noduprec)) {
+        unsupported("PROC SORT: PRESORTED with NODUPKEY/NODUPREC");
+        return;
+    }
+    // The input's sort record when the BY list is that record or its leading
+    // part (same directions, same collation). SAS 9.4M9 runs: PROC SORT then
+    // sorts nothing and the output keeps the INPUT's record — `by g` over
+    // Sortedby g x stays Sortedby g x. A record the SORTEDBY= option asserted
+    // (Validated NO, also as `data=a(sortedby=g)`) is trusted as it is: rows
+    // that are not in that order are copied unsorted and stay Validated NO.
+    // NODUPKEY/NODUPREC and PRESORTED always look at the rows.
+    const rec_ds: *const Dataset = if (src.sorted_by != null) src else raw;
+    var kept_rec: ?[]const @import("dataset.zig").SortedKey = null;
+    if (!nodupkey and !noduprec and !rec_ds.sorted_nodupkey and !rec_ds.sorted_noduprec) if (rec_ds.sorted_by) |sk| {
+        if (keys.items.len <= sk.len and (rec_ds.sortseq_linguistic orelse false) == linguistic) {
+            for (keys.items, sk[0..keys.items.len]) |k, r| {
+                if (k.desc != r.desc or !eqi(target.columns.items[k.idx].name, r.name)) break;
+            } else kept_rec = sk;
+        }
+    };
+    // PRESORTED checks the rows of an asserted record itself
+    if (presorted and !rec_ds.sorted_validated) kept_rec = null;
+    const trusted = kept_rec != null and !rec_ds.sorted_validated;
+    const in_place = target == src;
+    const done_note = if (in_place) "Input data set is already sorted, no sorting done." else "Input data set is already sorted; it has been copied to the output data set.";
+    if (trusted) {
+        try diags.note(0, "{s}", .{done_note});
+    } else {
+        const before = if (presorted) try arena.dupe([]const Value, target.rows.items) else &.{};
+        sortRowsColl(target.rows.items, keys.items, linguistic);
+        if (presorted and kept_rec == null) {
+            // SAS 9.4M9 run: the two NOTEs of a verified order, or the one of a sort.
+            var same = true;
+            for (before, target.rows.items) |x, y| if (x.ptr != y.ptr) {
+                same = false;
+                break;
+            };
+            if (same) {
+                try diags.note(0, "Sort order of input data set has been verified.", .{});
+                try diags.note(0, "{s}", .{done_note});
+            } else try diags.note(0, "Input data set is not in sorted order.", .{});
+        }
+        // A validated record is kept only while the rows really are in its
+        // order (an in-place change may have broken it); else the BY list is
+        // the record, as for any sort.
+        if (kept_rec) |sk| check: {
+            const kc = try arena.alloc(usize, sk.len);
+            const kd = try arena.alloc(bool, sk.len);
+            for (sk, 0..) |k, j| {
+                kc[j] = target.indexOf(k.name) orelse {
+                    kept_rec = null;
+                    break :check;
+                };
+                kd[j] = k.desc;
+            }
+            for (1..@max(target.rows.items.len, 1)) |r|
+                if (byOrderViolation(target.rows.items[r], target.rows.items[r - 1], kc, kd, linguistic) != null) {
+                    kept_rec = null;
+                    break :check;
+                };
+            // SAS 9.4M9 run: a validated record needs no sort and no PRESORTED check
+            try diags.note(0, "{s}", .{done_note});
+        }
+    }
 
     // NODUPKEY drops a row whose BY key repeats the previous kept row; NODUPREC
     // drops a row identical (EVERY column) to the previous kept row. The stable
@@ -611,9 +678,10 @@ pub fn runSort(cx: ProcCtx, toks: []const Token) diag.Error!void {
     {
         const sk = try arena.alloc(@import("dataset.zig").SortedKey, keys.items.len);
         for (keys.items, sk) |k, *d| d.* = .{ .name = target.columns.items[k.idx].name, .desc = k.desc };
-        target.sorted_by = sk;
+        target.sorted_by = kept_rec orelse sk;
         target.sorted_nodupkey = nodupkey;
         target.sorted_noduprec = noduprec;
+        target.sorted_validated = !trusted;
     }
 
     // OUT=X(keep=/drop=/rename=) applied AFTER the sort, so a BY variable that
@@ -8217,6 +8285,9 @@ pub fn runContents(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) di
         const sorted_pos = try arena.alloc(f64, ncolv);
         @memset(sorted_pos, std.math.nan(f64));
         var is_sorted = false;
+        // A record the SORTEDBY= option asserted is reported as it stands,
+        // rows unseen: SORTED is 0, SORTEDBY and CHARSET are filled (SAS 9.4M9 run).
+        const asserted = ds.sorted_by != null and !ds.sorted_validated;
         if (ds.sorted_by) |sk| sorted: {
             const kc = try arena.alloc(usize, sk.len);
             const kd = try arena.alloc(bool, sk.len);
@@ -8225,7 +8296,7 @@ pub fn runContents(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) di
                 kd[j] = k.desc;
             }
             const ling = ds.sortseq_linguistic orelse io.global_sortseq_linguistic;
-            for (1..@max(ds.rows.items.len, 1)) |r|
+            if (!asserted) for (1..@max(ds.rows.items.len, 1)) |r|
                 if (byOrderViolation(ds.rows.items[r], ds.rows.items[r - 1], kc, kd, ling) != null) break :sorted;
             is_sorted = true;
             for (kc, 0..) |ci, j| sorted_pos[ci] = if (kd[j]) -@as(f64, @floatFromInt(j + 1)) else @as(f64, @floatFromInt(j + 1));
@@ -8299,7 +8370,7 @@ pub fn runContents(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) di
                 .{ .str = "---" },
                 .{ .str = "NO" }, // COMPRESS
                 .{ .str = "NO" }, // REUSE
-                if (is_sorted) Value{ .num = 1 } else Value.missing,
+                if (is_sorted) Value{ .num = if (asserted) 0 else 1 } else Value.missing,
                 .{ .num = sorted_pos[ci] },
                 .{ .str = if (is_sorted) "ASCII" else "" },
                 .{ .str = "" }, // COLLATE
@@ -8476,15 +8547,14 @@ fn sortedbyText(arena: std.mem.Allocator, ds: *const Dataset) !?[]const u8 {
 ///
 /// plus `Sort Option    NODUPKEY` / `NODUPREC`, and for SORTSEQ=LINGUISTIC the
 /// four collation rows (Collating Sequence, Locale, Strength, ICU Version Number). The title is centred over label + 2 + widest value.
-/// ponytail: Validated is always YES — every sort record we keep was made by
-/// a sort; the SORTEDBY= data set option (Validated NO) is GAP-sortedbyopt.
+/// Validated is NO for a record the SORTEDBY= data set option asserted.
 /// ponytail: Character Set, Locale, Strength and ICU Version Number are the
 /// values of the reference host (ASCII, en_US, 3, 48), not read from anywhere.
 fn contentsSortInfo(arena: std.mem.Allocator, out: *std.ArrayList(u8), ds: *const Dataset) !void {
     const keys = try sortedbyText(arena, ds) orelse return;
     var rows: std.ArrayList([2][]const u8) = .empty;
     try rows.append(arena, .{ "Sortedby", keys });
-    try rows.append(arena, .{ "Validated", "YES" });
+    try rows.append(arena, .{ "Validated", if (ds.sorted_validated) "YES" else "NO" });
     try rows.append(arena, .{ "Character Set", "ASCII" });
     // SAS 9.4M9 run: Sort Option sits between Collating Sequence and Locale.
     const ling = ds.sortseq_linguistic orelse false;
@@ -9430,6 +9500,16 @@ pub fn runDatasets(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) di
                 for (stmt[2..], 2..) |tk, k| {
                     if (tkKw(tk, "label") and k + 2 < stmt.len and stmt[k + 1].tag == .eq and stmt[k + 2].tag == .string) {
                         cur.?.label = try arena.dupe(u8, stmt[k + 2].text);
+                        break;
+                    }
+                }
+                // `modify d (sortedby=…)` — assert a sort record (GAP-sortedbyopt;
+                // SAS 9.4M9 run: Sortedby g, Validated NO)
+                for (stmt[2..], 2..) |tk, k| {
+                    if (tkKw(tk, "sortedby") and k + 1 < stmt.len and stmt[k + 1].tag == .eq) {
+                        var e = k + 2;
+                        while (e < stmt.len and (stmt[e].tag == .name or stmt[e].tag == .slash) and !(e + 1 < stmt.len and stmt[e + 1].tag == .eq)) e += 1;
+                        try io.applySortedby(arena, cur.?, stmt[k + 2 .. e], diags, false);
                         break;
                     }
                 }
@@ -13372,7 +13452,7 @@ fn isDatasetMemberType(kw: []const u8) bool {
 /// SORTSEQ= is handled upstream. NODUPRECS/NODUPS/SORTWKNO=/TECHNIQUE= are not
 /// in this edition of the guide, so they stay on the typo arm.
 fn isSortGapOption(kw: []const u8) bool {
-    inline for (.{ "ascii", "danish", "ebcdic", "finnish", "national", "norwegian", "reverse", "swedish", "force", "presorted", "sortsize", "uniqueout", "nouniquekey", "nounikey", "nounikeys", "nouniquekeys" }) |opt|
+    inline for (.{ "ascii", "danish", "ebcdic", "finnish", "national", "norwegian", "reverse", "swedish", "force", "sortsize", "uniqueout", "nouniquekey", "nounikey", "nounikeys", "nouniquekeys" }) |opt|
         if (eqi(kw, opt)) return true;
     return false;
 }

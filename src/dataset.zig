@@ -43,6 +43,11 @@ pub const Dataset = struct {
     /// null when there is none. A DATA step copy never has it; PROC APPEND and
     /// a PROC SQL INSERT that adds rows clear it.
     sorted_by: ?[]const SortedKey = null,
+    /// CONTENTS "Validated": true when a sort made the record (PROC SORT, PROC
+    /// SQL), false when the SORTEDBY= data set option asserted it — SAS then
+    /// trusts it without looking at the rows (CONTENTS OUT= SORTED is 0, and
+    /// PROC SORT by those keys copies the rows unsorted).
+    sorted_validated: bool = true,
     sorted_nodupkey: bool = false,
     sorted_noduprec: bool = false,
     /// CONTENTS CRDATE/MODATE as SAS datetimes: stamped when the object first

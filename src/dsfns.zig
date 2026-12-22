@@ -297,13 +297,15 @@ pub fn attrc(dsid: f64, attr: []const u8) []const u8 {
     if (eqi(attr, "TYPE")) return o.ds.ds_type orelse "";
     // STAT-DATASET-003: the data set label (S154 Figure A.2), blank when unset.
     if (eqi(attr, "LABEL")) return o.ds.label orelse "";
-    // SORTEDBY: the key list PROC SORT recorded, `Age DESCENDING Name` (SAS 9.4
-    // run); blank when the member has none.
+    // SORTEDBY: the recorded key list, `Age DESCENDING Name`; blank when the
+    // member has none. An ascending key after the first has TWO blanks before
+    // it (SAS 9.4M9 runs: `g  x`, `g DESCENDING x  y`, `DESCENDING g  x
+    // DESCENDING y`) — the slot DESCENDING would fill.
     if (eqi(attr, "SORTEDBY")) {
         const sk = o.ds.sorted_by orelse return "";
         var buf: std.ArrayList(u8) = .empty;
         for (sk, 0..) |k, j| {
-            if (j > 0) buf.append(arena(), ' ') catch return "";
+            if (j > 0) buf.appendSlice(arena(), if (k.desc) " " else "  ") catch return "";
             if (k.desc) buf.appendSlice(arena(), "DESCENDING ") catch return "";
             buf.appendSlice(arena(), k.name) catch return "";
         }
