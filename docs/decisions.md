@@ -540,3 +540,9 @@ header or function comment), with its guard and its check.
   (stdout). A corpus fixture's `<name>.txt` is checked
   against stdout (absent means stdout must be empty) and `<name>.log` against
   stderr (absent means stderr is not checked).
+
+- D-038 **SLEEP AND CALL SLEEP RETURN AT ONCE** [files: src/exec.zig, src/functions.zig]
+  They evaluate their arguments and return (SLEEP() returns its first argument)
+  without waiting, so DATETIME() and TIME() see no elapsed time where SAS waits.
+  Reasons: test runtime, and wasm cannot block. A real wait is a possible future
+  opt-in (native only), not the default.
