@@ -197,10 +197,20 @@ const IntoTarget = struct {
 /// A SAS syntax error found in an INTO clause. parseQuery has no diagnostics
 /// handle, so it parks the message here and returns ParseError; execSelect turns
 /// it into an ERROR + a halted step (SAS: 22-322, then NOEXEC for the rest).
-var g_into_err: ?struct { line: usize, msg: []const u8, unsup: bool = false } = null;
+/// NOTE-sqlselectaliasmsg: `select_item` marks a syntax error of the select list
+/// itself (`x*2 y`), parked the same way but not worded as an INTO error.
+var g_into_err: ?struct { line: usize, msg: []const u8, unsup: bool = false, select_item: ?[]const u8 = null } = null;
 
 fn intoSyntax(tok: ?Token, comptime what: []const u8) error{ParseError} {
     g_into_err = .{ .line = if (tok) |x| x.line else 0, .msg = what };
+    return error.ParseError;
+}
+
+/// A syntax error at token `tok` of the select list (SAS 9.4 underlines that
+/// token and prints ERROR 22-322 "Syntax error, expecting one of the following:
+/// ..., AS, ...", then sets NOEXEC).
+fn selectSyntax(tok: Token, comptime what: []const u8) error{ParseError} {
+    g_into_err = .{ .line = tok.line, .msg = what, .select_item = tok.text };
     return error.ParseError;
 }
 
@@ -2963,7 +2973,7 @@ fn parseItem(arena: std.mem.Allocator, toks: []const Token, start: usize) !struc
         const prev = span[span.len - 2];
         if (last.tag == .name and endsOperand(prev) and !isLeftStop(last.text) and !isPostOperandKw(last.text) and
             !tkKw(last, "null") and !tkKw(last, "missing") and !tkKw(last, "distinct") and !tkKw(prev, "case"))
-            return intoSyntax(last, "PROC SQL: a select item needs AS before its alias (SAS 9.4: ERROR 22-322)");
+            return selectSyntax(last, "a select item needs AS before its alias");
     }
 
     var item = Item{};
@@ -3316,7 +3326,10 @@ fn execSelect(arena: std.mem.Allocator, lib: *Library, diags: *diag.Diagnostics,
                     unsupported(e.msg);
                     return null;
                 }
-                try diags.report(.err, e.line, "PROC SQL: syntax error in the INTO clause — {s} (SAS 9.4: ERROR 22-322, the rest of the step is not executed)", .{e.msg});
+                if (e.select_item) |at|
+                    try diags.report(.err, e.line, "PROC SQL: Syntax error at {s} — {s} (SAS 9.4: ERROR 22-322, the rest of the step is not executed)", .{ at, e.msg })
+                else
+                    try diags.report(.err, e.line, "PROC SQL: syntax error in the INTO clause — {s} (SAS 9.4: ERROR 22-322, the rest of the step is not executed)", .{e.msg});
                 return error.ExecError;
             }
             unsupported("PROC SQL: unsupported SELECT");
@@ -4115,12 +4128,24 @@ fn scopeSpanOk(diags: *diag.Diagnostics, toks: []const Token) diag.Error!bool {
     return true;
 }
 
+/// NOTE-sqlqualtext: `work.t.v` is not a column reference in SAS: a column
+/// takes ONE qualifier. SAS 9.4 underlines the second period and prints ERROR
+/// 22-322 "Syntax error, expecting one of the following: ..." and ERROR 76-322
+/// "Syntax error, statement will be ignored." (select list and WHERE alike), not
+/// the "Unresolved reference" text. True when the error was reported.
+fn threeLevelName(diags: *diag.Diagnostics, name: []const u8, last_dot: usize, line: usize) diag.Error!bool {
+    if (std.mem.indexOfScalar(u8, name[0..last_dot], '.') == null) return false;
+    try diags.report(.err, line, "PROC SQL: Syntax error at {s} — a column reference takes one qualifier, table.column (SAS 9.4: ERROR 22-322 and ERROR 76-322, the statement is ignored)", .{name});
+    return true;
+}
+
 fn scopeNameOk(diags: *diag.Diagnostics, name: []const u8, line: usize) diag.Error!bool {
     const dot = std.mem.lastIndexOfScalar(u8, name, '.') orelse return true;
     if (dot == 0 or dot + 1 == name.len) return true;
     // `dollar8.2` / `z5.` style format names are not qualified columns
     if (std.mem.indexOfAny(u8, name[dot + 1 ..], "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_") == null) return true;
     if (scopeKnows(name[0..dot])) return true;
+    if (try threeLevelName(diags, name, dot, line)) return false;
     try diags.report(.err, line, "PROC SQL: Unresolved reference to table/correlation name {s}.", .{name[0..dot]});
     return false;
 }
@@ -6976,6 +7001,7 @@ fn qualifiedSpanOk(diags: *diag.Diagnostics, ds: *Dataset, toks: []const Token) 
 fn qualifiedOk(diags: *diag.Diagnostics, ds: *Dataset, name: []const u8, line: usize) diag.Error!bool {
     const dot = std.mem.lastIndexOfScalar(u8, name, '.') orelse return true;
     if (dot == 0 or dot + 1 == name.len or ds.indexOf(name) != null) return true;
+    if (try threeLevelName(diags, name, dot, line)) return false;
     if (hasQualifier(ds, name[0..dot]))
         try diags.report(.err, line, "PROC SQL: Column {s} could not be found in the table/view identified with the correlation name {s}.", .{ name[dot + 1 ..], name[0..dot] })
     else
