@@ -3467,7 +3467,16 @@ fn runProc(a: std.mem.Allocator, listing_out: *std.ArrayList(u8), lib: *sas.exec
     // MEANS/SUMMARY place their TITLE lines themselves, centred under
     // CENTER (GAP-meanslisting).
     const own_titles = eqi(proc, "means") or eqi(proc, "summary");
-    if (listing and !print_bysubst and !own_titles) try g.emitTitles(a, out);
+    // PROC REPORT with CENTER on its statement: its TITLE and FOOTNOTE lines
+    // are centred in the line size too (SAS 9.4 M9 run; NOCENTER there puts
+    // them flush left even under OPTIONS CENTER).
+    const report_center = eqi(proc, "report") and procStmtHasKw(toks, "center");
+    const centred: sas.listing_center.Layout = .{ .center = true, .ls = sas.listing_center.Layout.current().ls };
+    if (listing and !print_bysubst and !own_titles) {
+        if (report_center) {
+            for (g.titles) |ln| if (ln) |s| try centred.line(a, out, s);
+        } else try g.emitTitles(a, out);
+    }
     const titles_end = out.items.len;
 
     if (eqi(proc, "sort")) {
@@ -4389,7 +4398,12 @@ fn runProc(a: std.mem.Allocator, listing_out: *std.ArrayList(u8), lib: *sas.exec
     } else if (eqi(proc, "sql")) {
         try sas.sql.run(a, out, lib, diags, g, toks);
     } else if (eqi(proc, "report")) {
-        try sas.proc.runReport(pcx, out, toks);
+        // A report that fails leaves no TITLE lines behind it: a loud error
+        // is not preceded by the top of a listing that never came.
+        sas.proc.runReport(pcx, out, toks) catch |e| {
+            out.shrinkRetainingCapacity(titles_start);
+            return e;
+        };
     } else if (eqi(proc, "tabulate")) {
         try sas.proc.runTabulate(pcx, out, toks);
     } else if (eqi(proc, "univariate")) {
@@ -4437,9 +4451,25 @@ fn runProc(a: std.mem.Allocator, listing_out: *std.ArrayList(u8), lib: *sas.exec
         return sas.proc.failGap(diags, 0, "ODS SELECT/EXCLUDE of individual output objects is not implemented for PROC {s}; its listing was not printed", .{proc});
     // D-031: a PROC PRINT that wrote nothing (0-obs data set) leaves no TITLE or
     // FOOTNOTE lines either (SAS 9.4 run).
-    if ((ods_listing.filtered() or eqi(proc, "print")) and out.items.len == titles_end) {
+    // PROC REPORT likewise: no observations prints nothing at all (SAS 9.4 M9
+    // run: no TITLE), and neither does a report refused as unsupported.
+    if ((ods_listing.filtered() or eqi(proc, "print") or eqi(proc, "report")) and out.items.len == titles_end) {
         out.shrinkRetainingCapacity(titles_start);
-    } else if (listing and !print_bysubst) try g.emitFootnotes(a, out);
+    } else if (listing and !print_bysubst) {
+        if (report_center) {
+            for (g.footnotes) |ln| if (ln) |s| try centred.line(a, out, s);
+        } else try g.emitFootnotes(a, out);
+    }
+}
+
+/// True when the PROC statement itself (up to its semicolon) carries the
+/// bare keyword `kw` — a DEFINE's CENTER is not the PROC's.
+fn procStmtHasKw(toks: []const Token, kw: []const u8) bool {
+    for (toks) |tk| {
+        if (tk.tag == .semicolon) break;
+        if (tk.tag == .name and eqi(tk.text, kw)) return true;
+    }
+    return false;
 }
 
 const PrintOpts = struct {

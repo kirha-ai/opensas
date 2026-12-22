@@ -4578,6 +4578,11 @@ pub fn runReport(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) diag
     var proc_spacing: usize = 2; // SPACING=: blanks before each column
     var split_ch: u8 = '/'; // SPLIT=: the header line-break character
     var out_name: ?[]const u8 = null; // OUT=: the report rows as a data set (detail / one-row summary only)
+    // CENTER on the PROC statement centers the report in the line size (and
+    // main.zig centers the TITLE/FOOTNOTE lines of this step).
+    // ponytail: without the option the report is laid out flush left even
+    // under OPTIONS CENTER (the SAS default), like every base listing here.
+    var center = false;
     var i: usize = 2; // past `proc report`
     while (i < toks.len and toks[i].tag != .semicolon) {
         if (optAt(toks, i, "data")) |v| {
@@ -4611,7 +4616,11 @@ pub fn runReport(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) diag
             headskip = true;
             i += 1;
         } else if (tkKw(toks[i], "nocenter")) {
-            i += 1; // the listing is laid out uncentered already
+            center = false;
+            i += 1;
+        } else if (tkKw(toks[i], "center")) {
+            center = true;
+            i += 1;
         } else if (tkKw(toks[i], "spacing") and atTag(toks, i + 1, .eq) and atTag(toks, i + 2, .number)) {
             proc_spacing = std.fmt.parseInt(usize, toks[i + 2].text, 10) catch {
                 unsupported("PROC REPORT: SPACING= must be a whole number");
@@ -4622,9 +4631,9 @@ pub fn runReport(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) diag
             split_ch = toks[i + 2].text[0];
             i += 3;
         } else if (toks[i].tag == .name) {
-            // CENTER, PANELS=, PS=/LS=, … change the page layout we don't model —
+            // PANELS=, PS=/LS=, … change the page layout we don't model —
             // fail loud (D-002), never silently emit the plain layout (FEAT-procreport-1).
-            unsupported("PROC REPORT: proc-statement options (CENTER/PANELS=/LS=/…)");
+            unsupported("PROC REPORT: proc-statement options (PANELS=/LS=/…)");
             return;
         } else i += 1; // parens of data=(where=…) options etc.
     }
@@ -5361,7 +5370,10 @@ pub fn runReport(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) diag
                     texts[j] = if (showv[j]) try rptCell(arena, pdv.get(onames.items[j]) orelse Value.missing, meta[j], .{ .name = onames.items[j], .type = .num }) else try rptMissing(arena, meta[j], onames.items[j]);
                     continue;
                 };
-                texts[j] = if (touched[j])
+                // An assigned value shows, except in the blank cell of a
+                // repeated NUMERIC value (SAS 9.4 M9: `k = 5` leaves it blank;
+                // a repeated character value does show the assignment).
+                texts[j] = if (touched[j] and !(grepeat[j] and is_num[j]))
                     try rptCell(arena, pdv.get(pnames[j]) orelse Value.missing, meta[j], ds.columns.items[ix])
                 else if (grepeat[j]) "" else if (meta[j].order or meta[j].group or !is_num[j])
                     try rptCell(arena, g.rep[ix], meta[j], ds.columns.items[ix]) // a char display column prints every row
@@ -5437,14 +5449,14 @@ pub fn runReport(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) diag
                     // bind this row's source columns, then run the blocks. A repeated
                     // character ORDER value is already blank when the block runs (SAS
                     // 9.4 run: `compute grp; grp = 'd' || grp;` prints `d` on the
-                    // repeat rows). ponytail: a repeated NUMERIC order value stays
-                    // bound to its row value, unverified.
+                    // repeat rows). A repeated NUMERIC order value is missing then,
+                    // and its cell stays blank whatever the block assigns.
                     try bindComputeRow(&pdv, src.items, pnames, an_col, meta, is_num, ds, &one_row, row, repeat, true);
                     for (assigns) |*asg| try runAssign(&pdv, &ev, asg, pnames, touched);
                 }
                 for (src.items, 0..) |maybe_ix, j| {
                     if (maybe_ix) |ix| {
-                        texts[j] = if (touched[j])
+                        texts[j] = if (touched[j] and !(repeat[j] and is_num[j]))
                             try rptCell(arena, pdv.get(pnames[j]) orelse Value.missing, meta[j], ds.columns.items[ix])
                         else if (repeat[j]) "" else if (rptAnalysis(meta[j], is_num[j]))
                             try rptCell(arena, rptAnalysisValue(meta[j], &one_row, ix, true), meta[j], ds.columns.items[ix])
@@ -5573,26 +5585,67 @@ pub fn runReport(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) diag
         .split = split_ch,
         .headline = headline,
         .headskip = headskip,
+        .center = center,
     })) orelse return;
-    try out.appendSlice(arena, lay.header);
+    // CENTER (SAS 9.4 M9 runs at LINESIZE 64, 80 and 100, SPACING 2 and 4,
+    // WIDTH=): the first column starts at floor((LINESIZE - C) / 2), where C
+    // is the report width without the first column's leading spacing; the
+    // headers and rows all move by the same amount. A LINE without a pointer
+    // is centered in those C columns; a LINE with a pointer keeps its
+    // columns, they count from the left margin.
+    const lead = if (lay.start.len > 0) lay.start[0] else 0;
+    const ls: usize = if (io.global_linesize == 0) 132 else io.global_linesize;
+    const content = lay.total - lead;
+    const first_at = (ls - content) / 2; // lay.total <= ls (rptLayout)
+    var rep: std.ArrayList(u8) = .empty; // one block of header or row lines
+    try rep.appendSlice(arena, lay.header);
+    try reportBlock(arena, out, rep.items, center, first_at, lead);
     for (body.items) |row| switch (row) {
-        .cells => |texts| try emitReportLine(arena, out, lay, texts),
+        .cells => |texts| {
+            rep.clearRetainingCapacity();
+            try emitReportLine(arena, &rep, lay, texts);
+            try reportBlock(arena, out, rep.items, center, first_at, lead);
+        },
         .line => |ln| {
             // a LINE without a pointer is centered in the report width, else it
             // starts where its pointers put it
             const txt = if (ln.center) std.mem.trim(u8, ln.text, " ") else std.mem.trimEnd(u8, ln.text, " ");
-            if (ln.center and txt.len < lay.total) for (0..(lay.total - txt.len) / 2) |_| try out.append(arena, ' ');
+            if (ln.center and center) {
+                if (txt.len < content) try out.appendNTimes(arena, ' ', first_at + (content - txt.len) / 2);
+            } else if (ln.center and txt.len < lay.total) for (0..(lay.total - txt.len) / 2) |_| try out.append(arena, ' ');
             try out.appendSlice(arena, txt);
             try out.append(arena, '\n');
         },
     };
 }
 
+/// Append the lines of `text` (a header block or one row): as they are, or
+/// under CENTER moved so that the first column, `lead` blanks in, starts at
+/// column `first_at`.
+fn reportBlock(arena: std.mem.Allocator, out: *std.ArrayList(u8), text: []const u8, center: bool, first_at: usize, lead: usize) !void {
+    if (!center) return out.appendSlice(arena, text);
+    var it = std.mem.splitScalar(u8, text, '\n');
+    while (it.next()) |ln| {
+        if (it.peek() == null and ln.len == 0) break; // after the last newline
+        if (ln.len > 0) {
+            if (first_at >= lead) {
+                try out.appendNTimes(arena, ' ', first_at - lead);
+                try out.appendSlice(arena, ln);
+            } else {
+                var cut: usize = 0; // a report as wide as the line: drop leading blanks
+                while (cut < lead - first_at and cut < ln.len and ln[cut] == ' ') cut += 1;
+                try out.appendSlice(arena, ln[cut..]);
+            }
+        }
+        try out.append(arena, '\n');
+    }
+}
+
 /// The listing layout of a report: where each shown column starts and how wide
 /// it is, the report's total width, and the rendered header block.
 const RptLayout = struct { show: []const usize, start: []const usize, width: []const usize, is_num: []const bool, total: usize, header: []const u8 };
 
-const RptLayoutIn = struct { show: []const usize, meta: []const Define, is_num: []const bool, headers: []const []const u8, spans: []const RptSpan, spacing: usize, split: u8, headline: bool, headskip: bool };
+const RptLayoutIn = struct { show: []const usize, meta: []const Define, is_num: []const bool, headers: []const []const u8, spans: []const RptSpan, spacing: usize, split: u8, headline: bool, headskip: bool, center: bool = false };
 
 /// Lay out the report as the SAS 9.4 listing does (SAS 9.4 runs): every shown
 /// column is preceded by its SPACING (the DEFINE's, else the PROC's, default 2)
@@ -5621,7 +5674,10 @@ fn rptLayout(arena: std.mem.Allocator, in: RptLayoutIn) !?RptLayout {
     }
     const total = pos;
     const ls: usize = if (io.global_linesize == 0) 132 else io.global_linesize;
-    if (total > ls) {
+    // Under CENTER the first column's leading spacing is not part of the
+    // width (SAS 9.4 M9: a 63-column report with SPACING 2 fits LINESIZE 64
+    // centred, and is split into panels flush left).
+    if ((if (in.center and k_n > 0) total - start[0] else total) > ls) {
         unsupported("PROC REPORT: a report wider than the line size (panels)");
         return null;
     }
@@ -5882,8 +5938,8 @@ fn rptFormatted(arena: std.mem.Allocator, v: Value, meta: Define, col: Column, w
 /// row) or the one-row summary of an all-analysis report (`rep` null). An
 /// ANALYSIS column binds its statistic over `under` to its compound name and
 /// leaves the bare variable missing; an alias binds its value to the alias; a
-/// DISPLAY/GROUP/ORDER column holds the line's value (a repeated character
-/// value is blank); every COMPUTED report variable starts missing (Procedures
+/// DISPLAY/GROUP/ORDER column holds the line's value (a repeated GROUP/ORDER
+/// value is blank, a numeric one missing); every COMPUTED report variable starts missing (Procedures
 /// Guide, "How PROC REPORT Builds a Report" p.2196); only temporary variables
 /// (not in COLUMN) are retained.
 fn bindComputeRow(pdv: *Pdv, src: []const ?usize, pnames: []const []const u8, an_col: []const bool, meta: []const Define, is_num: []const bool, ds: *Dataset, under: []const []const Value, rep: ?[]const Value, repeat: ?[]const bool, detail: bool) diag.Error!void {
@@ -5899,7 +5955,10 @@ fn bindComputeRow(pdv: *Pdv, src: []const ?usize, pnames: []const []const u8, an
             try pdv.set(pnames[j], rptAnalysisValue(meta[j], under, ix, detail));
             continue;
         }
-        const v: Value = if (rep) |r| (if (col.type == .char and repeat != null and repeat.?[j]) blank else r[ix]) else blank;
+        // A repeated GROUP/ORDER value is blank (missing when numeric) while
+        // the blocks run: SAS 9.4 M9, `compute m; m = k; endcomp;` leaves m
+        // missing on the row that repeats the ORDER value k.
+        const v: Value = if (rep) |r| (if (repeat != null and repeat.?[j]) blank else r[ix]) else blank;
         try pdv.set(col.name, v);
         try pdv.set(pnames[j], v);
     }
@@ -6204,18 +6263,14 @@ fn parseComputeStmt(arena: std.mem.Allocator, diags: *diag.Diagnostics, pdv: *Pd
     // The target and its type. An analysis column's value is its compound name
     // (`pts.sum`, "Four Ways to Reference Report Items" p.2101, folded by
     // rewriteCompound); assigning the bare variable name only sets a value no
-    // cell shows, as in SAS. A numeric GROUP/ORDER variable is not modelled.
+    // cell shows, as in SAS.
     if (eqi(lhs, "_break_")) {
         unsupported("PROC REPORT COMPUTE: assignment to the automatic variable _BREAK_");
         return null;
     }
-    const lj = colPosReport(env.pnames, lhs);
-    if (lj < env.pnames.len) if (env.src[lj]) |ix| {
-        if (env.ds.columns.items[ix].type == .num and (env.meta[lj].group or env.meta[lj].order)) {
-            unsupported("PROC REPORT COMPUTE: assignment to a numeric GROUP/ORDER variable is unsupported");
-            return null;
-        }
-    };
+    // A numeric GROUP/ORDER variable takes the assigned value in its cell like
+    // a character one, except on a row that repeats the value: that cell
+    // stays blank whatever is assigned (the cell text in runReport).
     const lhs_slot = pdv.indexOf(lhs);
 
     // Character right-hand side: one string literal or one character variable.
@@ -19528,11 +19583,11 @@ test "proc report: BREAK/RBREAK and proc options fail loud, nothing emitted (FEA
     inline for (.{
         "proc report data=d nowd; column a; break after a / summarize; run;",
         "proc report data=d nowd; column a; rbreak after / summarize; run;",
-        "proc report data=d nowd center; column a; run;",
+        "proc report data=d nowd ls=80; column a; run;",
         "proc report data=d nowd panels=2; column a; run;",
         // a data set option group on DATA= is accepted, the layout option after it is not
-        "proc report data=d(obs=1) nowd center; column a; run;",
-        "proc report nowd center data=d(where=(a=1)); column a; run;",
+        "proc report data=d(obs=1) nowd panels=2; column a; run;",
+        "proc report nowd ps=40 data=d(where=(a=1)); column a; run;",
         // a spanning header longer than its columns: SAS's rule is not known
         "proc report data=d nowd; column ('A much longer spanning header' a); run;",
     }) |src| {
@@ -19794,7 +19849,6 @@ test "proc report: compute shapes that stay unsupported fail loud" {
         .{ .stmts = "define grp / order; break after GRP / summarize; compute label; if _break_ = 'GRP' then label = 'Sub'; endcomp;", .want = "_BREAK_ with a BREAK variable spelled" },
         .{ .stmts = "define grp / order; rbreak after / summarize; compute label; label = 5; endcomp;", .want = "character/numeric mismatch" },
         .{ .stmts = "define grp / order; rbreak after / summarize; compute label; label = 'a' || 'b'; endcomp;", .want = "only arithmetic" },
-        .{ .stmts = "define pts / order; compute label; pts = 1; endcomp;", .want = "numeric GROUP/ORDER variable" },
         .{ .stmts = "define grp / order; rbreak after / summarize; compute label; _break_ = 'x'; endcomp;", .want = "automatic variable _BREAK_" },
         .{ .stmts = "define grp / order; compute label; if pts > 1 then if pts > 2 then label = 'x'; endcomp;", .want = "IF nested directly in THEN" },
         .{ .stmts = "define grp / order; compute label; if pts > 1; endcomp;", .want = "IF without a condition and THEN" },
