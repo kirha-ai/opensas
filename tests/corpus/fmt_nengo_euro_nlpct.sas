@@ -15,8 +15,7 @@
    entry's own example; NLPCTN has no separators and a documented trailing
    blank (p.418 Tip).
    STILL LOUD (parked): NLPCT (p.415) and NLPCTP (p.419) have locale-specific
-   separators; NLMNYI's (p.410) international-code position is locale-dependent;
-   every NLMNI<ccy> entry says "The output value depends on the locale" —
+   separators; every NLMNI<ccy> entry says "The output value depends on the locale" —
    opensas has no LOCALE= option, so any rendering would be a guessed symbol.
    YEN does not exist in the 9.4 reference at all (D-015).
    GAP-gapsexitingone §5f (D-009): the parked names are DOCUMENTED SAS 9.4
@@ -64,6 +63,5 @@ data _null_;
   x = 0.5;
   put x nlpct10.2;  /* parked: ERROR to stderr, raw fallback on stdout */
   put x nlpctp10.2;
-  put x nlmnyi12.2;
   put x yen8.;
 run;

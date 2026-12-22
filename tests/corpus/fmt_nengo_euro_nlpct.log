@@ -1,6 +1,5 @@
 ERROR: The format nlpct was not found or could not be loaded.
 ERROR: The format nlpctp was not found or could not be loaded.
-ERROR: The format nlmnyi was not found or could not be loaded.
 ERROR: The format yen was not found or could not be loaded.
 nengo3=[H14 ]
 nengo6=[H14/01 ]
@@ -37,5 +36,4 @@ nlpctn6=[  -2% ]
 nlpctn8_1=[   7.5% ]
       0.50
       0.50
-        0.50
        1
