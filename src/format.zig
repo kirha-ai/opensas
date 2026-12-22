@@ -2648,6 +2648,16 @@ fn missingAtPoint(arena: std.mem.Allocator, c: u8, w: usize, d: usize, tail: usi
     return field;
 }
 
+/// SAS gives up the `0` before the point ahead of a decimal: 0.5 under 3.2 is
+/// `.50`, -0.5 under 6.5 is `-.5000`, 0.5 under DOLLAR5.3 `$.500`. Only when the
+/// body is exactly one column too wide (BUG-wdlargedecimals).
+fn dropLeadingZero(arena: std.mem.Allocator, body: []const u8, w: usize, zero: bool) ?Error![]const u8 {
+    if (w == 0 or zero or body.len != w + 1) return null;
+    const at = std.mem.indexOf(u8, body, "0.") orelse return null;
+    if (!(at == 0 or body[at - 1] == '-' or body[at - 1] == '$')) return null;
+    return std.mem.concat(arena, u8, &.{ body[0..at], body[at + 1 ..] });
+}
+
 fn renderNum(arena: std.mem.Allocator, x: f64, w: usize, d_in: usize, commas: bool, dollar: bool, zero: bool) Error![]const u8 {
     if (std.math.isNan(x)) return missingAtPoint(arena, missChar(x), w, d_in, 0);
 
@@ -2666,10 +2676,12 @@ fn renderNum(arena: std.mem.Allocator, x: f64, w: usize, d_in: usize, commas: bo
             return width == 0 or len <= width;
         }
     }.f;
-    var d: usize = @min(d_in, 15);
+    var d: usize = @min(d_in, 31);
     while (true) : (d -= 1) {
-        if (try buildFixed(arena, x, d, commas, dollar)) |body|
+        if (try buildFixed(arena, x, d, commas, dollar)) |body| {
             if (fits(body.len, w)) return finish(arena, body, w, zero);
+            if (dropLeadingZero(arena, body, w, zero)) |dropped| return finish(arena, try dropped, w, zero);
+        }
         if (d == 0) break;
     }
     if (commas) // drop the grouping separators, keep the `$`
@@ -2691,13 +2703,14 @@ fn renderNum(arena: std.mem.Allocator, x: f64, w: usize, d_in: usize, commas: bo
 /// `dollar8.2` is `$1234.50`, `comma12.3` of 123456789 is `123456789.00`.
 fn renderCommaDollar(arena: std.mem.Allocator, x: f64, w: usize, d_in: usize, dollar: bool) Error![]const u8 {
     if (std.math.isNan(x)) return renderNum(arena, x, w, d_in, true, dollar, false);
-    const d = @min(d_in, 15);
+    const d = @min(d_in, 31);
     const forms = [_]bool{ true, false };
     for (forms) |commas| {
         if (!commas and !dollar) break;
         const body = (try buildFixed(arena, x, d, commas, false)) orelse break;
         const full = if (dollar) try std.fmt.allocPrint(arena, "${s}", .{body}) else body;
         if (w == 0 or full.len <= w) return justRight(arena, full, w);
+        if (dropLeadingZero(arena, full, w, false)) |dropped| return justRight(arena, try dropped, w);
     }
     return renderNum(arena, x, w, d, false, false, false);
 }
@@ -2705,12 +2718,30 @@ fn renderCommaDollar(arena: std.mem.Allocator, x: f64, w: usize, d_in: usize, do
 /// The fixed `w.d` body (sign, optional `$`, grouped/plain integer, `.` + `d`
 /// fraction) with NO width padding — the caller checks its length. Null when the
 /// value is too large for the integer path (caller falls back to BEST/E).
-fn buildFixed(arena: std.mem.Allocator, x: f64, d: usize, commas: bool, dollar: bool) Error!?[]const u8 {
-    var pow10: u64 = 1;
-    for (0..d) |_| pow10 *= 10;
-    const scaled = scaledRoundExact(x, d) orelse return null; // too big for the integer path
-    const int_part = scaled / pow10;
-    const frac = scaled % pow10;
+fn buildFixed(arena: std.mem.Allocator, x: f64, d_in: usize, commas: bool, dollar: bool) Error!?[]const u8 {
+    // BUG-wdlargedecimals: SAS shows at most 15 significant digits of a double in
+    // a fixed w.d field and writes zeros beyond them (put(2.25,30.20) is
+    // 2.25000000000000000000, 1/3 under 32.25 is 0.3333333333333300000000000,
+    // 12345.6789012345678 under 32.12 is 12345.678901234500). Past that limit
+    // the digits are TRUNCATED (not rounded), see scaledBig.
+    var d = d_in;
+    var kk: usize = d; // decimals that carry real digits
+    var big_q: ?u64 = null;
+    if (x != 0 and std.math.isFinite(x)) {
+        const kmax = sigDecimals(x);
+        if (kmax < 0) {
+            // More than 15 integer digits: the integer is rounded, the decimals are zeros.
+            kk = 0;
+            big_q = scaledBig(x, 0, true) orelse return null;
+        } else if (d > @as(usize, @intCast(kmax)) or d > 15) {
+            kk = @min(d, @as(usize, @intCast(kmax)));
+            big_q = scaledBig(x, kk, d <= kmax) orelse return null;
+        } else if (d > 15) {
+            d = 15;
+            kk = 15;
+        }
+    }
+    const scaled = big_q orelse (scaledRoundExact(x, kk) orelse return null); // too big for the integer path
 
     var body: std.ArrayList(u8) = .empty;
     // STAT-SQL-001: a negative value that rounds to zero keeps its sign in
@@ -2720,20 +2751,69 @@ fn buildFixed(arena: std.mem.Allocator, x: f64, d: usize, commas: bool, dollar: 
     if (x < 0 and (scaled != 0 or !dollar)) try body.append(arena, '-');
     if (dollar) try body.append(arena, '$'); // DOLLAR: `$` after the sign, before digits
 
-    var intbuf: [32]u8 = undefined;
-    const int_digits = std.fmt.bufPrint(&intbuf, "{d}", .{int_part}) catch unreachable;
-    assert(int_digits.len <= intbuf.len); // digits of a u64 (≤20) fit the [32]u8
+    var digbuf: [24]u8 = undefined;
+    const all = std.fmt.bufPrint(&digbuf, "{d}", .{scaled}) catch unreachable; // u64: ≤20 digits
+    // Integer part / fraction taken from the digit string (kk may exceed 19).
+    const int_digits: []const u8 = if (all.len > kk) all[0 .. all.len - kk] else "0";
     if (commas) try appendGrouped(arena, &body, int_digits) else try body.appendSlice(arena, int_digits);
 
     if (d > 0) {
         try body.append(arena, '.');
-        var fracbuf: [32]u8 = undefined;
-        const fs = std.fmt.bufPrint(&fracbuf, "{d}", .{frac}) catch unreachable;
-        assert(fs.len <= fracbuf.len); // frac < pow10 (≤15 digits) fits the [32]u8
-        for (fs.len..d) |_| try body.append(arena, '0'); // left-pad fraction to d
-        try body.appendSlice(arena, fs);
+        if (kk > all.len) for (all.len..kk) |_| try body.append(arena, '0'); // left-pad fraction
+        try body.appendSlice(arena, if (all.len > kk) all[all.len - kk ..] else all);
+        for (kk..d) |_| try body.append(arena, '0'); // digits past the 15th are zeros
     }
     return body.items;
+}
+
+/// Decimals a w.d field can fill with real digits: 15 significant digits, the
+/// integer part counting its digits (a leading `0` before the point counts as
+/// one, measured on SAS 9.4 M9: 1/3 under 32.20 is 0.33333333333333000000).
+/// Negative when the integer part alone has more than 15 digits.
+fn sigDecimals(x: f64) i32 {
+    const ax = @abs(x);
+    var e: i32 = @intFromFloat(@floor(@log10(ax)));
+    while (pow10f(e + 1) <= ax) e += 1;
+    while (pow10f(e) > ax) e -= 1;
+    const n: i32 = if (e == -1) 1 else e + 1;
+    return 15 - n;
+}
+
+/// |x|·10^k as an integer for the beyond-15-digits path of buildFixed. `rnd`
+/// (the requested decimals fit in 15 significant digits): round half away like
+/// scaledRoundExact. Otherwise TRUNCATE, except that a value within the same
+/// (4/3)·2^-52 relative fuzz below the next integer goes up (2.675 stored a hair
+/// low prints 2.67500000000000..., 0.99999999999999989 prints 1.000...). u512
+/// holds m·10^31·2^-e2 for every value whose result is not 0.
+fn scaledBig(x: f64, k: usize, rnd: bool) ?u64 {
+    const bits: u64 = @bitCast(@abs(x));
+    const be = (bits >> 52) & 0x7ff;
+    const m: u512 = if (be == 0) bits & 0xf_ffff_ffff_ffff else (bits & 0xf_ffff_ffff_ffff) | 0x10_0000_0000_0000;
+    const e2: i32 = if (be == 0) -1074 else @as(i32, @intCast(be)) - 1075;
+    var num: u512 = m;
+    for (0..k) |_| num *= 10;
+    const q: u512 = if (e2 >= 0) blk: {
+        if (e2 >= 11) return null;
+        break :blk num << @intCast(e2);
+    } else blk: {
+        if (-e2 > 400) break :blk 0;
+        const sh: u9 = @intCast(-e2);
+        const quo = num >> sh;
+        const rem = num - (quo << sh);
+        const r = quo + 1;
+        const gap: u512 = if (rnd) blk2: {
+            const half = @as(u512, 1) << (sh - 1);
+            if (rem >= half) break :blk r;
+            break :blk2 half - rem;
+        } else blk2: {
+            if (rem == 0) break :blk quo;
+            break :blk2 (@as(u512, 1) << sh) - rem;
+        };
+        // up when gap < (4/3)·2^-52·r·2^sh  <=>  3·gap·2^50 < r·2^sh
+        break :blk if ((3 * gap) << 50 < r << sh) r else quo;
+    };
+    if (q >= 9_000_000_000_000_000_000) return null;
+    return @intCast(q);
 }
 
 /// |x| · 10^d rounded to an integer the way SAS 9.4 M9 rounds a displayed
@@ -2914,7 +2994,7 @@ fn renderPercentN(arena: std.mem.Allocator, x: f64, w: usize, d_in: usize, minus
         // No field (internal callers only): natural form.
         var body: std.ArrayList(u8) = .empty;
         if (neg) try body.append(arena, '(');
-        const num = (try buildFixed(arena, @abs(scaled), @min(d_in, 15), false, false)) orelse try bestNumW(arena, @abs(scaled), 0);
+        const num = (try buildFixed(arena, @abs(scaled), @min(d_in, 31), false, false)) orelse try bestNumW(arena, @abs(scaled), 0);
         try body.appendSlice(arena, num);
         try body.append(arena, '%');
         if (neg) try body.append(arena, ')');
@@ -2924,7 +3004,7 @@ fn renderPercentN(arena: std.mem.Allocator, x: f64, w: usize, d_in: usize, minus
     const inner_w = w - 3;
     // The inner field is an ordinary w.d field: decimals drop first, then the
     // BEST fallback (`percent6.2` of 123.456 → ` 1E4% `), then asterisks.
-    const inner = try renderNum(arena, @abs(scaled), inner_w, @min(d_in, 15), false, false, false);
+    const inner = try renderNum(arena, @abs(scaled), inner_w, @min(d_in, 31), false, false, false);
     const out = try arena.alloc(u8, w);
     out[0] = if (neg and !minus) '(' else ' ';
     @memcpy(out[1 .. 1 + inner_w], inner);
@@ -2971,7 +3051,7 @@ fn renderNlpcti(arena: std.mem.Allocator, x: f64, w: usize, d_in: usize) Error![
     if (std.math.isNan(x)) return justLeft(arena, missStr(x), w);
     const scaled = x * 100.0;
     const neg = scaled < 0;
-    var d: usize = @min(d_in, 15);
+    var d: usize = @min(d_in, 31);
     while (true) : (d -= 1) {
         if (try buildFixed(arena, @abs(scaled), d, true, false)) |num| {
             var body: std.ArrayList(u8) = .empty;
@@ -2997,7 +3077,7 @@ fn renderNlpctn(arena: std.mem.Allocator, x: f64, w: usize, d_in: usize) Error![
     if (std.math.isNan(x)) return justRight(arena, missStr(x), w);
     const scaled = x * 100.0;
     const neg = scaled < 0;
-    var d: usize = @min(d_in, 15);
+    var d: usize = @min(d_in, 31);
     while (true) : (d -= 1) {
         if (try buildFixed(arena, @abs(scaled), d, false, false)) |num| {
             var body: std.ArrayList(u8) = .empty;
@@ -3024,7 +3104,7 @@ fn renderNlpctn(arena: std.mem.Allocator, x: f64, w: usize, d_in: usize) Error![
 /// EUROX) → asterisks (GAP-fmtwrite-unimpl).
 fn renderEuro(arena: std.mem.Allocator, x: f64, w: usize, d_in: usize, swap: bool) Error![]const u8 {
     if (std.math.isNan(x)) return missingAtPoint(arena, missChar(x), w, d_in, 0);
-    var d: usize = @min(d_in, 15);
+    var d: usize = @min(d_in, 31);
     while (true) : (d -= 1) {
         if (try euroBody(arena, x, d, true, true, swap)) |body|
             if (w == 0 or body.len <= w) return justRight(arena, body, w);
@@ -3273,7 +3353,7 @@ fn renderNegParen(arena: std.mem.Allocator, x: f64, w: usize, d_in: usize) Error
     // Fit ladder (BUG-percentfit): reduce decimals until the parenthesized /
     // blank-padded body fits `w`; then BESTw/Ew like renderNum; still too wide
     // → asterisk-fill like SAS, never overflow the field.
-    var d: usize = @min(d_in, 15);
+    var d: usize = @min(d_in, 31);
     while (true) : (d -= 1) {
         if (try buildFixed(arena, @abs(x), d, true, false)) |mag| {
             var body: std.ArrayList(u8) = .empty;
