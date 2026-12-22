@@ -10431,7 +10431,7 @@ pub fn runCompare(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) dia
     }
 
     // Log-only warning when nothing pairs up (SAS 9.4 runs; BY groups warn nothing).
-    if (pairs.items.len == 0 and !use_by)
+    if (pairs.items.len == 0 and !use_by and id_mismatch == null)
         try diags.warn(0, "{s}", .{if (use_id) "No observations match on the ID variable values." else "No matching observations were found."});
 
     // compare the VAR cells within matched pairs only, recording each difference.
