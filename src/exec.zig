@@ -9862,9 +9862,9 @@ pub const Executor = struct {
     fn reportDkr(self: *Executor, name: []const u8) void {
         switch (io.global_dkrocond) {
             .nowarn => {},
-            .warn => self.diags.report(.warning, 0, "The variable {s} in the DROP, KEEP, or RENAME list has never been referenced", .{name}) catch {},
+            .warn => self.diags.report(.warning, 0, "The variable {s} in the DROP, KEEP, or RENAME list has never been referenced.", .{name}) catch {},
             .err => {
-                self.diags.report(.err, 0, "The variable {s} in the DROP, KEEP, or RENAME list has never been referenced", .{name}) catch {};
+                self.diags.report(.err, 0, "The variable {s} in the DROP, KEEP, or RENAME list has never been referenced.", .{name}) catch {};
                 self.dkr_stop = true;
             },
         }

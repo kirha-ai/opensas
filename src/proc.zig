@@ -9250,7 +9250,12 @@ fn appendRun(cx: ProcCtx, proc: []const u8, bn: []const u8, raw: *Dataset, args:
         // whereup=, sortedby=, compress=, …: effect on APPEND not established
         for ([_][]const u8{ "keep", "drop", "rename", "where", "obs", "firstobs", "label" }) |k| {
             if (eqi(o.key, k)) break;
-        } else return failGap(diags, ln, "{s}: data set option {s}= on BASE= is not supported", .{ proc, o.key });
+        } else {
+            // a name that is no data set option at all is SAS's own error (9.4M9 run)
+            if (!io.documentedDsoptGap(o.key) and !eqi(o.key, "sortedby") and !eqi(o.key, "type"))
+                return diags.fail(error.ParseError, ln, "Invalid option name {s}.", .{try std.ascii.allocUpperString(arena, o.key)});
+            return failGap(diags, ln, "{s}: data set option {s}= on BASE= is not supported", .{ proc, o.key });
+        }
         i = o.end;
     }
     const data = (try procInputWith(arena, raw, args.data_opts, wstmt, diags, true)).ds;
@@ -9408,7 +9413,7 @@ pub fn runAppend(cx: ProcCtx, toks: []const Token) diag.Error!void {
     const bn = args.base orelse
         return diags.fail(error.ExecError, toks[1].line, "PROC APPEND requires BASE= (the table that gains the rows)", .{});
     const raw = if (args.data) |dn| lib.find(dn) orelse
-        return diags.fail(error.ExecError, toks[1].line, "PROC APPEND: DATA= dataset {s} not found", .{dn}) else lastDataset(lib) orelse
+        return appendNoData(diags, toks[1].line, dn) else lastDataset(lib) orelse
         return diags.fail(error.ExecError, toks[1].line, "PROC APPEND: no DATA= dataset to append", .{});
     const attrs = try appendStmtAttrs(arena, diags, toks);
     try appendRun(cx, "PROC APPEND", bn, raw, args, try whereStmtToks(arena, toks), attrs, toks[1].line);
@@ -9686,7 +9691,7 @@ pub fn runDatasets(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) di
             const bn = try dsQualify(arena, libname, args.base.?);
             const dn = try dsQualify(arena, libname, args.data.?);
             const d = lib.find(dn) orelse
-                return diags.fail(error.ExecError, stmt[0].line, "PROC DATASETS: APPEND DATA= dataset {s} not found", .{dn});
+                return appendNoData(diags, stmt[0].line, dn);
             // A WHERE statement later in the same RUN group filters DATA= (SAS
             // 9.4 run). With a second APPEND in that group which one it filters
             // is not established: fail loud.
@@ -12830,6 +12835,13 @@ fn isImportStmtGapOption(kw: []const u8) bool {
     return false;
 }
 
+/// A DATA= data set that does not exist, in SAS's words (9.4M9 run):
+/// `ERROR: File WORK.NOSUCH.DATA does not exist.`
+fn appendNoData(diags: *diag.Diagnostics, ln: usize, name: []const u8) diag.Error {
+    var buf: [128]u8 = undefined;
+    return diags.fail(error.ExecError, ln, "File {s}.DATA does not exist.", .{io.fileLabel(&buf, name)});
+}
+
 pub fn runExport(cx: ProcCtx, toks: []const Token) diag.Error!void {
     const arena = cx.arena;
     const lib = cx.lib;
@@ -15457,7 +15469,7 @@ test "PROC COMPARE data set options: loud where not established or invalid (GAP-
     }
     inline for (.{
         .{ "proc compare base=d(in=k) compare=d noprint; run;", "Invalid option name IN." },
-        .{ "proc compare base=d(keep=x nosuch) compare=d noprint; run;", "The variable nosuch in the DROP, KEEP, or RENAME list has never been referenced" },
+        .{ "proc compare base=d(keep=x nosuch) compare=d noprint; run;", "The variable nosuch in the DROP, KEEP, or RENAME list has never been referenced." },
         .{ "proc compare base=d(obs=1 compare=d noprint; run;", "PROC COMPARE: unbalanced parenthesis in the data set options" },
         .{ "proc compare base=d compare=d(keep=x where=(y>0)) noprint; run;", "Variable y is not on file WORK.D." },
     }) |case| {

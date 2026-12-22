@@ -2495,7 +2495,14 @@ pub fn applyDatasetOptionsObs(a: std.mem.Allocator, ds: *Dataset, opt_toks: []co
                         opt_toks[i].text
                     else
                         "";
-                    try diags.report(.err, 0, "Invalid value {s} for the {s} option.", .{ bad, if (eqiTok(key, "firstobs")) "FIRSTOBS" else "OBS" });
+                    // SAS 9.4M9 runs (DATA step SET, PROC PRINT/SORT/APPEND
+                    // DATA= alike): `ERROR 23-7: Invalid value for the OBS
+                    // option.` — the value is not echoed — and a value that is
+                    // not a number at all (`obs=abc`) first draws `ERROR:
+                    // Invalid number conversion on ABC.`
+                    if (i < opt_toks.len and opt_toks[i].tag == .name)
+                        try diags.report(.err, 0, "Invalid number conversion on {s}.", .{try std.ascii.allocUpperString(a, bad)});
+                    try diags.report(.err, 0, "Invalid value for the {s} option.", .{if (eqiTok(key, "firstobs")) "FIRSTOBS" else "OBS"});
                     ds.rows = .empty;
                     if (obs_out) |t| t.* = &.{};
                     return;
@@ -2564,7 +2571,8 @@ pub fn applyDatasetOptionsObs(a: std.mem.Allocator, ds: *Dataset, opt_toks: []co
             if (documentedDsoptGap(key)) {
                 try diags.report(.err, 0, "dataset option {s}= is not supported", .{key});
             } else {
-                try diags.report(.err, 0, "Unrecognized dataset option {s}=", .{key});
+                // SAS 9.4M9 run: `ERROR 22-7: Invalid option name ZZZ.`
+                try diags.report(.err, 0, "Invalid option name {s}.", .{try std.ascii.allocUpperString(a, key)});
             }
             if (input) {
                 ds.rows = .empty;
@@ -2604,7 +2612,7 @@ pub fn applyDatasetOptionsObs(a: std.mem.Allocator, ds: *Dataset, opt_toks: []co
         if (try reportUnreferenced(ds, name, diags, input)) {
             dkr_err = dkr_err or lvl == .err;
         } else if (step_out and !isPrefixPattern(name) and nameIn(drop.items, name) and lvl != .nowarn) {
-            try diags.report(if (lvl == .err) .err else .warning, 0, "The variable {s} in the DROP, KEEP, or RENAME list has never been referenced", .{name});
+            try diags.report(if (lvl == .err) .err else .warning, 0, "The variable {s} in the DROP, KEEP, or RENAME list has never been referenced.", .{name});
             dkr_err = dkr_err or lvl == .err;
         }
     }
@@ -2625,7 +2633,7 @@ pub fn applyDatasetOptionsObs(a: std.mem.Allocator, ds: *Dataset, opt_toks: []co
             if (lvl == .err) {
                 try diags.report(.err, 0, "Invalid DROP, KEEP, or RENAME option on file {s}.", .{fileLabel(&lb, ds.name)});
             } else {
-                try diags.report(.warning, 0, "The variable {s} in the DROP, KEEP, or RENAME list has never been referenced", .{name});
+                try diags.report(.warning, 0, "The variable {s} in the DROP, KEEP, or RENAME list has never been referenced.", .{name});
             }
             if (lvl == .err) {
                 ds.rows = .empty;
@@ -2633,7 +2641,7 @@ pub fn applyDatasetOptionsObs(a: std.mem.Allocator, ds: *Dataset, opt_toks: []co
                 return;
             }
         } else {
-            try diags.report(if (lvl == .err) .err else .warning, 0, "The variable {s} in the DROP, KEEP, or RENAME list has never been referenced", .{name});
+            try diags.report(if (lvl == .err) .err else .warning, 0, "The variable {s} in the DROP, KEEP, or RENAME list has never been referenced.", .{name});
             dkr_err = dkr_err or lvl == .err;
         }
     }
@@ -2765,7 +2773,7 @@ fn reportUnreferenced(ds: *const Dataset, name: []const u8, diags: *diag.Diagnos
     // STAT-KEEPDROP-001: no PDV exemption. SAS 9.4 warns for an output-option
     // name the step held but did not write (end=/in= temp, statement-dropped).
     // SAS 9.4 prints the name as written (`zz`, `e`, `i` in the runs).
-    try diags.report(if (lvl == .err) .err else .warning, 0, "The variable {s} in the DROP, KEEP, or RENAME list has never been referenced", .{name});
+    try diags.report(if (lvl == .err) .err else .warning, 0, "The variable {s} in the DROP, KEEP, or RENAME list has never been referenced.", .{name});
     // GAP-appendmsgs: on an INPUT data set at DKRICOND=ERROR SAS follows with a
     // second ERROR naming the file (real SAS: `proc append ... data=d(keep=zz)`).
     if (input and lvl == .err) {
@@ -2970,7 +2978,7 @@ fn nameIn(list: []const []const u8, name: []const u8) bool {
 /// (where/keep/drop/rename/firstobs/obs/in). The unknown-option arm uses it to
 /// tell a real opensas gap ("is not supported") from a user typo
 /// ("Unrecognized") — NOTE-typoarmgapwording, macro.zig's STORE/STROE split.
-fn documentedDsoptGap(name: []const u8) bool {
+pub fn documentedDsoptGap(name: []const u8) bool {
     const words = [_][]const u8{
         "alter",   "bufno",      "bufsize",          "cntllev",   "compress", "dldmgaction",
         "encrypt", "encryptkey", "extendobscounter", "fileclose", "genmax",   "gennum",
@@ -3475,7 +3483,7 @@ fn expectOptErr(diags: *const diag.Diagnostics, opt: []const u8, kind: []const u
     var hit = false;
     for (diags.list.items) |d| {
         if (d.severity == .err and std.mem.indexOf(u8, d.message, kind) != null and
-            std.mem.indexOf(u8, d.message, opt) != null) hit = true;
+            std.ascii.indexOfIgnoreCase(d.message, opt) != null) hit = true; // SAS names the option in upper case
     }
     try std.testing.expect(hit);
 }
@@ -3496,7 +3504,7 @@ test "BUG-wheredsoptswallow: unknown dataset option fails LOUD naming it; suppor
     };
     var diags = diag.Diagnostics.init(a);
     try applyDatasetOptions(a, &ds, &typo, &diags, true);
-    try expectOptErr(&diags, "wehre", "Unrecognized"); // a typo is the user's own SAS (rc 1), never gap vocabulary
+    try expectOptErr(&diags, "wehre", "Invalid option name WEHRE."); // a typo is the user's own SAS (rc 1), never gap vocabulary
     try std.testing.expectEqual(@as(usize, 0), ds.rowCount()); // INPUT: 0 rows, never the unfiltered superset
 
     // ── negative: whereup= is REAL SAS (Language Reference: Concepts p.215) but unimplemented — loud, not inert
@@ -3572,8 +3580,12 @@ test "BUG-dsobsvaluenovalidate: garbage obs=/firstobs= VALUES fail LOUD naming o
         var d = try mk(a);
         var diags = diag.Diagnostics.init(a);
         try applyDatasetOptions(a, &d, c.toks, &diags, true);
+        // SAS 9.4M9: "Invalid value for the OBS option." — the value is not
+        // echoed; a non-number first draws "Invalid number conversion on ABC."
         try expectObsValErr(&diags, c.opt);
-        try expectObsValErr(&diags, c.val);
+        if (std.mem.eql(u8, c.val, "abc")) {
+            try std.testing.expectEqualStrings("Invalid number conversion on ABC.", diags.list.items[0].message);
+        } else try std.testing.expectEqual(@as(usize, 1), diags.list.items.len);
         try std.testing.expectEqual(@as(usize, 0), d.rowCount()); // 0 rows, never the superset
     }
 
