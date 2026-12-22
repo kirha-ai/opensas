@@ -1415,6 +1415,15 @@ pub fn classMod(m: u8) ?CharClass {
     };
 }
 
+/// SAS 9.4: an invalid modifier letter in COUNT/COUNTC/FINDC/COMPRESS/SCAN/COUNTW/
+/// FINDW is a WARNING (one per bad letter) and is ignored; the call still runs.
+pub fn warnBadModifier(ev: *eval.Evaluator, name: []const u8, m: u8) void {
+    var buf: [16]u8 = undefined;
+    ev.diags.warn(0, "In a call to the {s} function or routine, the modifier \"{c}\" not valid.", .{
+        std.ascii.upperString(&buf, name[0..@min(name.len, buf.len)]), std.ascii.toUpper(m),
+    }) catch {};
+}
+
 /// Effective word-delimiter spec for SCAN / SCANQ / COUNTW / FINDW.
 pub const WordSpec = struct {
     set: [256]bool, // final delimiter set (class-add, i-fold, k-invert applied)
@@ -1432,8 +1441,7 @@ pub const WordSpec = struct {
 /// chars are NON-delimiters), i case-folds, t trims string+list, m keeps empty
 /// words, q protects quoted substrings, b reads backward, r strips the word
 /// (not COUNTW), o is a semantic no-op here. A letter the function does not have
-/// draws SAS's WARNING and is ignored. FINDW's b/m/q/r are not implemented:
-/// they report a gap and return null.
+/// draws SAS's WARNING and is ignored.
 pub fn wordSpec(ev: *eval.Evaluator, name: []const u8, list: []const u8, mods: []const u8) eval.Error!?WordSpec {
     var spec: WordSpec = .{ .set = undefined };
     const findw = eqi(name, "findw");
@@ -1449,11 +1457,6 @@ pub fn wordSpec(ev: *eval.Evaluator, name: []const u8, list: []const u8, mods: [
             continue;
         }
         const l = std.ascii.toLower(m);
-        if (findw and std.mem.indexOfScalar(u8, "bmqr", l) != null) {
-            diag.markGap();
-            ev.diags.report(.err, 0, "{s}() modifier '{c}' is not supported yet", .{ name, m }) catch {};
-            return null;
-        }
         switch (l) {
             'k' => k = true,
             'i' => spec.ci = true,
@@ -1468,10 +1471,7 @@ pub fn wordSpec(ev: *eval.Evaluator, name: []const u8, list: []const u8, mods: [
                 } else if (l == 'r' and !eqi(name, "countw")) {
                     spec.strip = true;
                 } else {
-                    var buf: [8]u8 = undefined;
-                    ev.diags.warn(0, "In a call to the {s} function or routine, the modifier \"{c}\" not valid.", .{
-                        std.ascii.upperString(&buf, name[0..@min(name.len, buf.len)]), std.ascii.toUpper(m),
-                    }) catch {};
+                    warnBadModifier(ev, name, m);
                 }
             },
         }
@@ -1584,23 +1584,30 @@ pub const scanq_delims = " \t\n\r\x0B\x0C";
 
 /// `scanq(str, n [, delims])` — SCAN with `q`, splitting on white space.
 pub fn scanq(ev: *eval.Evaluator, name: []const u8, args: []const Value) eval.Error!Value {
-    // SAS takes a fourth argument here; what it does with it is not implemented.
-    if (args.len == 4) {
-        diag.markGap();
-        ev.diags.report(.err, 0, "{s}() with a fourth argument is not supported yet", .{name}) catch {};
-        return .{ .str = "" };
+    // SAS 9.4 takes a fourth argument and ignores it (scanq('a  b',2,' ','m') is
+    // `b`, no warning for any letter); more than four is a compile error.
+    if (args.len < 2 or args.len > 4) return badArity(ev, name, "2 to 4", args.len);
+    // A quotation mark among the delimiters is an error: blank result, _ERROR_=1.
+    if (args.len >= 3) {
+        const dl = try toStr(ev, args[2]);
+        if (std.mem.indexOfAny(u8, dl, "\"'") != null) {
+            ev.diags.report(.err, 0, "In a call to the SCANQ function or routine, a quotation mark was found within the string of delimiters, '{s}'.", .{dl}) catch {};
+            return domErrChar(ev, name);
+        }
     }
-    if (args.len < 2 or args.len > 3) return badArity(ev, name, "2 or 3", args.len);
-    return scanWith(ev, name, args, scanq_delims, "q");
+    return scanWith(ev, name, args[0..@min(args.len, 3)], scanq_delims, "q");
 }
 
 /// `args` is (str, n [, delims [, mods]]); the defaults stand in for the absent ones.
 fn scanWith(ev: *eval.Evaluator, name: []const u8, args: []const Value, default_list: []const u8, default_mods: []const u8) eval.Error!Value {
     var s = try toStr(ev, args[0]);
     const nf = toNum(args[1]);
-    if (isMiss(nf)) return .{ .str = "" }; // invalid/missing count — still CHARACTER
+    const is_scanq = eqi(name, "scanq");
+    // BUG-scanfnarg: SAS 9.4 rejects a missing or fractional count (NOTE, _ERROR_=1,
+    // blank) and, for SCAN, a zero count; SCANQ(…,0) is a plain blank with no error.
+    if (isMiss(nf) or (std.math.isFinite(nf) and nf != @trunc(nf)) or (nf == 0 and !is_scanq)) return domErrChar(ev, name);
+    if (nf == 0) return .{ .str = "" };
     const n: i64 = toInt(nf) orelse return .{ .str = "" }; // huge index → out of range
-    if (n == 0) return .{ .str = "" };
     const list = if (args.len >= 3) try toStr(ev, args[2]) else default_list;
     const mods = if (args.len >= 4) try toStr(ev, args[3]) else default_mods;
     const spec = (try wordSpec(ev, name, list, mods)) orelse return .{ .str = "" };
@@ -1693,10 +1700,8 @@ pub fn compress(ev: *eval.Evaluator, name: []const u8, args: []const Value) eval
                 'k' => keep = true,
                 'i' => ci = true,
                 'o', ' ' => {}, // o: process-once hint, no effect here; blanks ignored
-                else => {
-                    ev.diags.report(.err, 0, "{s}() modifier '{c}' is not supported yet", .{ name, mm }) catch {};
-                    return .{ .str = "" }; // BUG-scanmissingtype: COMPRESS is CHARACTER too
-                },
+                else => warnBadModifier(ev, name, mm), // SAS 9.4: WARNING, ignored
+
             }
         }
         if (ci) for (0..128) |c| if (inset[c]) {
@@ -1743,7 +1748,7 @@ test "BUG-compressclass: compress routes all class modifiers; unknown errors lou
     const rs = try dispatch(&e, "compress", &.{ strV("a b c"), strV(""), strV("s") });
     try t.expectEqualStrings("abc", rs.str);
 
-    // unknown modifier → blank CHARACTER + captured err (never silent). The type
+    // invalid modifier → WARNING, ignored (SAS 9.4); the result stays CHARACTER. The type
     // matters: COMPRESS is a character function (BUG-scanmissingtype), so even the
     // fail-loud arm must not hand back a numeric missing and flip the LHS's type.
     const before = h.diags.count();
@@ -1751,7 +1756,7 @@ test "BUG-compressclass: compress routes all class modifiers; unknown errors lou
     try t.expect(bad == .str);
     try t.expectEqualStrings("", bad.str);
     try t.expect(h.diags.count() > before);
-    try t.expect(std.mem.indexOf(u8, h.diags.list.items[h.diags.count() - 1].message, "compress() modifier 'z' is not supported yet") != null);
+    try t.expect(std.mem.indexOf(u8, h.diags.list.items[h.diags.count() - 1].message, "the COMPRESS function or routine, the modifier \"Z\" not valid") != null);
 }
 
 pub fn eqi(a: []const u8, b: []const u8) bool {
@@ -6853,7 +6858,7 @@ test "string: upcase/lowcase/trim/strip/left/length/substr/index" {
     try t.expectEqualStrings("xyz", (try dispatch(&e, "tranwrd", &.{ strV("xyz"), strV(""), strV("q") })).str); // empty target
 }
 
-test "GAP-scanq: unimplemented word modifiers are a gap, invalid ones a warning" {
+test "GAP-scanq: invalid word modifiers are a warning; FINDW b/m/q/r work; SCANQ 4th argument is ignored" {
     var h = harness();
     defer h.deinit();
     h.prime();
@@ -6866,11 +6871,17 @@ test "GAP-scanq: unimplemented word modifiers are a gap, invalid ones a warning"
     try t.expect(!diag.gapHit() and !h.diags.hasErrors());
     try t.expect(std.mem.indexOf(u8, h.diags.list.items[1].message, "the COUNTW function or routine, the modifier \"R\" not valid") != null);
 
-    try t.expect((try dispatch(&e, "findw", &.{ strV("a b"), strV("a"), strV(" "), strV("q") })).isMissing());
-    try t.expect(diag.gapHit());
-    diag.resetGap();
-    _ = try dispatch(&e, "scanq", &.{ strV("a b"), numV(1), strV(" "), strV("m") });
-    try t.expect(diag.gapHit());
+    // FINDW b (backward), q (quoted words), m with e (empty words count) — real SAS 9.4 values.
+    try t.expectEqual(@as(f64, 11), (try dispatch(&e, "findw", &.{ strV("bb a bb c bb"), strV("bb"), strV(" "), strV("b") })).num);
+    try t.expectEqual(@as(f64, 11), (try dispatch(&e, "findw", &.{ strV("bb a bb c bb"), strV("bb"), strV(" "), strV(""), numV(-12) })).num);
+    try t.expectEqual(@as(f64, 1), (try dispatch(&e, "findw", &.{ strV("bb a bb c bb"), strV("bb"), strV(" "), strV(""), numV(-6) })).num);
+    try t.expectEqual(@as(f64, 11), (try dispatch(&e, "findw", &.{ strV("x \"a b\" a b"), strV("b"), strV(" "), strV("q") })).num);
+    try t.expectEqual(@as(f64, 5), (try dispatch(&e, "findw", &.{ strV("a,,bb,,c"), strV("c"), strV(","), strV("em") })).num);
+    try t.expectEqual(@as(f64, 6), (try dispatch(&e, "findw", &.{ strV("  a  bb  "), strV(" bb"), strV(" "), strV("r") })).num);
+    try t.expect(!diag.gapHit());
+    // SCANQ: a fourth argument is accepted and ignored.
+    try t.expectEqualStrings("b", (try dispatch(&e, "scanq", &.{ strV("a  b"), numV(2), strV(" "), strV("m") })).str);
+    try t.expect(!diag.gapHit());
 }
 
 test "BUG-scanmissingtype: EVERY SCAN exit is a CHARACTER value, never a numeric missing" {

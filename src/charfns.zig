@@ -767,10 +767,7 @@ pub fn dispatch(ev: *eval.Evaluator, name: []const u8, args: []const Value) eval
                 'i' => ci = true,
                 't' => trim = true,
                 'o', ' ' => {}, // o: process-once hint, no effect here; blanks ignored
-                else => {
-                    ev.diags.report(.err, 0, "{s}() modifier '{c}' is not supported yet", .{ name, m }) catch {};
-                    return Value.missing;
-                },
+                else => fns.warnBadModifier(ev, name, m), // SAS 9.4: WARNING, ignored
             };
         }
         if (trim) {
@@ -816,10 +813,7 @@ pub fn dispatch(ev: *eval.Evaluator, name: []const u8, args: []const Value) eval
                     't' => trim = true,
                     'v', 'k' => invert = true, // count chars NOT in the set (SAS uses k, like FINDC)
                     'o', ' ' => {}, // o: process-once hint, no effect here; blanks ignored
-                    else => { // NOTE-findcunknownmod: fail loud like SCAN/COUNTW/FINDW (D-002)
-                        ev.diags.report(.err, 0, "{s}() modifier '{c}' is not supported yet", .{ name, m }) catch {};
-                        return Value.missing;
-                    },
+                    else => fns.warnBadModifier(ev, name, m), // SAS 9.4: WARNING, ignored
                 }
             }
         }
@@ -902,10 +896,7 @@ pub fn dispatch(ev: *eval.Evaluator, name: []const u8, args: []const Value) eval
                     'b' => backward = true,
                     'k' => complement = true, // find a char NOT in the set (BUG-findckmod)
                     'o', ' ' => {}, // o: process-once hint, no effect here; blanks ignored
-                    else => { // NOTE-findcunknownmod: fail loud like SCAN/COUNTW/FINDW (D-002)
-                        ev.diags.report(.err, 0, "{s}() modifier '{c}' is not supported yet", .{ name, m }) catch {};
-                        return Value.missing;
-                    },
+                    else => fns.warnBadModifier(ev, name, m), // SAS 9.4: WARNING, ignored
                 }
             },
         };
@@ -970,13 +961,18 @@ pub fn dispatch(ev: *eval.Evaluator, name: []const u8, args: []const Value) eval
         var list: []const u8 = word_delims;
         var mods: []const u8 = "";
         var start: usize = 0; // 0-based offset of the search window
+        var back_from: ?usize = null; // backward search: the window is s[0..back_from]
+        var neg_start = false; // a negative startpos reads backward
         var nstr: usize = 0;
+        var pos_start: usize = 0; // |startpos| when one was given
         for (args[2..]) |arg| switch (arg) {
             .num => |x| {
-                if (!isMiss(x)) {
-                    const p = toInt(x) orelse return numVal(0); // huge → beyond the string
-                    start = if (p <= 1) 0 else @min(@as(usize, @intCast(p - 1)), s.len);
-                }
+                // SAS 9.4: a missing startpos gives a missing result.
+                if (isMiss(x)) return Value.missing;
+                const p = toInt(x) orelse return numVal(0); // huge → beyond the string
+                neg_start = p < 0;
+                pos_start = @min(@as(usize, @intCast(@abs(p))), s.len);
+                start = if (p <= 1) 0 else @min(@as(usize, @intCast(p - 1)), s.len);
             },
             .str => |v| {
                 nstr += 1;
@@ -988,11 +984,27 @@ pub fn dispatch(ev: *eval.Evaluator, name: []const u8, args: []const Value) eval
             s = std.mem.trimEnd(u8, s, " ");
             w = std.mem.trimEnd(u8, w, " ");
         }
-        if (w.len == 0 or start >= s.len) return numVal(0);
+        // r: the leading and trailing DELIMITERS of the word argument are dropped
+        // (SAS 9.4: findw('a,bb,c', ',bb,', ',', 'r') is 3; blanks only when blank
+        // is a delimiter).
+        if (spec.strip) {
+            var lo: usize = 0;
+            var hi: usize = w.len;
+            while (lo < hi and spec.set[w[lo]]) lo += 1;
+            while (hi > lo and spec.set[w[hi - 1]]) hi -= 1;
+            w = w[lo..hi];
+        }
+        // b, or a negative startpos, reads backward from |startpos| (default: the
+        // end); a word must END at or before that position.
+        const backward = spec.backward or neg_start;
+        if (backward) back_from = if (neg_start or (spec.backward and pos_start > 0)) pos_start else s.len;
+        if (w.len == 0 or (!backward and start >= s.len)) return numVal(0);
+        const needs_tokens = backward or spec.quotes or spec.keep_empty;
         // A blank-only word is no token: it is found where it stands with a
         // delimiter (or the string's edge) on each side. Under `e` it has no
         // word number.
         if (std.mem.trimEnd(u8, w, " ").len == 0) {
+            if (backward) return findwBackwardGap(ev, name);
             if (spec.word_number) return numVal(0);
             var p = start;
             while (p + w.len <= s.len) : (p += 1) {
@@ -1013,6 +1025,7 @@ pub fn dispatch(ev: *eval.Evaluator, name: []const u8, args: []const Value) eval
             break;
         };
         if (has_delim) {
+            if (backward) return findwBackwardGap(ev, name);
             var p: usize = 0;
             while (p + w.len <= win.len) : (p += 1) {
                 const seg = win[p .. p + w.len];
@@ -1027,6 +1040,25 @@ pub fn dispatch(ev: *eval.Evaluator, name: []const u8, args: []const Value) eval
                     if (!spec.set[win[q]] and (q == 0 or spec.set[win[q - 1]])) wn += 1;
                 }
                 return numVal(@floatFromInt(wn));
+            }
+            return numVal(0);
+        }
+        if (needs_tokens) {
+            // Token path for b / negative startpos / q / m: a word is a token of the
+            // window (backward: s[0..back_from], quotes read right to left); `e`
+            // counts tokens from the left, from the right when backward, and empty
+            // fields count under m.
+            const tw = if (backward) s[0..back_from.?] else win;
+            const toks = try wordTokens(ev.arena, tw, &spec, backward);
+            var k: usize = 0;
+            while (k < toks.items.len) : (k += 1) {
+                const idx = if (backward) toks.items.len - 1 - k else k;
+                const tok = toks.items[idx];
+                const hit = if (spec.ci) std.ascii.eqlIgnoreCase(tok, w) else std.mem.eql(u8, tok, w);
+                if (!hit) continue;
+                if (spec.word_number) return numVal(@floatFromInt(k + 1));
+                const off = @intFromPtr(tok.ptr) - @intFromPtr(tw.ptr);
+                return numVal(@floatFromInt((if (backward) 0 else start) + off + 1));
             }
             return numVal(0);
         }
@@ -1283,6 +1315,14 @@ fn constant1(e: *eval.Evaluator, cn: []const u8) !Value {
     return (try dispatch(e, "constant", &.{.{ .str = cn }})) orelse error.NotMine;
 }
 
+/// FINDW read backward with a word that holds delimiters (or is blank): not
+/// implemented, so it fails LOUD rather than searching forward.
+fn findwBackwardGap(ev: *eval.Evaluator, name: []const u8) Value {
+    diag.markGap();
+    ev.diags.report(.err, 0, "{s}() backward search (b modifier or negative start) with a word that contains delimiters is not supported yet", .{name}) catch {};
+    return Value.missing;
+}
+
 test "GAP-constmissing: CONSTANT's documented names + EXACTINT nbytes (doc p.555-559)" {
     var h = Harness{ .arena = std.heap.ArenaAllocator.init(std.testing.allocator) };
     defer h.deinit();
@@ -1400,16 +1440,16 @@ test "NOTE-findcunknownmod: COUNT/COUNTC/FINDC fail loud on an unknown modifier 
         }
     }.f;
 
-    // unknown letters were silently ignored (else => {}) — the requested
-    // character class never applied. Now: .err naming the letter + missing,
-    // the wordSpec policy (D-002).
-    try t.expect((try dispatch(&e, "count", &.{ sv("aAaA"), sv("a"), sv("q") })).?.isMissing());
-    try t.expect((try dispatch(&e, "countc", &.{ sv("abc123"), sv(""), sv("z") })).?.isMissing());
-    try t.expect((try dispatch(&e, "findc", &.{ sv("abc"), sv("b"), sv("q") })).?.isMissing());
+    // SAS 9.4: an invalid modifier letter is a WARNING and is ignored, the call
+    // still returns its value (count('abcabc','b','z') is 2).
+    try t.expectEqual(@as(f64, 2), (try dispatch(&e, "count", &.{ sv("aAaA"), sv("a"), sv("q") })).?.num);
+    try t.expectEqual(@as(f64, 0), (try dispatch(&e, "countc", &.{ sv("abc123"), sv(""), sv("z") })).?.num);
+    try t.expectEqual(@as(f64, 2), (try dispatch(&e, "findc", &.{ sv("abc"), sv("b"), sv("q") })).?.num);
     try t.expectEqual(@as(usize, 3), h.diags.count());
-    try t.expect(std.mem.indexOf(u8, h.diags.list.items[0].message, "count() modifier 'q' is not supported yet") != null);
-    try t.expect(std.mem.indexOf(u8, h.diags.list.items[1].message, "countc() modifier 'z' is not supported yet") != null);
-    try t.expect(std.mem.indexOf(u8, h.diags.list.items[2].message, "findc() modifier 'q' is not supported yet") != null);
+    try t.expect(std.mem.indexOf(u8, h.diags.list.items[0].message, "the COUNT function or routine, the modifier \"Q\" not valid") != null);
+    try t.expect(std.mem.indexOf(u8, h.diags.list.items[1].message, "the COUNTC function or routine, the modifier \"Z\" not valid") != null);
+    try t.expect(std.mem.indexOf(u8, h.diags.list.items[2].message, "the FINDC function or routine, the modifier \"Q\" not valid") != null);
+    try t.expect(!h.diags.hasErrors());
 
     // the honored letters (+ 'o' no-op) keep working, no new diags.
     try t.expectEqual(@as(f64, 4), (try dispatch(&e, "count", &.{ sv("aAaA"), sv("a"), sv("io") })).?.num);
