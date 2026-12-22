@@ -2282,6 +2282,16 @@ fn violatesConstraint(arena: std.mem.Allocator, lib: *Library, diags: *diag.Diag
 fn coerceToColumn(arena: std.mem.Allocator, diags: *diag.Diagnostics, line: usize, c: *const Column, v: Value) diag.Error!Value {
     var val = v;
     if (c.informat) |inf| if (v == .str) {
+        // An INVALUE informat (PROC FORMAT), as the INPUT() function reads it.
+        if (format.userInformatOf(inf)) |ui| {
+            if (ui.is_char != (c.type == .char))
+                return diags.fail(error.ExecError, line, "the informat {s} cannot read into the {s} column {s}", .{ inf, if (c.type == .char) "character" else "numeric", c.name });
+            const ups = format.parseSpec(inf);
+            const uw = if (ups.w > 0) ups.w else ui.default_w;
+            const r = try format.readUserInformat(arena, ui, if (uw < v.str.len) v.str[0..uw] else v.str, ups.d);
+            if (r.invalid) diags.note(line, "Invalid argument to function INPUT.", .{}) catch {};
+            return r.value;
+        }
         const read = functions.readInformat(inf, v.str);
         // GAP-sqlinputfnnote: the invalid-data half of Language Reference:
         // Concepts p.518 that the INPUT()-function dispatch pairs with

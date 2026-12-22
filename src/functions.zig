@@ -996,6 +996,23 @@ pub fn dispatch(ev: *eval.Evaluator, name: []const u8, args: []const Value) eval
         // `input("123", 8.)` used to log a num→char NOTE for the `8.` (QA tick356 F4).
         const spec = try specText(ev, args[1]); // the informat (a char spec)
         format.read_noted = false; // fresh per read, the way io.zig's readNum clears it
+        // An INVALUE informat (PROC FORMAT) reads the first w bytes of the
+        // source — w its own width or the informat's DEFAULT. Invalid data is
+        // what the informat says it is (`_ERROR_`, or `_SAME_` text that is no
+        // number), not "a missing result": `other=.` is a legitimate missing.
+        if (format.userInformatOf(spec)) |ui| {
+            const ups = format.parseSpec(spec);
+            const uw = if (ups.w > 0) ups.w else ui.default_w;
+            const r = try format.readUserInformat(ev.arena, ui, if (uw < s.len) s[0..uw] else s, ups.d);
+            if (r.invalid and in.lvl < 2) {
+                if (in.lvl == 0) {
+                    const fname = if (eqi(in.base, "inputn")) "INPUTN" else if (eqi(in.base, "inputc")) "INPUTC" else "INPUT";
+                    note(ev, "Invalid argument to function {s}.", .{fname});
+                }
+                try ev.setError();
+            }
+            return r.value;
+        }
         const v = readInformat(spec, s);
         // GH#5 + GH#4a ISS-inputfninvalid — ONE invalid-data rule for the whole
         // family, covering BOTH classes: the informat did not LOAD (readInformat

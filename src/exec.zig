@@ -2734,7 +2734,7 @@ pub const Executor = struct {
                 const en = std.fmt.parseInt(usize, inf[dash + 1 ..], 10) catch return null;
                 return if (st > 0 and en >= st) en - st + 1 else null;
             }
-            const w = format.parseSpec(inf).w;
+            const w = format.informatWidth(inf, true);
             return if (w > 0) w else null;
         }
         return null;
@@ -9555,7 +9555,8 @@ pub const Executor = struct {
             if (fspec.is_char and fspec.w > 0) continue; // FORMAT pins the width
             if (c.informat) |inf| {
                 const ispec = format.parseSpec(inf);
-                if (ispec.is_char and ispec.w > 0) out.setLen(c.name, ispec.w);
+                const iw = format.informatWidth(inf, false); // an INVALUE informat's DEFAULT when width-less
+                if (ispec.is_char and iw > 0) out.setLen(c.name, iw);
             }
         };
         // GH#68: a char variable read by INPUT with an inline `$w.` informat

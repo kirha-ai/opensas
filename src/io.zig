@@ -314,12 +314,19 @@ pub fn checkOldLine(pdv: *Pdv, items: []const ast.InputItem, cur: usize, target:
     return error.ExecError;
 }
 
-fn listCharValue(pdv: *Pdv, slot: usize, informat: ?[]const u8, tok: []const u8) []const u8 {
+fn listCharValue(pdv: *Pdv, slot: usize, item: ast.InputItem, tok: []const u8, line: usize) diag.Error![]const u8 {
+    const informat = item.informat;
     const vr = &pdv.vars.items[slot];
+    // A `$` INVALUE informat looks the WHOLE token up (SAS 9.4: `u : $kk.`
+    // with DEFAULT 7 reads an 8-byte token as no match, then keeps 7 bytes).
+    if (format.userInformatTyped(informat orelse "", true)) |ui| {
+        if (vr.len == 0) vr.len = format.informatWidth(informat.?, true);
+        return userCharRead(pdv, ui, item, tok, vr.len, line);
+    }
     // BUG-charinformatloud: a list/delim char read with an unknown $-informat
     // fails loud instead of copying the token verbatim (D-002).
     format.checkCharInformat(informatName(informat orelse ""));
-    const w = format.parseSpec(informat orelse "").w;
+    const w = format.informatWidth(informat orelse "", true);
     if (vr.len == 0) vr.len = if (w > 0) w else 8; // BUG-inputlistlen default
     // $w. (and a bare `$`) drops the leading blanks, which a delimited field
     // has when quoted or when the delimiter is not a blank; the named
@@ -417,7 +424,7 @@ fn checkInputInformats(pdv: *Pdv, items: []const ast.InputItem) diag.Error!void 
         // names keep their digits — `b8601da8.` is name "b8601da" + w 8, not "b".
         const nm = format.parseSpec(spec).name;
         const known = if (item.type == .char) format.isKnownCharInformat(nm) else format.isKnownInformat(nm);
-        if (!known) {
+        if (!known and format.userInformatTyped(spec, item.type == .char) == null) {
             // D-009 §5f: a documented-but-unimplemented informat is an opensas
             // gap (rc 2, "file an opensas issue"); a name the 9.4 dictionary
             // does not name is the user's typo and stays rc 1 — same message.
@@ -441,8 +448,13 @@ fn checkInputInformats(pdv: *Pdv, items: []const ast.InputItem) diag.Error!void 
 /// _ERROR_ (item.suppress, GAP-inputstmtqq).
 fn noteInvalidNum(pdv: *Pdv, field: []const u8, suppress: u2, line: usize, colno: usize) diag.Error!void {
     const t = std.mem.trim(u8, field, " \t");
-    if (t.len == 0) return; // a blank field is a legitimate, silent missing
-    if (std.mem.eql(u8, t, ".") or Value.parseSpecialMissing(t) != null) return; // coded missing
+    // An INVALUE informat says itself whether the field was invalid: its
+    // `other=.` missing is a result, and its `_ERROR_` holds for a blank too.
+    if (user_read == .ok) return;
+    if (user_read == .none) {
+        if (t.len == 0) return; // a blank field is a legitimate, silent missing
+        if (std.mem.eql(u8, t, ".") or Value.parseSpecialMissing(t) != null) return; // coded missing
+    }
     // one NOTE per invalid value: readNumeric may already have emitted its own
     // for this exact field (the plain-w.d embedded-blank path, read_noted) —
     // still set _ERROR_, which that path never did.
@@ -620,6 +632,7 @@ pub fn readList(pdv: *Pdv, items: []const ast.InputItem, lines: []const []const 
                 try pdv.set(item.name, .{ .str = if (partial) "" else val });
             } else {
                 _ = try pdv.define(item.name, .num);
+                user_read = .none;
                 const rval = if (partial) Value.missing else parseNum(val);
                 if (!partial and rval.isMissing()) try noteInvalidNum(pdv, val, item.suppress, li + 1, rstart);
                 try pdv.set(item.name, rval);
@@ -631,7 +644,7 @@ pub fn readList(pdv: *Pdv, items: []const ast.InputItem, lines: []const []const 
         // read that many columns (0..w) for THIS var from the cursor, then skip it.
         // BUG-varyinginformat. SAS: len<0 / missing → read no data; w is the max.
         if (item.type == .char and eqi(informatName(item.informat orelse ""), "varying")) {
-            const w = format.parseSpec(item.informat orelse "").w;
+            const w = format.informatWidth(item.informat orelse "", item.type == .char);
             // length-variable value → column count, clamped to 0..w.
             const raw_len: usize = blk: {
                 if (idx + 1 >= items.len) break :blk 0; // ponytail: absent operand → 0 (no diags handle to fail loud here)
@@ -660,7 +673,7 @@ pub fn readList(pdv: *Pdv, items: []const ast.InputItem, lines: []const []const 
         // (`fields.index`), then the read scans to the next delimiter (list mode
         // below), truncating to `w`. Only NON-colon items take the fixed-width grab.
         if (colmode and !item.list_mod) {
-            const w = format.parseSpec(item.informat orelse "").w;
+            const w = format.informatWidth(item.informat orelse "", item.type == .char);
             if (w > 0) {
                 var line = if (li < lines.len) lines[li] else "";
                 var s = col - 1;
@@ -694,10 +707,14 @@ pub fn readList(pdv: *Pdv, items: []const ast.InputItem, lines: []const []const 
                     _ = try pdv.define(item.name, .char);
                     // BUG-charinformatloud: an unknown $-informat fails loud on
                     // the column read too (this path skips charInformat).
-                    format.checkCharInformat(informatName(item.informat orelse ""));
-                    // BUG-charwleadblank: leading blanks follow the informat —
-                    // $CHARw. KEEPS them, plain $w. strips (left-aligns).
-                    try pdv.set(item.name, .{ .str = if (partial) "" else charField(item.informat, seg, " ") });
+                    if (try userCharColumns(pdv, item, if (partial) "" else seg, li + 1)) |uv| {
+                        try pdv.set(item.name, .{ .str = uv });
+                    } else {
+                        format.checkCharInformat(informatName(item.informat orelse ""));
+                        // BUG-charwleadblank: leading blanks follow the informat —
+                        // $CHARw. KEEPS them, plain $w. strips (left-aligns).
+                        try pdv.set(item.name, .{ .str = if (partial) "" else charField(item.informat, seg, " ") });
+                    }
                 } else {
                     _ = try pdv.define(item.name, .num);
                     // BUG-bzstmtcolumn: BZ reads field blanks as zeros, so it must
@@ -717,7 +734,7 @@ pub fn readList(pdv: *Pdv, items: []const ast.InputItem, lines: []const []const 
         // Shares the tokenizer's byte cursor so it composes with prior list reads:
         // after `input a $ b $12.`, `b` reads 12 cols from just past `a`'s token.
         if (item.type == .char and !item.list_mod) {
-            const w = format.parseSpec(item.informat orelse "").w;
+            const w = format.informatWidth(item.informat orelse "", item.type == .char);
             if (w > 0) {
                 var line = if (li < lines.len) lines[li] else "";
                 var s = @min(fields.index, line.len);
@@ -749,6 +766,10 @@ pub fn readList(pdv: *Pdv, items: []const ast.InputItem, lines: []const []const 
                 }
                 // BUG-charwleadblank: $CHARw. keeps leading blanks (trim end
                 // only); plain $w. left-aligns. Mirror of the INPUT() fn path.
+                if (try userCharColumns(pdv, item, seg, li + 1)) |uv| {
+                    try pdv.set(item.name, .{ .str = uv });
+                    continue;
+                }
                 const trimmed = charField(item.informat, seg, " \t");
                 // Named `$` informats post-process (BUG-upcaseinformat /
                 // BUG-quoteinformat): $UPCASE/$LOWCASE case-fold, $QUOTE strips
@@ -786,7 +807,7 @@ pub fn readList(pdv: *Pdv, items: []const ast.InputItem, lines: []const []const 
         const datecol = eqi(numnm, "date") or eqi(numnm, "mmddyy") or
             eqi(numnm, "ddmmyy") or eqi(numnm, "yymmdd");
         if (item.type == .num and !item.list_mod) {
-            const w = format.parseSpec(item.informat orelse "").w;
+            const w = format.informatWidth(item.informat orelse "", item.type == .char);
             if (w > 0) {
                 var line = if (li < lines.len) lines[li] else "";
                 var s = @min(fields.index, line.len);
@@ -849,7 +870,7 @@ pub fn readList(pdv: *Pdv, items: []const ast.InputItem, lines: []const []const 
         col = fields.index + 1; // BUG-inputrelcol: a following +n/@n reads from just past this token
         if (listReadsChar(pdv, item)) {
             const slot = try pdv.define(item.name, .char);
-            const val = listCharValue(pdv, slot, item.informat, tok orelse ""); // BUG-inputlistlen / BUG-coloninformatwidth
+            const val = try listCharValue(pdv, slot, item, tok orelse "", li + 1); // BUG-inputlistlen / BUG-coloninformatwidth
             try pdv.setAt(slot, .{ .str = val });
         } else {
             _ = try pdv.define(item.name, .num);
@@ -1018,6 +1039,7 @@ fn readDelim(pdv: *Pdv, items: []const ast.InputItem, lines: []const []const u8,
                 try pdv.set(item.name, .{ .str = val });
             } else {
                 _ = try pdv.define(item.name, .num);
+                user_read = .none;
                 const cv = parseNum(val);
                 if (cv.isMissing() and val.len > 0) try noteInvalidNum(pdv, val, item.suppress, li + 1, fpos + 1);
                 try pdv.set(item.name, cv);
@@ -1025,7 +1047,7 @@ fn readDelim(pdv: *Pdv, items: []const ast.InputItem, lines: []const []const u8,
             continue;
         };
         if (item.informat) |inf| if (!item.list_mod and inf.len > 0 and inf[0] != '@') {
-            const w = format.parseSpec(inf).w;
+            const w = format.informatWidth(inf, item.type == .char);
             if (w > 0) {
                 // FLOWOVER (real SAS 9.4): a field STARTING past the
                 // record end flows, DATALINES included (`1,2` / `3,4,ABCDE` →
@@ -1074,9 +1096,13 @@ fn readDelim(pdv: *Pdv, items: []const ast.InputItem, lines: []const []const u8,
                 }
                 if (item.type == .char) {
                     _ = try pdv.define(item.name, .char);
-                    format.checkCharInformat(informatName(inf));
-                    const out = try format.charInformat(pdv.arena, informatName(inf), charField(item.informat, seg, " \t"));
-                    try pdv.set(item.name, .{ .str = out });
+                    if (try userCharColumns(pdv, item, seg, li + 1)) |uv| {
+                        try pdv.set(item.name, .{ .str = uv });
+                    } else {
+                        format.checkCharInformat(informatName(inf));
+                        const out = try format.charInformat(pdv.arena, informatName(inf), charField(item.informat, seg, " \t"));
+                        try pdv.set(item.name, .{ .str = out });
+                    }
                 } else {
                     _ = try pdv.define(item.name, .num);
                     const numf = if (eqi(informatName(inf), "bz")) seg else std.mem.trim(u8, seg, " ");
@@ -1096,7 +1122,7 @@ fn readDelim(pdv: *Pdv, items: []const ast.InputItem, lines: []const []const u8,
         const field = try nextDelimField(pdv.arena, line, &fpos, d, dsd);
         if (listReadsChar(pdv, item)) {
             const slot = try pdv.define(item.name, .char);
-            const val = listCharValue(pdv, slot, item.informat, field); // BUG-inputlistlen / BUG-coloninformatwidth
+            const val = try listCharValue(pdv, slot, item, field, li + 1); // BUG-inputlistlen / BUG-coloninformatwidth
             try pdv.setAt(slot, .{ .str = val });
         } else {
             _ = try pdv.define(item.name, .num);
@@ -1177,8 +1203,49 @@ fn nextDelimField(a: std.mem.Allocator, line: []const u8, pos: *usize, d: []cons
 /// Convert one numeric field, honouring a `:informat.` if present. DATE reads
 /// `ddMMMyyyy`; everything else parses plainly. A `.` or unparseable text
 /// lands as missing.
+/// One character field under a `$` INVALUE informat (PROC FORMAT): the
+/// informat's result, cut to `max_len` bytes when that is known (the
+/// variable's length, else the width read — SAS 9.4: `input @6 c $c1.;`
+/// stores 'a' for the result 'alpha'). An `_ERROR_` result is invalid data:
+/// a NOTE unless `?`, and _ERROR_=1 unless `??`.
+fn userCharRead(pdv: *Pdv, ui: *const format.UserInformat, item: ast.InputItem, field: []const u8, max_len: usize, line: usize) diag.Error![]const u8 {
+    const r = try format.readUserInformat(pdv.arena, ui, field, 0);
+    if (r.invalid) {
+        if (item.suppress < 1) if (pdv.diags) |d|
+            try d.note(0, "Invalid data for {s}, '{s}', at line {d}.", .{ item.name, std.mem.trim(u8, field, " \t"), line });
+        if (item.suppress < 2) try pdv.set("_error_", .{ .num = 1 });
+    }
+    const out = r.value.str;
+    return if (max_len > 0 and out.len > max_len) out[0..max_len] else out;
+}
+
+/// A formatted (w columns) character read under a `$` INVALUE informat, or
+/// null when `item` names none. `seg` is the columns read.
+fn userCharColumns(pdv: *Pdv, item: ast.InputItem, seg: []const u8, line: usize) diag.Error!?[]const u8 {
+    const ui = format.userInformatTyped(item.informat orelse "", true) orelse return null;
+    const declared = if (pdv.indexOf(item.name)) |vi| pdv.vars.items[vi].len else 0;
+    return try userCharRead(pdv, ui, item, seg, if (declared > 0) declared else format.informatWidth(item.informat.?, true), line);
+}
+
+/// What the last readNum's INVALUE informat (if it used one) made of its
+/// field — read by noteInvalidNum right after; single-threaded, per field.
+var user_read: enum { none, ok, invalid } = .none;
+
 fn readNum(informat: ?[]const u8, field: []const u8) Value {
     format.read_noted = false; // per-field: NOTE-inputinvalidnote dedupe (format.zig)
+    user_read = .none;
+    // An INVALUE informat (PROC FORMAT). Its result needs no allocation: a
+    // numeric informat's (UPCASE) copy is the only one, into a stack buffer.
+    if (format.userInformatOf(informat orelse "")) |ui| {
+        var buf: [256]u8 = undefined;
+        var fba = std.heap.FixedBufferAllocator.init(&buf);
+        const r = format.readUserInformat(fba.allocator(), ui, field, format.parseSpec(informat.?).d) catch {
+            user_read = .invalid; // a field too long to uppercase matches no key
+            return Value.missing;
+        };
+        user_read = if (r.invalid) .invalid else .ok;
+        return r.value;
+    }
     const name = informatName(informat orelse "");
     if (eqi(name, "date")) return parseDate(field);
     // Date/time informats on the INPUT statement (BUG-inputdatestmt): these read

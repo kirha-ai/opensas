@@ -13254,12 +13254,12 @@ fn buildHave(arena: std.mem.Allocator) !*Dataset {
 // Catalogs from multiple PROC FORMAT steps accumulate.
 //
 // FAIL LOUD (BUG-fmtprocbatch): every statement/option/entry this parser doesn't
-// implement is a visible error, never a skipped token — INVALUE, SELECT/EXCLUDE/
-// FMTLIB, `(multilabel)`/other VALUE options, `.` missing keys, unquoted labels.
+// implement is a visible error, never a skipped token — FMTLIB,
+// `(multilabel)`/other VALUE options, unquoted labels.
 // Overlapping VALUE ranges error like SAS without MULTILABEL (BUG-fmtoverlap).
 //
-// ponytail: INVALUE informats and MULTILABEL themselves are not implemented (loud
-// GAP, not silent). CNTLOUT= dumps the catalog (inverse of CNTLIN=). `LIBRARY=` is
+// INVALUE informats: parseInvalue. ponytail: MULTILABEL itself is not
+// implemented (loud GAP, not silent). CNTLOUT= dumps the catalog (inverse of CNTLIN=). `LIBRARY=` is
 // accepted: the catalog is process-wide, so a format built early (e.g.
 // a codelist-format macro's VISNUM) persists to a later step's apply (GAP-permformat).
 /// Documented SAS 9.4 PROC FORMAT statement options opensas does NOT
@@ -13306,6 +13306,7 @@ pub fn runFormat(cx: ProcCtx, toks: []const Token) diag.Error!void {
     const lib = cx.lib;
     const diags = cx.diags;
     var cats: std.ArrayList(format.UserFmt) = .empty;
+    var infs: std.ArrayList(format.UserInformat) = .empty;
     var i: usize = 2; // past `proc format`
     // The `proc format <options>;` header statement. CNTLIN=<dataset> builds
     // formats from the control dataset; CNTLOUT=<dataset> dumps the catalog to
@@ -13358,13 +13359,12 @@ pub fn runFormat(cx: ProcCtx, toks: []const Token) diag.Error!void {
             try parseFmtSelect(arena, diags, toks, &i, &sel_names);
             continue;
         }
-        if (!tkKw(toks[i], "value")) {
-            // INVALUE (informats) is a valid SAS 9.4 PROC FORMAT statement — a
-            // gap (rc 2); a typo'd keyword stays the user's error below.
-            if (tkKw(toks[i], "invalue"))
-                return failGap(diags, toks[i].line, "PROC FORMAT: statement {s} is not supported (only VALUE and PICTURE)", .{toks[i].text});
-            return diags.fail(error.ParseError, toks[i].line, "PROC FORMAT: statement {s} is not supported (only VALUE and PICTURE)", .{toks[i].text});
+        if (tkKw(toks[i], "invalue")) {
+            try parseInvalue(arena, diags, toks, &i, &infs);
+            continue;
         }
+        if (!tkKw(toks[i], "value"))
+            return diags.fail(error.ParseError, toks[i].line, "PROC FORMAT: statement {s} is not supported (only VALUE, INVALUE and PICTURE)", .{toks[i].text});
         i += 1; // past `value`
         var is_char = false;
         if (atTag(toks, i, .dollar)) {
@@ -13502,7 +13502,25 @@ pub fn runFormat(cx: ProcCtx, toks: []const Token) diag.Error!void {
         };
         format.setUserFormats(try merged.toOwnedSlice(arena));
     }
+    // INVALUE informats accumulate the same way; a later definition of the
+    // same name and kind replaces the earlier one.
+    if (infs.items.len > 0) {
+        var merged: std.ArrayList(format.UserInformat) = .empty;
+        const all = [2][]const format.UserInformat{ format.userInformats(), infs.items };
+        for (all, 0..) |list, li| for (list, 0..) |ui, k| {
+            const later = if (li == 0) infs.items else infs.items[k + 1 ..];
+            const replaced = for (later) |nf| {
+                if (nf.is_char == ui.is_char and eqi(nf.name, ui.name)) break true;
+            } else false;
+            if (!replaced) try merged.append(arena, ui);
+        };
+        format.setUserInformats(try merged.toOwnedSlice(arena));
+    }
     // CNTLOUT= — dump the (whole, merged) catalog to a control dataset.
+    // ponytail: SAS also writes each informat (TYPE 'I'/'J'); those rows are
+    // not written, so a catalog that holds one is refused, never cut short.
+    if (cntlout != null and format.userInformats().len > 0)
+        return failGap(diags, cntlout_line, "PROC FORMAT: CNTLOUT= cannot write INVALUE informats (TYPE 'I'/'J' rows; informat {s} is defined)", .{format.userInformats()[0].name});
     if (cntlout) |name| {
         var picked: std.ArrayList(format.UserFmt) = .empty;
         for (format.userFormats()) |uf| {
@@ -13513,6 +13531,257 @@ pub fn runFormat(cx: ProcCtx, toks: []const Token) diag.Error!void {
         }
         try dumpCntlout(arena, lib, diags, cntlout_line, name, picked.items);
     }
+}
+
+/// `invalue <$>NAME <(options)> key=result … ;` — one INVALUE informat, `ip`
+/// on the INVALUE keyword; leaves it past the semicolon. Real SAS 9.4 M9:
+///   - a key is a quoted string, a 'a'-'c' character range, a number, a
+///     numeric range (LOW/HIGH, `<` exclusions), a numeric missing (`.`,
+///     `.A`, a missing range) or OTHER; several keys may share one result,
+///     separated by commas. In a `$` informat a number is the text key.
+///   - a result is a number, a numeric missing, `_SAME_` or `_ERROR_`; in a
+///     `$` informat a quoted string, `_SAME_` or `_ERROR_`. A quoted string
+///     in a numeric informat is SAS's "The quoted string '1' is not
+///     acceptable to a numeric format or informat."
+///   - options UPCASE, JUST, FUZZ=, DEFAULT= and NOTSORTED (the lookup order
+///     of non-overlapping ranges does not change a result) are honoured.
+///   - the DEFAULT width is the longest key (and, for a `$` informat, the
+///     longest result), or 12 when a key is numeric.
+///   - a name SAS itself uses (BEST, $CHAR, E) is refused, as are a repeated
+///     key and overlapping ranges.
+/// ponytail: MIN=/MAX= and a `[informat]` result are loud gaps.
+fn parseInvalue(arena: std.mem.Allocator, diags: *diag.Diagnostics, toks: []const Token, ip: *usize, out: *std.ArrayList(format.UserInformat)) diag.Error!void {
+    var i = ip.* + 1; // past `invalue`
+    var is_char = false;
+    if (atTag(toks, i, .dollar)) {
+        is_char = true;
+        i += 1;
+    }
+    if (i >= toks.len or toks[i].tag != .name)
+        return diags.fail(error.ParseError, toks[i -| 1].line, "PROC FORMAT: INVALUE requires an informat name", .{});
+    const fname = toks[i].text;
+    const def_line = toks[i].line;
+    const dollar: []const u8 = if (is_char) "$" else "";
+    i += 1;
+    if (std.ascii.isDigit(fname[fname.len - 1]))
+        return diags.fail(error.ParseError, def_line, "PROC FORMAT: the informat name {s}{s} ends in a number, which is invalid", .{ dollar, fname });
+    if (if (is_char) (format.isKnownCharInformat(fname) or format.isDocumentedInformat(fname, true)) else (format.isKnownInformat(fname) or format.isDocumentedInformat(fname, false)))
+        return diags.fail(error.ParseError, def_line, "PROC FORMAT: informat {s}{s} could not be written because it has the same name as an Institute-supplied informat", .{ dollar, fname });
+    var ui: format.UserInformat = .{ .name = fname, .is_char = is_char, .default_w = 0, .entries = &.{} };
+    if (atTag(toks, i, .lparen)) {
+        i += 1;
+        while (i < toks.len and toks[i].tag != .rparen and toks[i].tag != .semicolon and toks[i].tag != .eof) {
+            const opt = toks[i];
+            if (tkKw(opt, "upcase")) {
+                ui.upcase = true;
+                i += 1;
+            } else if (tkKw(opt, "just")) {
+                ui.just = true;
+                i += 1;
+            } else if (tkKw(opt, "notsorted")) {
+                i += 1;
+            } else if (tkKw(opt, "fuzz") and atTag(toks, i + 1, .eq)) {
+                ui.fuzz = try parseFuzzValue(diags, toks, &i);
+            } else if (tkKw(opt, "default") and atTag(toks, i + 1, .eq) and atTag(toks, i + 2, .number)) {
+                ui.default_w = std.fmt.parseInt(usize, toks[i + 2].text, 10) catch 0;
+                if (ui.default_w < 1 or ui.default_w > 32767)
+                    return diags.fail(error.ParseError, opt.line, "PROC FORMAT: INVALUE DEFAULT={s} is not a valid width", .{toks[i + 2].text});
+                i += 3;
+            } else if (tkKw(opt, "min") or tkKw(opt, "max")) {
+                return failGap(diags, opt.line, "PROC FORMAT: INVALUE option ({s}=) is not supported", .{opt.text});
+            } else return diags.fail(error.ParseError, opt.line, "PROC FORMAT: INVALUE option ({s}) is not supported", .{opt.text});
+        }
+        if (atTag(toks, i, .rparen)) i += 1;
+    }
+    var entries: std.ArrayList(format.UserInfEntry) = .empty;
+    var group_start: usize = 0;
+    var longest: usize = 1;
+    var numeric_key = false;
+    while (i < toks.len and toks[i].tag != .semicolon and toks[i].tag != .eof) {
+        var e: format.UserInfEntry = .{};
+        if (tkKw(toks[i], "other")) {
+            e.is_other = true;
+            i += 1;
+        } else if (toks[i].tag == .string or (is_char and toks[i].tag == .number)) {
+            e.is_str = true;
+            e.skey = toks[i].text;
+            longest = @max(longest, e.skey.len);
+            i += 1;
+            if (atTag(toks, i, .lt)) {
+                e.lo_excl = true;
+                i += 1;
+            }
+            if (atTag(toks, i, .minus)) {
+                i += 1;
+                if (atTag(toks, i, .lt)) {
+                    e.hi_excl = true;
+                    i += 1;
+                }
+                if (i >= toks.len or !(toks[i].tag == .string or (is_char and toks[i].tag == .number)))
+                    return diags.fail(error.ParseError, toks[i -| 1].line, "PROC FORMAT: INVALUE character range requires a quoted high endpoint ('A'-'C'=value)", .{});
+                e.skey_hi = toks[i].text;
+                longest = @max(longest, toks[i].text.len);
+                i += 1;
+            } else if (e.lo_excl)
+                return diags.fail(error.ParseError, toks[i -| 1].line, "PROC FORMAT: INVALUE range for {s}{s} is incomplete after '<'", .{ dollar, fname });
+        } else if (is_char) {
+            return diags.fail(error.ParseError, toks[i].line, "PROC FORMAT: unsupported INVALUE entry '{s}' for the character informat ${s} (keys are quoted strings or OTHER)", .{ toks[i].text, fname });
+        } else if (toks[i].tag == .number or toks[i].tag == .dot or tkKw(toks[i], "low") or tkKw(toks[i], "high") or
+            (atTag(toks, i, .minus) and i + 1 < toks.len and toks[i + 1].tag == .number))
+        {
+            var r: format.UserFmtEntry = .{ .label = "" };
+            try parseNumOrMissingRange(diags, toks, &i, &r);
+            e.lo = r.lo;
+            e.hi = r.hi;
+            e.lo_excl = r.lo_excl;
+            e.hi_excl = r.hi_excl;
+            numeric_key = true;
+        } else {
+            return diags.fail(error.ParseError, toks[i].line, "PROC FORMAT: unsupported INVALUE entry '{s}' (keys are quoted strings, numbers, ranges or OTHER)", .{toks[i].text});
+        }
+        try entries.append(arena, e);
+        if (atTag(toks, i, .comma)) { // 'a','b'=1 — more keys for the same result
+            i += 1;
+            if (i >= toks.len or atTag(toks, i, .semicolon) or atTag(toks, i, .eof))
+                return diags.fail(error.ParseError, toks[i - 1].line, "PROC FORMAT: expected another INVALUE key after the comma", .{});
+            continue;
+        }
+        if (!atTag(toks, i, .eq))
+            return diags.fail(error.ParseError, toks[i -| 1].line, "PROC FORMAT: INVALUE entry for {s}{s} requires =value", .{ dollar, fname });
+        i += 1;
+        var res: format.UserInfEntry = .{};
+        if (i < toks.len and tkKw(toks[i], "_same_")) {
+            res.res = .same;
+            i += 1;
+        } else if (i < toks.len and tkKw(toks[i], "_error_")) {
+            res.res = .err;
+            i += 1;
+        } else if (atTag(toks, i, .lbrace)) {
+            return failGap(diags, toks[i].line, "PROC FORMAT: an INVALUE [informat] result is not supported", .{});
+        } else if (atTag(toks, i, .string)) {
+            if (!is_char)
+                return diags.fail(error.ParseError, toks[i].line, "PROC FORMAT: the quoted string '{s}' is not acceptable to a numeric format or informat", .{toks[i].text});
+            res.res = .str;
+            res.str = toks[i].text;
+            longest = @max(longest, res.str.len);
+            i += 1;
+        } else if (is_char) {
+            return diags.fail(error.ParseError, toks[i -| 1].line, "PROC FORMAT: an INVALUE entry of the character informat ${s} requires ='text', =_SAME_ or =_ERROR_", .{fname});
+        } else if (atTag(toks, i, .dot)) {
+            res.num = (if (toks[i].text.len == 1) Value.specialMissing(toks[i].text[0]) else Value.missing).num;
+            i += 1;
+            // `. A` never lexes as one token; a letter glued to the dot does.
+        } else {
+            var sign: f64 = 1;
+            if (atTag(toks, i, .minus) or atTag(toks, i, .plus)) {
+                if (toks[i].tag == .minus) sign = -1;
+                i += 1;
+            }
+            if (i >= toks.len or toks[i].tag != .number)
+                return diags.fail(error.ParseError, toks[i -| 1].line, "PROC FORMAT: an INVALUE entry of the informat {s} requires a number, a missing value, _SAME_ or _ERROR_ after '='", .{fname});
+            res.num = sign * (std.fmt.parseFloat(f64, toks[i].text) catch
+                return diags.fail(error.ParseError, toks[i].line, "PROC FORMAT: INVALUE value '{s}' is not a number", .{toks[i].text}));
+            i += 1;
+        }
+        for (entries.items[group_start..]) |*g| {
+            g.res = res.res;
+            g.num = res.num;
+            g.str = res.str;
+        }
+        group_start = entries.items.len;
+    }
+    if (group_start != entries.items.len)
+        return diags.fail(error.ParseError, def_line, "PROC FORMAT: INVALUE entry for {s}{s} requires =value", .{ dollar, fname });
+    if (atTag(toks, i, .semicolon)) i += 1;
+    // SAS's range check, as for VALUE: a repeated key and overlapping ranges
+    // are errors (FUZZ= plays no part).
+    for (entries.items, 0..) |x, xi| for (entries.items[xi + 1 ..]) |y| {
+        if (x.is_other or y.is_other) {
+            if (x.is_other and y.is_other)
+                return diags.fail(error.ParseError, def_line, "PROC FORMAT: for informat {s}{s}, this range is repeated, or values overlap: **OTHER**-**OTHER**", .{ dollar, fname });
+            continue;
+        }
+        if (x.is_str != y.is_str) continue;
+        if (x.is_str) {
+            const xl = std.mem.trimEnd(u8, x.skey, " ");
+            const xh = std.mem.trimEnd(u8, x.skey_hi orelse x.skey, " ");
+            const yl = std.mem.trimEnd(u8, y.skey, " ");
+            const yh = std.mem.trimEnd(u8, y.skey_hi orelse y.skey, " ");
+            if (std.mem.eql(u8, xl, yl) and std.mem.eql(u8, xh, yh))
+                return diags.fail(error.ParseError, def_line, "PROC FORMAT: for informat {s}{s}, this range is repeated, or values overlap: {s}-{s}", .{ dollar, fname, xl, xh });
+            if (std.mem.order(u8, xl, yh) == .lt and std.mem.order(u8, yl, xh) == .lt)
+                return diags.fail(error.ParseError, def_line, "PROC FORMAT: these two ranges of informat {s}{s} overlap: {s}-{s} and {s}-{s}", .{ dollar, fname, xl, xh, yl, yh });
+            continue;
+        }
+        const xm = std.math.isNan(x.lo);
+        if (xm != std.math.isNan(y.lo)) continue;
+        const xlo: f64 = if (xm) @floatFromInt(Value.missingRank(x.lo)) else x.lo;
+        const xhi: f64 = if (xm) @floatFromInt(Value.missingRank(x.hi)) else x.hi;
+        const ylo: f64 = if (xm) @floatFromInt(Value.missingRank(y.lo)) else y.lo;
+        const yhi: f64 = if (xm) @floatFromInt(Value.missingRank(y.hi)) else y.hi;
+        if (xlo == ylo and xhi == yhi)
+            return diags.fail(error.ParseError, def_line, "PROC FORMAT: for informat {s}, this range is repeated, or values overlap: {s}-{s}", .{ fname, try rangeEnd(diags.arena, x.lo), try rangeEnd(diags.arena, x.hi) });
+        if (xlo < yhi and ylo < xhi)
+            return diags.fail(error.ParseError, def_line, "PROC FORMAT: these two ranges of informat {s} overlap: {s}-{s} and {s}-{s}", .{ fname, try rangeEnd(diags.arena, x.lo), try rangeEnd(diags.arena, x.hi), try rangeEnd(diags.arena, y.lo), try rangeEnd(diags.arena, y.hi) });
+    };
+    if (ui.default_w == 0) ui.default_w = if (numeric_key) 12 else longest;
+    ui.entries = try entries.toOwnedSlice(arena);
+    try out.append(arena, ui);
+    ip.* = i;
+}
+
+/// A numeric INVALUE/VALUE key at `i.*`: a number or `lo-hi` range
+/// (parseNumRange), or a numeric missing — `.`, `.A`, `._` — and a missing
+/// RANGE (`.-.Z`, `._-<.B`). Both ends of a range are missing or neither is:
+/// real SAS 9.4 M9 rejects `low-.` and `.A-high` with "Cannot mix missing and
+/// nonmissing values in the same range".
+fn parseNumOrMissingRange(diags: *diag.Diagnostics, toks: []const Token, i: *usize, e: *format.UserFmtEntry) diag.Error!void {
+    if (!atTag(toks, i.*, .dot)) {
+        const at = i.*;
+        parseNumRange(toks, i, e);
+        // parseNumRange reads a `.` high end as 0: catch `low-.` here.
+        var k = at;
+        while (k < i.*) : (k += 1) if (toks[k].tag == .dot)
+            return diags.fail(error.ParseError, toks[k].line, "PROC FORMAT: cannot mix missing and nonmissing values in the same range", .{});
+        if (atTag(toks, i.*, .dot) and i.* > 0 and (toks[i.* - 1].tag == .minus or toks[i.* - 1].tag == .lt))
+            return diags.fail(error.ParseError, toks[i.*].line, "PROC FORMAT: cannot mix missing and nonmissing values in the same range", .{});
+        return;
+    }
+    e.lo = missingKey(toks, i);
+    e.hi = e.lo;
+    if (atTag(toks, i.*, .lt) and atTag(toks, i.* + 1, .minus)) {
+        e.lo_excl = true;
+        i.* += 1;
+    }
+    if (atTag(toks, i.*, .minus)) {
+        i.* += 1;
+        if (atTag(toks, i.*, .lt)) {
+            e.hi_excl = true;
+            i.* += 1;
+        }
+        if (!atTag(toks, i.*, .dot))
+            return diags.fail(error.ParseError, toks[i.* -| 1].line, "PROC FORMAT: cannot mix missing and nonmissing values in the same range", .{});
+        e.hi = missingKey(toks, i);
+        if (Value.missingRank(e.hi) < Value.missingRank(e.lo))
+            return diags.fail(error.ParseError, toks[i.* -| 1].line, "PROC FORMAT: the start of a missing-value range is greater than its end", .{});
+    }
+}
+
+/// The numeric missing at `i.*` (a `.dot` token): the lexer carries the
+/// letter of `.A`/`._` as the token's text when a value is expected there;
+/// after a `-` or `<` it leaves the letter as the next name token.
+fn missingKey(toks: []const Token, i: *usize) f64 {
+    const dot = toks[i.*];
+    i.* += 1;
+    if (dot.text.len == 1) return Value.specialMissing(dot.text[0]).num;
+    if (i.* < toks.len and toks[i.*].tag == .name and toks[i.*].text.len == 1 and toks[i.*].line == dot.line and
+        toks[i.*].col == dot.col + 1 and (std.ascii.isAlphabetic(toks[i.*].text[0]) or toks[i.*].text[0] == '_'))
+    {
+        const letter = toks[i.*].text[0];
+        i.* += 1;
+        return Value.specialMissing(letter).num;
+    }
+    return Value.missing.num;
 }
 
 /// `FUZZ=<number>` inside a VALUE/PICTURE `( … )` option group, `i` on the
@@ -14251,15 +14520,49 @@ test "PROC FORMAT fail-loud: INVALUE / unknown statement / (multilabel) / overla
     format.clearUserFormats();
     defer format.clearUserFormats();
 
-    // INVALUE — custom informats are a loud GAP at the definition site, not a
-    // silent drop that fails only at the later INPUT (BUG-fmtinvalue).
+    // INVALUE defines an informat (GAP-missingmore); what it does not take
+    // stays loud, with SAS 9.4's wording where SAS itself refuses.
     {
         var diags = diag.Diagnostics.init(a);
         var lib = Library.init(a);
-        const toks = try lex.tokenize(a, "proc format; invalue mynum 'one'=1; run;", &diags);
-        try t.expectError(error.ParseError, runFormat(.{ .arena = a, .lib = &lib, .diags = &diags }, toks));
-        try t.expect(diags.hasErrors());
-        try t.expect(std.mem.indexOf(u8, try diags.render(), "invalue") != null);
+        const toks = try lex.tokenize(a, "proc format; invalue mynum (upcase) 'ONE'=1 2-high=_same_ .A-.Z=. other=_error_; invalue $c 'a','b'='x'; run;", &diags);
+        try runFormat(.{ .arena = a, .lib = &lib, .diags = &diags }, toks);
+        try t.expect(!diags.hasErrors());
+        const ui = format.userInformatOf("mynum.").?;
+        try t.expect(ui.upcase and ui.entries.len == 4);
+        try t.expectEqual(@as(usize, 12), ui.default_w); // a numeric key → 12
+        try t.expectEqual(@as(usize, 2), format.userInformatOf("$c.").?.entries.len);
+        try t.expectEqual(@as(f64, 1), (try format.readUserInformat(a, ui, "one", 0)).value.num);
+        try t.expect((try format.readUserInformat(a, ui, ".B", 0)).value.isMissing());
+        try t.expect((try format.readUserInformat(a, ui, "1", 0)).invalid);
+        format.clearUserFormats();
+    }
+    inline for (.{
+        .{ "invalue best 'a'=1;", "same name as an Institute-supplied informat" },
+        .{ "invalue $char 'a'='b';", "same name as an Institute-supplied informat" },
+        .{ "invalue qa 'a'='1';", "The quoted string '1' is not acceptable" },
+        .{ "invalue dup 'a'=1 'a'=2;", "this range is repeated, or values overlap: a-a" },
+        .{ "invalue ovl 1-5=1 3-8=2;", "these two ranges of informat ovl overlap: 1-5 and 3-8" },
+        .{ "invalue mx low-.=1;", "cannot mix missing and nonmissing values" },
+        .{ "invalue ul 'a'=xyz;", "requires a number, a missing value, _SAME_ or _ERROR_" },
+        .{ "invalue mm (min=2) 'a'=1;", "INVALUE option (min=) is not supported" },
+        .{ "invalue nest 'a'=[date9.];", "[informat] result is not supported" },
+        .{ "invalue tw 'a'=1; run; proc format cntlout=c;", "CNTLOUT= cannot write INVALUE informats" },
+    }) |case| {
+        var diags = diag.Diagnostics.init(a);
+        var lib = Library.init(a);
+        format.clearUserFormats();
+        var rest: []const u8 = "proc format; " ++ case[0] ++ " run;";
+        var failed = false;
+        while (std.mem.indexOf(u8, rest, "run;")) |at| { // one step at a time
+            const toks = try lex.tokenize(a, rest[0 .. at + 4], &diags);
+            runFormat(.{ .arena = a, .lib = &lib, .diags = &diags }, toks) catch {
+                failed = true;
+            };
+            rest = rest[at + 4 ..];
+        }
+        try t.expect(failed and diags.hasErrors());
+        try t.expect(std.ascii.indexOfIgnoreCase(try diags.render(), case[1]) != null);
     }
     // Any other unrecognized statement — same loud else.
     {
@@ -21025,7 +21328,7 @@ test "D-009: a recognized-but-unsupported PROC construct exits 2, a typo stays 1
     {
         diag.resetGap();
         var d = diag.Diagnostics.init(a);
-        const toks = try lex.tokenize(a, "proc format; invalue mynum 'one'=1; run;", &d);
+        const toks = try lex.tokenize(a, "proc format; invalue mynum (max=4) 'one'=1; run;", &d);
         try t.expectError(error.ParseError, runFormat(.{ .arena = a, .lib = &lib, .diags = &d }, toks));
         try t.expectEqual(@as(u8, 2), diag.exitCode(diag.gapHit(), d.hasErrors()));
     }

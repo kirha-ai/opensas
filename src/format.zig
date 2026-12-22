@@ -150,7 +150,216 @@ pub fn clearUserFormats() void {
     if (idx_arena) |*a| a.deinit();
     idx_arena = null;
     fmt_index = &.{};
+    user_informats = &.{};
     year_cutoff = 1940;
+}
+
+// ── User-defined informats (`proc format; invalue NAME …;`) ──────────────────
+// An INVALUE informat maps the text of a field to a value: a number for a
+// numeric informat, a character string for a `$NAME` one. proc.zig parses the
+// INVALUE statements and installs the catalog here; the INPUT function family
+// (functions.zig), the INPUT statement (io.zig) and an SQL INFORMAT= read ask
+// `userInformatOf` before the built-in informats. All rules below are real
+// SAS 9.4 M9 results (GAP-missingmore).
+
+pub const UserInfEntry = struct {
+    is_other: bool = false, // the OTHER= entry
+    is_str: bool = false, // a quoted key or 'a'-'c' range; else a numeric range
+    skey: []const u8 = "",
+    skey_hi: ?[]const u8 = null, // character RANGE high end; null → one exact key
+    lo: f64 = 0, // numeric range (NaN → a missing-value key, `.`/`.A`/`._`)
+    hi: f64 = 0,
+    lo_excl: bool = false,
+    hi_excl: bool = false,
+    res: enum { num, str, same, err } = .num, // number / 'label' / _SAME_ / _ERROR_
+    num: f64 = 0,
+    str: []const u8 = "",
+};
+
+pub const UserInformat = struct {
+    name: []const u8, // no `$`, no width (compared case-insensitively)
+    is_char: bool, // `$NAME`: the result is a character string
+    upcase: bool = false, // (UPCASE): the field is uppercased before the lookup
+    just: bool = false, // (JUST): the field is left-aligned before the lookup
+    fuzz: f64 = 0, // FUZZ= — SAS's default for an informat is 0
+    default_w: usize, // the width a width-less reference reads
+    entries: []const UserInfEntry,
+};
+
+var user_informats: []const UserInformat = &.{};
+
+pub fn setUserInformats(c: []const UserInformat) void {
+    user_informats = c;
+}
+
+pub fn userInformats() []const UserInformat {
+    return user_informats;
+}
+
+/// The INVALUE informat a spec (`iv.`, `$c5.`, `r`) names, or null. The `$`
+/// decides the kind: `iv.` and `$iv.` are two informats.
+pub fn userInformatOf(spec_text: []const u8) ?*const UserInformat {
+    return userInformatTyped(spec_text, false);
+}
+
+/// userInformatOf for an INPUT-statement item: the parser takes a leading `$`
+/// as the item's TYPE (`c $c1.` arrives as a character item with the informat
+/// text "c1."), so `is_char` names the `$` informat with or without it.
+pub fn userInformatTyped(spec_text: []const u8, is_char: bool) ?*const UserInformat {
+    if (user_informats.len == 0) return null;
+    const sp = parseSpec(spec_text);
+    if (sp.name.len == 0) return null;
+    for (user_informats) |*ui| {
+        if (ui.is_char == (sp.is_char or is_char) and eqi(ui.name, sp.name)) return ui;
+    }
+    return null;
+}
+
+/// The width an informat reference reads: its own `w`, else the DEFAULT of
+/// the INVALUE informat it names, else 0 (no width known).
+pub fn informatWidth(spec_text: []const u8, is_char: bool) usize {
+    const w = parseSpec(spec_text).w;
+    if (w > 0) return w;
+    return if (userInformatTyped(spec_text, is_char)) |ui| ui.default_w else 0;
+}
+
+/// What an INVALUE informat made of one field. `invalid` is SAS's invalid
+/// data: an `_ERROR_` result, or a `_SAME_` read of text that is no number.
+/// The caller reports it (NOTE + _ERROR_=1); `value` is then missing/blank.
+pub const UserRead = struct { value: Value, invalid: bool = false };
+
+/// Sort rank of a numeric missing for a missing RANGE: `._` < `.` < `.A` … `.Z`.
+fn missOrd(x: f64) u8 {
+    return Value.missingRank(x);
+}
+
+/// Does the numeric value `x` (missing or not) fall in the range lo..hi of a
+/// VALUE/INVALUE entry? A missing value matches only a missing key or range,
+/// by the missing sort order and never through FUZZ=.
+fn numKeyMatches(x: f64, lo: f64, hi: f64, lo_excl: bool, hi_excl: bool, fuzz: f64) bool {
+    const xm = std.math.isNan(x);
+    const km = std.math.isNan(lo) or std.math.isNan(hi);
+    if (xm != km) return false;
+    if (xm) {
+        if (!(std.math.isNan(lo) and std.math.isNan(hi))) return false;
+        const r = missOrd(x);
+        if (r < missOrd(lo) or r > missOrd(hi)) return false;
+        if (lo_excl and r == missOrd(lo)) return false;
+        if (hi_excl and r == missOrd(hi)) return false;
+        return true;
+    }
+    if (x < lo - fuzz or x > hi + fuzz) return false;
+    if (lo_excl and x == lo) return false;
+    if (hi_excl and x == hi) return false;
+    return true;
+}
+
+/// The standard numeric read `_SAME_` and a numeric range lookup use: `t` is
+/// trimmed and not blank. Null when it is not a number (SAS: invalid data).
+fn userPlainNumber(txt: []const u8, d: usize) ?f64 {
+    if (std.mem.eql(u8, txt, ".")) return Value.missing.num;
+    if (Value.parseSpecialMissing(txt)) |m| return m.num;
+    const x = pdv.sasParseFloat(txt) orelse return null;
+    if (!std.math.isFinite(x)) return null;
+    if (d > 0 and std.mem.indexOfScalar(u8, txt, '.') == null) return x / pow10f(@intCast(d));
+    return x;
+}
+
+/// Read `field` under the INVALUE informat `ui`. The caller has already cut
+/// the field to the width read (the reference's `w` or the informat's
+/// DEFAULT for INPUT() and formatted input; the whole token for list input);
+/// `d` is the reference's decimal part, used by a numeric `_SAME_`.
+///   - (JUST) left-aligns and (UPCASE) uppercases the field for the lookup;
+///     the keys are compared as written (a lowercase key never matches under
+///     UPCASE). Trailing blanks never count.
+///   - A quoted key or 'a'-'c' range compares as text. A numeric range
+///     compares the field read as a number; a blank field is the missing `.`.
+///   - No entry matches: OTHER= applies; without OTHER= the field is kept, as
+///     under `_SAME_`.
+///   - `_SAME_`: a numeric informat reads the field as a standard number
+///     (text that is no number is invalid data), a `$` informat keeps it.
+///   - `_ERROR_`: invalid data.
+pub fn readUserInformat(arena: std.mem.Allocator, ui: *const UserInformat, field: []const u8, d: usize) Error!UserRead {
+    var f = std.mem.trimEnd(u8, field, " \t");
+    if (ui.just) f = std.mem.trimStart(u8, f, " \t");
+    const key = if (ui.upcase) try std.ascii.allocUpperString(arena, f) else f;
+    const hit: ?UserInfEntry = blk: {
+        for (ui.entries) |e| {
+            if (e.is_other or !e.is_str) continue;
+            const lo = std.mem.trimEnd(u8, e.skey, " ");
+            if (e.skey_hi) |hi_raw| {
+                const hi = std.mem.trimEnd(u8, hi_raw, " ");
+                const ol = std.mem.order(u8, key, lo);
+                const oh = std.mem.order(u8, key, hi);
+                if (ol == .lt or oh == .gt) continue;
+                if (e.lo_excl and ol == .eq) continue;
+                if (e.hi_excl and oh == .eq) continue;
+                break :blk e;
+            } else if (std.mem.eql(u8, key, lo)) break :blk e;
+        }
+        if (!ui.is_char) {
+            const txt = std.mem.trim(u8, key, " \t");
+            const x: ?f64 = if (txt.len == 0) Value.missing.num else userPlainNumber(txt, d);
+            if (x) |xv| for (ui.entries) |e| {
+                if (e.is_other or e.is_str) continue;
+                if (numKeyMatches(xv, e.lo, e.hi, e.lo_excl, e.hi_excl, ui.fuzz)) break :blk e;
+            };
+        }
+        for (ui.entries) |e| if (e.is_other) break :blk e;
+        break :blk null;
+    };
+    const res = if (hit) |e| e.res else .same;
+    switch (res) {
+        .num => return .{ .value = .{ .num = hit.?.num } },
+        .str => return .{ .value = .{ .str = hit.?.str } },
+        .err => return .{ .value = if (ui.is_char) .{ .str = "" } else Value.missing, .invalid = true },
+        .same => {
+            if (ui.is_char) return .{ .value = .{ .str = f } };
+            const txt = std.mem.trim(u8, f, " \t");
+            if (txt.len == 0) return .{ .value = Value.missing };
+            if (userPlainNumber(txt, d)) |x| return .{ .value = .{ .num = x } };
+            return .{ .value = Value.missing, .invalid = true };
+        },
+    }
+}
+
+test "INVALUE informat read: keys, ranges, OTHER, _SAME_, _ERROR_ (GAP-missingmore)" {
+    var arena_state = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena_state.deinit();
+    const a = arena_state.allocator();
+    // invalue mix (upcase) 'N/A'=.N 0-100=_same_ .=0 other=_error_;
+    const mix: UserInformat = .{ .name = "mix", .is_char = false, .upcase = true, .default_w = 12, .entries = &.{
+        .{ .is_str = true, .skey = "N/A", .num = Value.specialMissing('N').num },
+        .{ .lo = 0, .hi = 100, .res = .same },
+        .{ .lo = Value.missing.num, .hi = Value.missing.num, .num = 0 },
+        .{ .is_other = true, .res = .err },
+    } };
+    try t.expectEqual(@as(u8, 'N'), Value.missingChar((try readUserInformat(a, &mix, "n/a", 0)).value.num));
+    try t.expectEqual(@as(f64, 5.5), (try readUserInformat(a, &mix, "5.5 ", 0)).value.num);
+    try t.expectEqual(@as(f64, 0), (try readUserInformat(a, &mix, "", 0)).value.num); // blank is `.`
+    const bad = try readUserInformat(a, &mix, "150", 0);
+    try t.expect(bad.invalid and bad.value.isMissing());
+    // invalue nomatch 'a'=1;  — no OTHER: the field is read as a number
+    const nm: UserInformat = .{ .name = "nomatch", .is_char = false, .default_w = 1, .entries = &.{.{ .is_str = true, .skey = "a", .num = 1 }} };
+    try t.expectEqual(@as(f64, 1), (try readUserInformat(a, &nm, "a", 0)).value.num);
+    try t.expectEqual(@as(f64, 12), (try readUserInformat(a, &nm, "12", 0)).value.num);
+    try t.expectEqual(@as(f64, 12.34), (try readUserInformat(a, &nm, "1234", 2)).value.num);
+    try t.expect((try readUserInformat(a, &nm, "b", 0)).invalid);
+    try t.expect(!(try readUserInformat(a, &nm, " ", 0)).invalid);
+    // invalue $c 'a'-<'c'='low' other=_same_;
+    const c: UserInformat = .{ .name = "c", .is_char = true, .default_w = 3, .entries = &.{
+        .{ .is_str = true, .skey = "a", .skey_hi = "c", .hi_excl = true, .res = .str, .str = "low" },
+        .{ .is_other = true, .res = .same },
+    } };
+    try t.expectEqualStrings("low", (try readUserInformat(a, &c, "b", 0)).value.str);
+    try t.expectEqualStrings("c", (try readUserInformat(a, &c, "c  ", 0)).value.str);
+    // the catalog lookup keys on name and `$`
+    setUserInformats(&.{ mix, c });
+    defer setUserInformats(&.{});
+    try t.expect(userInformatOf("MIX5.") != null);
+    try t.expect(userInformatOf("$mix.") == null);
+    try t.expectEqual(@as(usize, 3), informatWidth("c.", true));
+    try t.expectEqual(@as(usize, 7), informatWidth("$c7.", false));
 }
 
 /// BUG-fmterrorneverreset — EVERY run-scoped process-global this file owns,
