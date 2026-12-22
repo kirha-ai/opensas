@@ -4110,13 +4110,32 @@ pub const Executor = struct {
             if (j == i + 1) continue;
             var nodes: std.ArrayList(*const ast.Stmt) = .empty;
             try collectSourceNodes(self.arena, &program[i], &nodes);
-            if (nodes.items.len != 1)
-                return failGap(self.diags, "NOBS= on a statement block holding {d} SET/MERGE/UPDATE statements is not supported yet", .{nodes.items.len});
-            const n = try self.stmtNobs(nodes.items[0]);
-            for (program[i + 1 .. j]) |st| {
-                try self.pdv.set(st.assign.target, .{ .num = @floatFromInt(n) });
-                try self.dropSetControlTemp(st.assign.target);
-                mapped += 1;
+            if (nodes.items.len == 1) {
+                const n = try self.stmtNobs(nodes.items[0]);
+                for (program[i + 1 .. j]) |st| {
+                    try self.pdv.set(st.assign.target, .{ .num = @floatFromInt(n) });
+                    try self.dropSetControlTemp(st.assign.target);
+                    mapped += 1;
+                }
+            } else {
+                // GAP-pointnobsmore: several sources in one block (`if 0 then
+                // do; set x nobs=nx; set y nobs=ny; end;`, SAS 9.4: nx=3 ny=5
+                // before any read). Each SET node still carries its own
+                // `\x00nobs=v` sentinel, so the variable names its statement;
+                // an assignment no node claims stays loud.
+                for (program[i + 1 .. j]) |st| {
+                    var claimed = false;
+                    for (nodes.items) |node| if (node.* == .set) for (node.set) |nm| {
+                        if (std.mem.startsWith(u8, nm, "\x00nobs=") and eqi(nm["\x00nobs=".len..], st.assign.target)) {
+                            try self.pdv.set(st.assign.target, .{ .num = @floatFromInt(try self.stmtNobs(node)) });
+                            claimed = true; // textual order: the last statement's count stays
+                        }
+                    };
+                    if (!claimed)
+                        return failGap(self.diags, "NOBS= on a statement block holding {d} SET/MERGE/UPDATE statements is not supported yet", .{nodes.items.len});
+                    try self.dropSetControlTemp(st.assign.target);
+                    mapped += 1;
+                }
             }
             i = j - 1;
         }
