@@ -1,4 +1,5 @@
-WARNING(expanded L2): The data set comp is not sorted by the ID variables. Observations will be matched using NOTSORTED logic with the assumption that the observations correspond one-to-one.
+WARNING(expanded L2): The data set WORK.COMP is not sorted by the ID variables. Observations will be matched using NOTSORTED logic with the assumption that the observations correspond one-to-one.
+NOTE: At observation 2 the current and previous ID values are:
 S 192
 R BASE 1 id=1 v=10
 R BASE 2 id=2 v=20
