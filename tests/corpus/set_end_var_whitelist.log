@@ -1,5 +1,5 @@
 B1 OK
 B2 LAST x=2
-WARNING: The variable e2 in the DROP, KEEP, or RENAME list has never been referenced
+WARNING: The variable e2 in the DROP, KEEP, or RENAME list has never been referenced.
 B3 LAST x=2
 B4 OK
