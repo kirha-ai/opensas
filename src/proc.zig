@@ -8295,7 +8295,8 @@ fn contentsAllLib(name: []const u8) ?[]const u8 {
 /// Whether a library member `name` belongs to the library named by `prefix`
 /// ("mylib." → prefix match; "" → WORK, i.e. a one-level name or a `work.` member).
 fn memberInLib(name: []const u8, prefix: []const u8) bool {
-    if (prefix.len == 0)
+    // `work._all_` is the WORK library too (it found no member before).
+    if (prefix.len == 0 or eqi(prefix, "work."))
         return std.mem.indexOfScalar(u8, name, '.') == null or std.ascii.startsWithIgnoreCase(name, "work.");
     return std.ascii.startsWithIgnoreCase(name, prefix);
 }
@@ -8331,6 +8332,15 @@ fn printOneContents(arena: std.mem.Allocator, out: *std.ArrayList(u8), ds: *Data
             try out.appendSlice(arena, ds.columns.items[ci].name);
         }
         try out.append(arena, '\n');
+        // SAS 9.4M9 run: SHORT prints the key list alone under "SortedBy",
+        // centred over it (`   SortedBy` / blank / `DESCENDING g x`).
+        if (try sortedbyText(arena, ds)) |keys| {
+            try out.append(arena, '\n');
+            try out.appendNTimes(arena, ' ', (keys.len -| 8) / 2);
+            try out.appendSlice(arena, "SortedBy\n\n");
+            try out.appendSlice(arena, keys);
+            try out.append(arena, '\n');
+        }
         return;
     }
 
@@ -8365,6 +8375,73 @@ fn printOneContents(arena: std.mem.Allocator, out: *std.ArrayList(u8), ds: *Data
     }
     try contentsRow(arena, out, hdr, w, right);
     for (body.items) |cells| try contentsRow(arena, out, cells, w, right);
+    try contentsSortInfo(arena, out, ds);
+}
+
+/// The sort record's key list as SAS prints it: names in the data set's own
+/// case, `DESCENDING ` before a descending key (`DESCENDING g x`). Null when
+/// the member has no sort record.
+fn sortedbyText(arena: std.mem.Allocator, ds: *const Dataset) !?[]const u8 {
+    const sk = ds.sorted_by orelse return null;
+    if (sk.len == 0) return null;
+    var buf: std.ArrayList(u8) = .empty;
+    for (sk, 0..) |k, j| {
+        if (j > 0) try buf.append(arena, ' ');
+        if (k.desc) try buf.appendSlice(arena, "DESCENDING ");
+        const ci = ds.indexOf(k.name);
+        try buf.appendSlice(arena, if (ci) |c| ds.columns.items[c].name else k.name);
+    }
+    return buf.items;
+}
+
+/// The "Sort Information" table SAS prints after the variable list of a member
+/// that has a sort record (PROC SORT, PROC SQL ORDER BY); nothing for an
+/// unsorted member, and never for OUT=. SAS 9.4M9 run (Linux, UTF-8 session):
+///
+///       Sort Information
+///
+/// Sortedby       DESCENDING g x
+/// Validated      YES
+/// Character Set  ASCII
+///
+/// plus `Sort Option    NODUPKEY` / `NODUPREC`, and for SORTSEQ=LINGUISTIC the
+/// four collation rows (Collating Sequence, Locale, Strength, ICU Version Number). The title is centred over label + 2 + widest value.
+/// ponytail: Validated is always YES — every sort record we keep was made by
+/// a sort; the SORTEDBY= data set option (Validated NO) is GAP-sortedbyopt.
+/// ponytail: Character Set, Locale, Strength and ICU Version Number are the
+/// values of the reference host (ASCII, en_US, 3, 48), not read from anywhere.
+fn contentsSortInfo(arena: std.mem.Allocator, out: *std.ArrayList(u8), ds: *const Dataset) !void {
+    const keys = try sortedbyText(arena, ds) orelse return;
+    var rows: std.ArrayList([2][]const u8) = .empty;
+    try rows.append(arena, .{ "Sortedby", keys });
+    try rows.append(arena, .{ "Validated", "YES" });
+    try rows.append(arena, .{ "Character Set", "ASCII" });
+    // SAS 9.4M9 run: Sort Option sits between Collating Sequence and Locale.
+    const ling = ds.sortseq_linguistic orelse false;
+    if (ling) try rows.append(arena, .{ "Collating Sequence", "LINGUISTIC" });
+    if (ds.sorted_nodupkey) try rows.append(arena, .{ "Sort Option", "NODUPKEY" });
+    if (ds.sorted_noduprec) try rows.append(arena, .{ "Sort Option", "NODUPREC" });
+    if (ling) {
+        try rows.append(arena, .{ "Locale", "en_US" });
+        try rows.append(arena, .{ "Strength", "3" });
+        try rows.append(arena, .{ "ICU Version Number", "48" });
+    }
+    var lw: usize = 0;
+    var vw: usize = 0;
+    for (rows.items) |r| {
+        lw = @max(lw, r[0].len);
+        vw = @max(vw, r[1].len);
+    }
+    const title = "Sort Information";
+    try out.append(arena, '\n');
+    try out.appendNTimes(arena, ' ', (lw + 2 + vw -| title.len) / 2);
+    try out.appendSlice(arena, title ++ "\n\n");
+    for (rows.items) |r| {
+        try out.appendSlice(arena, r[0]);
+        try out.appendNTimes(arena, ' ', lw - r[0].len + 2);
+        try out.appendSlice(arena, r[1]);
+        try out.append(arena, '\n');
+    }
 }
 
 /// One CONTENTS table row: seven cells, 2-blank gutter, right/left per column.
