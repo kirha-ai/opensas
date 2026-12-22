@@ -22083,7 +22083,7 @@ test "GH#68 PROC COMPARE &SYSINFO: error bit on every early exit, masks on the e
         // SAS has no OUTPCT option (OUTPERCENT is the spelling).
         .{ .prog = "proc compare base=v1 compare=v2 noprint out=o outpct; run;", .sysinfo = "32768", .outcome = .raised },
         .{ .prog = "proc compare base=v1 compare=v4 noprint; id y; var x; run;", .sysinfo = "32768", .outcome = .gap },
-        .{ .prog = "proc compare base=v1 compare=v2 noprint; id z; run;", .sysinfo = "32768", .outcome = .gap },
+        .{ .prog = "proc compare base=v1 compare=v2 noprint; id z; run;", .sysinfo = "7168", .outcome = .ok }, // SAS 9.4: WARNING ID variable not in compare, pairs by observation number
         // with VAR the unrecorded character length is not needed (no bit 16).
         .{ .prog = "proc compare base=c1 compare=c2 noprint; var s n; run;", .sysinfo = "0", .outcome = .ok },
     }) |cs| {
