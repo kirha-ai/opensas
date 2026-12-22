@@ -6372,7 +6372,12 @@ pub const Executor = struct {
                         //     read happened, so an explicit OUTPUT writes the retained
                         //     values with _ERROR_=1 set (loud); suppressing it would
                         //     diverge from generic OUTPUT semantics.
-                        if (std.math.isNan(i) or i < 1 or i > @as(f64, @floatFromInt(total))) {
+                        // GAP-pointnobsmore (SAS 9.4 run): a fractional value is
+                        // truncated and a value between 0 and 1 reads obs 1
+                        // (0.5 -> 1, 1e-20 -> 1, 3.999 -> 3 of 3, 1.9999999 -> 1);
+                        // 0, a negative value (-0.0001 too) and a truncated value
+                        // past the end (4.2 of 3) are invalid.
+                        if (std.math.isNan(i) or i <= 0 or @trunc(i) > @as(f64, @floatFromInt(total))) {
                             self.ev.setError() catch {}; // _ERROR_=1; losing it to OOM doesn't soften the NOTE
                             // Single source keeps the message verbatim (it is pinned);
                             // a concatenation names the range it really addresses.
@@ -6382,7 +6387,7 @@ pub const Executor = struct {
                                 self.diags.report(.note, 0, "SET POINT= invalid observation number {d}: the {d} data sets have {d} observations", .{ i, self.set_point_dss.len, total }) catch {};
                             }
                         } else {
-                            const obs: usize = @intFromFloat(i);
+                            const obs: usize = @max(1, @as(usize, @intFromFloat(@trunc(i))));
                             // BUG-pointnoiterate: a repeat of an obs read in an EARLIER
                             // iteration ends the step like STOP (current obs not
                             // output); a re-read WITHIN one iteration (a DO loop
