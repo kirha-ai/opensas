@@ -9843,8 +9843,10 @@ fn obsNum(srcobs: ?[]const usize, r: usize) usize {
 /// BY variable of conflicting types, is an ERROR with 16384 added to the
 /// variable-level bits.
 /// KEPT FAIL-LOUD on purpose (GAP-comparemore): BY NOTSORTED or OUT= with a
-/// character variable of unrecorded length, an ID variable missing from the
-/// comparison data set. &SYSINFO resets after the next step's first
+/// character variable of unrecorded length, OUT= with an ID variable missing
+/// from the comparison data set (without OUT= such an ID is dropped with a
+/// WARNING and the rest pair by the remaining IDs or observation number; the
+/// duplicate-observation log messages are not reproduced). &SYSINFO resets after the next step's first
 /// statement (macro.zig process()); a DATA / PROC statement that follows a
 /// step without RUN reads the value from before that step, as in SAS.
 /// BASE=/COMPARE= data set options and the WHERE statement (GAP-comparedsoptions):
@@ -10198,21 +10200,32 @@ pub fn runCompare(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) dia
     // loop below.
     var id_bi: std.ArrayList(usize) = .empty;
     var id_ci: std.ArrayList(usize) = .empty;
-    const use_id = idlist.items.len > 0;
+    // An ID variable missing from the comparison data set is dropped with
+    // `WARNING: The following N ID variables are not in <compare>: x.` (SAS 9.4
+    // run): the rest of the ID list still matches observations, and with none
+    // left the data sets pair by observation number. OUT= would carry the
+    // dropped variable from the base, which is not modeled: fail loud there.
+    var id_names: std.ArrayList([]const u8) = .empty;
+    var id_missing: std.ArrayList([]const u8) = .empty;
     for (idlist.items) |idn| {
         // SAS: "ERROR: Variable NOSUCH not found."
         const bi = b.indexOf(idn) orelse return diags.fail(error.ParseError, id_line, "Variable {s} not found", .{idn});
         const ci = c.indexOf(idn) orelse {
-            // SAS warns "ID variables are not in <compare>" and carries on with
-            // a matching rule that is not modeled.
-            unsupported(try std.fmt.allocPrint(arena, "PROC COMPARE: ID variable {s} is not in the comparison data set {s}", .{ idn, c.name }));
-            return;
+            try id_missing.append(arena, idn);
+            continue;
         };
         if (b.columns.items[bi].type != c.columns.items[ci].type)
             return diags.fail(error.ParseError, id_line, "The ID variable {s} has inconsistent types in the base and comparison data sets", .{idn});
+        try id_names.append(arena, idn);
         try id_bi.append(arena, bi);
         try id_ci.append(arena, ci);
     }
+    if (id_missing.items.len > 0) {
+        try diags.warn(id_line, "The following {d} ID variables are not in {s}: {s}.", .{ id_missing.items.len, c.name, try std.mem.join(arena, " ", id_missing.items) });
+        if (out_name != null)
+            return failGap(diags, id_line, "PROC COMPARE: OUT= with an ID variable missing from the comparison data set is not supported", .{});
+    }
+    const use_id = id_bi.items.len > 0;
     // BY variables (GAP-comparemore, SAS 9.4 runs). When none of them is in
     // the comparison data set, SAS compares the whole comparison data set
     // with each base BY group (`by_whole`). Some but not all of them missing,
@@ -10263,8 +10276,6 @@ pub fn runCompare(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) dia
     if (by_whole) {
         by_ci.clearRetainingCapacity();
         try diags.note(by_line, "None of the BY variables are found in the comparison data set {s}. The whole of the comparison data set will be compared with each BY group in the base data set {s}.", .{ c.name, b.name });
-        if (b.rowCount() == 0 and c.rowCount() > 0)
-            return failGap(diags, by_line, "PROC COMPARE: an empty base data set with BY variables missing from the comparison data set is not supported", .{});
     }
     // BY … NOTSORTED: the BY groups of the two data sets must
     // match one for one, in order. Character BY variables of different lengths
@@ -10418,6 +10429,10 @@ pub fn runCompare(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) dia
             obs_comp_only += 1;
         }
     }
+
+    // Log-only warning when nothing pairs up (SAS 9.4 runs; BY groups warn nothing).
+    if (pairs.items.len == 0 and !use_by)
+        try diags.warn(0, "{s}", .{if (use_id) "No observations match on the ID variable values." else "No matching observations were found."});
 
     // compare the VAR cells within matched pairs only, recording each difference.
     var vars_unequal: usize = 0;
@@ -10667,7 +10682,7 @@ pub fn runCompare(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) dia
     for (diffs.items) |d| {
         const key = if (use_id) blk: {
             var kb: std.ArrayList(u8) = .empty;
-            for (idlist.items, id_bi.items) |nm, bi| {
+            for (id_names.items, id_bi.items) |nm, bi| {
                 if (kb.items.len > 0) try kb.append(arena, ' ');
                 try kb.appendSlice(arena, try std.fmt.allocPrint(arena, "{s}={s}", .{ nm, try cellText(arena, b.row(d.p.br)[bi]) }));
             }
