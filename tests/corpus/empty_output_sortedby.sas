@@ -38,5 +38,5 @@ options nomerror;
 %put %nosuchmac(1);
 options merror;
 filename ex "%sysfunc(pathname(work))/o.csv";
-proc export data=s outfile="%sysfunc(pathname(work))/o.csv"; run;
+proc export data=s outfile="%sysfunc(pathname(work))/o.csv" replace; run;
 data _null_; infile "%sysfunc(pathname(work))/o.csv"; input; put _infile_; run;
