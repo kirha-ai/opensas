@@ -2389,7 +2389,10 @@ fn runUpdate(arena: std.mem.Allocator, lib: *Library, diags: *diag.Diagnostics, 
     // unknown name, so without this check a typo'd SET silently no-ops
     // (BUG-sqlupdatedropcol). Mirrors validateWhereCols (BUG-sqldmlwhere).
     for (asgs) |asg| {
-        if (asg.len < 3 or asg[1].tag != .eq or asg[0].tag != .name) continue; // not `col = expr`
+        if (asg.len < 3 or asg[1].tag != .eq or asg[0].tag != .name) {
+            unsupported("PROC SQL: UPDATE SET: each assignment must be `column = expression`");
+            return;
+        }
         if (ds.indexOf(asg[0].text) == null)
             return diags.fail(error.ExecError, asg[0].line, "PROC SQL: the following columns were not found in the contributing tables: {s}", .{asg[0].text});
     }
@@ -2420,7 +2423,6 @@ fn runUpdate(arena: std.mem.Allocator, lib: *Library, diags: *diag.Diagnostics, 
         const cells = try arena.alloc(Value, ds.columns.items.len);
         @memcpy(cells, ds.row(ri));
         for (asgs, 0..) |asg, ai| {
-            if (asg.len < 3 or asg[1].tag != .eq) continue; // col = expr
             if (usels[ai]) |sm| {
                 // hash probe — same value the per-row path yields (first match /
                 // empty-group fold / missing), see buildScalarSel.
@@ -2444,8 +2446,9 @@ fn runUpdate(arena: std.mem.Allocator, lib: *Library, diags: *diag.Diagnostics, 
             // per-row value first, mirroring the WHERE path / evalSpan; `ev` is already
             // bound to this row (loadForEval above), so column refs in arms resolve.
             const rhs = try substituteCase(arena, diags, &ev, rhs0);
-            var p = pe.Parser.init(arena, try withEof(arena, rhs), diags);
-            const e = p.parseExpr() catch continue;
+            // BUG-sqlupdateskip: an unreadable RHS or an unconsumed tail used to be
+            // skipped silently (the column kept its old value); refuse loudly.
+            const e = (try parseWholeSpan(arena, diags, rhs, "UPDATE SET")) orelse return;
             if (ds.indexOf(asg[0].text)) |ci| cells[ci] = try coerceToColumn(arena, diags, asg[0].line, &ds.columns.items[ci], try ev.eval(e));
         }
         // BUG-sqlconstraints: keep the original row when the update would
