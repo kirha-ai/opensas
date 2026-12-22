@@ -709,8 +709,13 @@ pub const Evaluator = struct {
     /// Argument slots of a search function that read a variable at full width.
     fn paddedSearchArg(name: []const u8, ai: usize) bool {
         const eqi = std.ascii.eqlIgnoreCase;
-        if (eqi(name, "index") or eqi(name, "find") or eqi(name, "findw")) return ai <= 1;
-        return eqi(name, "verify");
+        // GAP-searchpadmore: INDEXC / FINDC / COUNT / COUNTC read a bare variable at
+        // full width too (`count(w,' ')` on $10 'abcd' is 6, `countc(w,'cd ')` is 8),
+        // and CAT keeps every variable argument at full width (`cat(w,'|')` is
+        // 11 bytes; CATS / CATT / CATX trim, so they are left alone).
+        if (eqi(name, "index") or eqi(name, "find") or eqi(name, "findw") or eqi(name, "indexc") or
+            eqi(name, "findc") or eqi(name, "count") or eqi(name, "countc")) return ai <= 1;
+        return eqi(name, "verify") or eqi(name, "cat");
     }
 
     /// The argument slot holding what a character search function looks for.
