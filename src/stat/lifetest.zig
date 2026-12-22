@@ -1372,13 +1372,13 @@ fn rawOrder(x: Value, y: Value) std.math.Order {
 }
 
 /// The STRATA variable cells of one censoring-summary or legend line (the
-/// header when `level` is null): unformatted numeric right-aligned in 12,
+/// header when `level` is null): unformatted numeric right-aligned in 12 (the name when longer),
 /// others left-aligned and padded to the column width; 4 spaces apart.
 fn strataCells(a: A, out: *Out, shown: []const StrataCol, level: ?usize) !void {
     for (shown, 0..) |col, n| {
         if (n > 0) try out.appendSlice(a, "    ");
         const text = if (level) |k| col.labels[k] else col.name;
-        if (col.numeric) try padRight(a, out, text, 12) else try padLeft(a, out, text, col.width);
+        if (col.numeric) try padRight(a, out, text, col.width) else try padLeft(a, out, text, col.width);
     }
 }
 
@@ -1399,7 +1399,12 @@ fn strataColumn(cx: proc.ProcCtx, s: Spec, sel: Selected, v: usize, multi: bool)
     const title = if (info.label) |l| (if (std.mem.trim(u8, l, " ").len > 0) l else info.name) else info.name;
     // ponytail: from 13 characters SAS splits the name over several header
     // lines; names up to 12 keep one line (SAS runs).
-    if (info.name.len > 12 and !formatted) return gap(cx, 0, "listing columns for variable names longer than 12 characters are not verified", .{});
+    // GAP-lifetestwide: a long name WITHOUT underscores is never split: the
+    // column simply widens to the name (SAS runs, 13 to 25 characters). One
+    // with underscores is split at them over several header lines by a width
+    // rule not pinned down yet.
+    if (info.name.len > 12 and !formatted and std.mem.indexOfScalar(u8, info.name, '_') != null)
+        return gap(cx, 0, "listing columns for variable names longer than 12 characters that contain underscores are not verified", .{});
     if (formatted and info.name.len > 16) return gap(cx, 0, "formatted STRATA columns wider than 16 characters are not verified", .{});
     if (multi and formatted and info.type != .num) return gap(cx, 0, "formatted character variables among several STRATA variables are not verified", .{});
     const labels = try a.alloc([]const u8, sel.levels.len);
@@ -1461,7 +1466,7 @@ fn strataColumn(cx: proc.ProcCtx, s: Spec, sel: Selected, v: usize, multi: bool)
     // 6-wide one: 12 and 8). A formatted numeric variable is as wide as the
     // name and levels.
     const len = info.len orelse 8;
-    var w: usize = if (numeric) 12 else @max(len, info.name.len);
+    var w: usize = if (numeric) @max(12, info.name.len) else @max(len, info.name.len); // numeric: 12 wide, or the name when longer (SAS run, 19 characters)
     var rank_w: usize = @max(8, info.name.len);
     if (info.type != .num) rank_w = @max((len + 7) / 8 * 8, info.name.len);
     if (formatted) {
