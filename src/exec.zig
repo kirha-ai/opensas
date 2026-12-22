@@ -2112,7 +2112,13 @@ pub const Executor = struct {
             // STAT-DATASET-003: INPUT defines its variables at its own position.
             .input => |items| for (items) |it| {
                 if (it.name.len == 0) continue; // pointer controls (BUG-inputptrvar)
-                _ = try self.pdv.define(it.name, it.type);
+                // `informat a $char8.; input a;` — the INFORMAT statement's `$`
+                // makes the bare item a character variable (BUG-dsdquotes).
+                var ty = it.type;
+                if (ty == .num and it.informat == null) for (self.attrs.items) |at| {
+                    if (at.fmt.len > 2 and at.fmt[0] == 1 and at.fmt[1] == '$' and eqi(at.name, it.name)) ty = .char;
+                };
+                _ = try self.pdv.define(it.name, ty);
             },
             .assign => |aa| {
                 if (eqi(aa.target, "_infile_")) try self.useInfileVar() else _ = try self.pdv.declare(aa.target, self.staticType(aa.value));
@@ -3364,6 +3370,7 @@ pub const Executor = struct {
                     // 2 rows lost the 2nd). Char tokens ignore the width (dynamic
                     // strings); numeric informats (date/comma) apply as before.
                     patched.?[idx].list_mod = true;
+                    if (a.fmt.len > 2 and a.fmt[1] == '$') patched.?[idx].type = .char; // `informat a $char8.;` (BUG-dsdquotes)
                     break;
                 }
             }

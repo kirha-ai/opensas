@@ -1123,16 +1123,17 @@ fn nextDelimField(a: std.mem.Allocator, line: []const u8, pos: *usize, d: []cons
     // blank is itself a delimiter).
     const blanks = if (std.mem.indexOfScalar(u8, d, ' ') == null) " " else "";
     const open = if (std.mem.indexOfNonePos(u8, line, start, blanks)) |q| q else line.len;
-    if (dsd and open < line.len and line[open] == '"') {
+    if (dsd and open < line.len and (line[open] == '"' or line[open] == '\'') and csvCloseQuote(line, open, d) != null) {
+        const qc = line[open];
         start = open;
         var i = start + 1;
         var esc = false; // saw a "" escape — the value needs unescaping below
         while (i < line.len) {
-            if (line[i] != '"') {
+            if (line[i] != qc) {
                 i += 1;
                 continue;
             }
-            if (i + 1 < line.len and line[i + 1] == '"') { // "" = one escaped quote
+            if (i + 1 < line.len and line[i + 1] == qc) { // "" = one escaped quote
                 esc = true;
                 i += 2;
                 continue;
@@ -1147,7 +1148,7 @@ fn nextDelimField(a: std.mem.Allocator, line: []const u8, pos: *usize, d: []cons
             while (j < field.len) {
                 buf[n] = field[j];
                 n += 1;
-                j += if (field[j] == '"') 2 else 1;
+                j += if (field[j] == qc) 2 else 1;
             }
             field = buf[0..n];
         }
@@ -1705,7 +1706,7 @@ pub fn applyLabelSidecar(a: std.mem.Allocator, ds: *Dataset, bytes: []const u8) 
     while (lines.next()) |raw| {
         const line = std.mem.trimEnd(u8, raw, "\r");
         if (line.len == 0) continue;
-        const f = try parseCsvLine(a, line, ',');
+        const f = try parseCsvLineEx(a, line, ',', false);
         if (f.items.len < 2) continue;
         if (std.mem.eql(u8, f.items[0], "*")) { // F8: dataset-level label record
             if (f.items[1].len > 0) ds.label = f.items[1];
@@ -1869,18 +1870,17 @@ pub fn readDelimited(a: std.mem.Allocator, text: []const u8, name: []const u8, d
     // just past the delimiter), matching parseCsvLine, and "" is one escaped
     // quote. An embedded break keeps its raw bytes inside the field value.
     var all: std.ArrayList([]const u8) = .empty;
-    var in_q = false;
     var field_start = true;
     var rec_start: usize = 0;
     var p: usize = 0;
     while (p < text.len) : (p += 1) {
         const c = text[p];
-        if (in_q) {
-            if (c == '"') {
-                if (p + 1 < text.len and text[p + 1] == '"') p += 1 else in_q = false;
-            }
-        } else if (c == '"' and field_start) {
-            in_q = true;
+        if (c == ' ' and field_start and delim != ' ') {
+            // blanks before a quote are not part of the field (BUG-dsdquotes)
+        } else if ((c == '"' or c == '\'') and field_start) {
+            // A quote opens a quoted field only when a proper closing quote
+            // exists; otherwise it is literal data and cannot swallow records.
+            if (csvCloseQuote(text, p, &[_]u8{delim})) |close| p = close;
             field_start = false;
         } else if (c == '\n') {
             try all.append(a, std.mem.trimEnd(u8, text[rec_start..p], "\r"));
@@ -2135,24 +2135,57 @@ fn appendCsvField(a: std.mem.Allocator, buf: *std.ArrayList(u8), s: []const u8) 
     try buf.append(a, '"');
 }
 
-/// Split one CSV line into fields, honouring `"…"` quoting (with `""` escapes).
+/// Index of the CLOSING quote of the quoted field whose opening quote is at
+/// `open` (`"` or `'`; a doubled quote is an escaped one), or null when the
+/// field is not a proper quoted value: SAS DSD accepts the closing quote only
+/// when blanks and then a delimiter / end of record follow it, so `"ab" x`
+/// and an unterminated `"ab` are plain data with the quotes kept
+/// (BUG-dsdquotes, real SAS: `"ab" x,c` -> `"ab" x`; `"un,c` -> `"un`).
+fn csvCloseQuote(text: []const u8, open: usize, d: []const u8) ?usize {
+    const blank_ok = std.mem.indexOfScalar(u8, d, ' ') == null;
+    const q = text[open];
+    var i = open + 1;
+    while (i < text.len) : (i += 1) {
+        if (text[i] != q) continue;
+        if (i + 1 < text.len and text[i + 1] == q) {
+            i += 1;
+            continue;
+        }
+        var j = i + 1;
+        while (j < text.len and text[j] == ' ' and blank_ok) j += 1;
+        if (j >= text.len or std.mem.indexOfScalar(u8, d, text[j]) != null or text[j] == '\n' or text[j] == '\r') return i;
+        return null;
+    }
+    return null;
+}
+
+/// Split one CSV line into fields, honouring `"…"` / `'…'` quoting (with
+/// doubled-quote escapes). Blanks before a field are dropped (SAS reads
+/// `  lead` as `lead`); quote handling per `csvCloseQuote`.
 fn parseCsvLine(a: std.mem.Allocator, line: []const u8, delim: u8) !std.ArrayList([]const u8) {
+    return parseCsvLineEx(a, line, delim, true);
+}
+
+fn parseCsvLineEx(a: std.mem.Allocator, line: []const u8, delim: u8, lead_trim: bool) !std.ArrayList([]const u8) {
     var fields: std.ArrayList([]const u8) = .empty;
     var i: usize = 0;
     while (true) {
         var cell: std.ArrayList(u8) = .empty;
-        if (i < line.len and line[i] == '"') {
-            i += 1;
-            while (i < line.len) : (i += 1) {
-                if (line[i] == '"') {
-                    if (i + 1 < line.len and line[i + 1] == '"') {
-                        try cell.append(a, '"');
-                        i += 1;
-                    } else {
-                        i += 1;
-                        break;
-                    }
-                } else try cell.append(a, line[i]);
+        if (lead_trim and delim != ' ') while (i < line.len and line[i] == ' ') : (i += 1) {};
+        if (i < line.len and (line[i] == '"' or line[i] == '\'')) {
+            if (csvCloseQuote(line, i, &[_]u8{delim})) |close| {
+                const q = line[i];
+                var k = i + 1;
+                while (k < close) : (k += 1) {
+                    try cell.append(a, line[k]);
+                    if (line[k] == q) k += 1;
+                }
+                i = close + 1;
+                while (i < line.len and line[i] == ' ' and delim != ' ') i += 1;
+            } else {
+                const start = i;
+                while (i < line.len and line[i] != delim) i += 1;
+                try cell.appendSlice(a, line[start..i]);
             }
         } else {
             const start = i;
