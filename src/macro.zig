@@ -4098,13 +4098,47 @@ fn handleSymdel(st: *State, src: []const u8, from: usize) Error!usize {
 /// than NOWARN, is ignored with a WARNING (the delete still happens:
 /// `%sysmacdelete o1 o2;` deletes O1 only); a name that does not start like a
 /// SAS name is the ERROR pair.
-/// ponytail: `%sysmacdelete;` with no name gets the invalid-name ERROR pair
-/// for `;` only — SAS also swallows the next statement ("Open code statement
-/// recursion detected"), which is not modelled.
+/// `%sysmacdelete;` with no name (SAS 9.4M9 run): SAS takes the `;` itself as
+/// the name and keeps reading for the end of the statement — every macro
+/// statement on the way is dropped with "Open code statement recursion
+/// detected.", and the first other text up to its `;` is swallowed as
+/// extraneous argument text (`data _null_;` loses its DATA statement). Then
+/// the invalid-name ERROR and the not-found WARNING, both for `;`.
 fn handleSysmacdelete(st: *State, src: []const u8, from: usize) Error!usize {
     var e = from;
     while (e < src.len and src[e] != ';') e += 1;
     const next = if (e < src.len) e + 1 else e;
+    if (std.mem.trim(u8, src[from..e], " \t\r\n").len == 0 and e < src.len) {
+        var k = next;
+        while (true) {
+            const w = skipWs(src, k);
+            if (w < src.len and src[w] == '%' and macroStmtAt(src, w)) {
+                try st.diags.macroErr(0, "Open code statement recursion detected.", .{});
+                k = w;
+                while (k < src.len and src[k] != ';') k += 1;
+                if (k < src.len) k += 1;
+                continue;
+            }
+            k = w;
+            break;
+        }
+        var end = k;
+        while (end < src.len and src[end] != ';') end += 1;
+        const extra = std.mem.trim(u8, try unmaskTriggers(st.a, try resolveText(st, src[k..end])), " \t\r\n");
+        if (extra.len > 0) {
+            // blanks and line ends inside the swallowed text collapse to one blank
+            var buf: std.ArrayList(u8) = .empty;
+            var it = std.mem.tokenizeAny(u8, extra, " \t\r\n");
+            while (it.next()) |tok| {
+                if (buf.items.len > 0) try buf.append(st.a, ' ');
+                try buf.appendSlice(st.a, tok);
+            }
+            try st.diags.warn(0, "Extraneous argument text on %SYSMACDELETE call ignored:  {s}", .{try upperDup(st.a, buf.items)});
+        }
+        try st.diags.macroErr(0, "Invalid macro name ;.  It should be a valid SAS identifier no longer than 32 characters.", .{});
+        try st.diags.warn(0, "Attempt to delete macro definition for ; failed.  Macro definition not found.", .{});
+        return if (end < src.len) end + 1 else end;
+    }
     const resolved = try unmaskTriggers(st.a, try resolveText(st, src[from..e]));
     const slash = std.mem.indexOfScalar(u8, resolved, '/');
     const head = std.mem.trimStart(u8, if (slash) |s| resolved[0..s] else resolved, " \t\r\n");
