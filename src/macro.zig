@@ -344,6 +344,9 @@ const State = struct {
     /// accumulation loops (PERF-macroaccum).
     vars: std.StringHashMapUnmanaged(functions.VarVal) = .empty,
     macros: std.StringHashMapUnmanaged(Macro) = .empty,
+    /// Names (as invoked) of the macros that are executing, outermost first:
+    /// %SYSMACDELETE refuses to delete one of them.
+    running: std.ArrayList([]const u8) = .empty,
     diags: *diag.Diagnostics,
     call_depth: usize = 0,
     scopes: std.ArrayList(Scope) = .empty,
@@ -1753,7 +1756,7 @@ fn macroStmtAt(src: []const u8, at: usize) bool {
     const w = src[at + 1 .. e];
     if (w.len == 0) return false;
     if (e < src.len and src[e] == ':') return true;
-    const stmts = .{ "let", "if", "do", "end", "else", "put", "local", "global", "goto", "return", "abort", "symdel", "syscall", "sysexec", "macro", "mend", "input", "window", "display", "copy", "include" };
+    const stmts = .{ "let", "if", "do", "end", "else", "put", "local", "global", "goto", "return", "abort", "symdel", "syscall", "sysexec", "macro", "mend", "input", "window", "display", "copy", "include", "sysmacdelete", "syslput", "sysrput" };
     inline for (stmts) |k| if (eqi(w, k)) return true;
     return false;
 }
@@ -2560,6 +2563,8 @@ fn handlePercent(st: *State, src: []const u8, at: usize, out: *std.ArrayList(u8)
     if (eqi(word, "symlocal")) return handleSymExist(st, src, j, out, .local);
     if (eqi(word, "sysmacexist")) return handleSysmacexist(st, src, j, out);
     if (eqi(word, "symdel")) return handleSymdel(st, src, j);
+    if (eqi(word, "sysmacdelete")) return handleSysmacdelete(st, src, j);
+    if (eqi(word, "syslput") or eqi(word, "sysrput") or eqi(word, "copy")) return handleNoSessionStmt(st, src, j, word);
     if (eqi(word, "unquote")) return handleUnquote(st, src, j, out);
     if (eqi(word, "syscall")) return handleSyscall(st, src, j);
     if (st.getMacro(word) != null) return handleCall(st, src, j, word, out);
@@ -3422,6 +3427,8 @@ fn handleCall(st: *State, src: []const u8, from: usize, name: []const u8, out: *
     st.minoperator = prev_minop or m.minop;
     st.mindelimiter = if (m.has_mindelim) m.mindelim else prev_mindelim;
     st.macro_call_depth += 1;
+    try st.running.append(st.a, name);
+    defer _ = st.running.pop();
     // The body's text is a segment: blanks before %MEND drop, and leading
     // blanks drop until the invocation has produced something (see
     // `body_out`). Saved/restored around nested invocations.
@@ -4082,6 +4089,93 @@ fn handleSymdel(st: *State, src: []const u8, from: usize) Error!usize {
         }
     }
     return if (e < src.len) e + 1 else e; // past ';'
+}
+
+/// `%sysmacdelete name </ nowarn>;` — delete the definition of a session macro.
+/// Messages and edge cases are those of a SAS 9.4M9 run: a name that is not
+/// defined is a WARNING unless NOWARN is given; one that is executing is an
+/// ERROR and stays defined; any text after the name, or after the slash other
+/// than NOWARN, is ignored with a WARNING (the delete still happens:
+/// `%sysmacdelete o1 o2;` deletes O1 only); a name that does not start like a
+/// SAS name is the ERROR pair.
+/// ponytail: `%sysmacdelete;` with no name gets the invalid-name ERROR pair
+/// for `;` only — SAS also swallows the next statement ("Open code statement
+/// recursion detected"), which is not modelled.
+fn handleSysmacdelete(st: *State, src: []const u8, from: usize) Error!usize {
+    var e = from;
+    while (e < src.len and src[e] != ';') e += 1;
+    const next = if (e < src.len) e + 1 else e;
+    const resolved = try unmaskTriggers(st.a, try resolveText(st, src[from..e]));
+    const slash = std.mem.indexOfScalar(u8, resolved, '/');
+    const head = std.mem.trimStart(u8, if (slash) |s| resolved[0..s] else resolved, " \t\r\n");
+    const opts = if (slash) |s| resolved[s + 1 ..] else "";
+    // the name token: a SAS name, else what SAS's scanner takes as one token
+    var k: usize = 0;
+    if (head.len > 0 and isNameStart(head[0])) {
+        while (k < head.len and isNameChar(head[k])) k += 1;
+    } else if (head.len > 0 and std.ascii.isDigit(head[0])) {
+        while (k < head.len and std.ascii.isDigit(head[k])) k += 1;
+    } else if (head.len > 0) k = 1;
+    const name = head[0..k];
+    const extra = std.mem.trimEnd(u8, head[k..], " \t\r\n");
+    if (extra.len > 0) try st.diags.warn(0, "Extraneous argument text on %SYSMACDELETE call ignored: {s}", .{try upperDup(st.a, extra)});
+    var nowarn = false;
+    if (eqi(std.mem.trim(u8, opts, " \t\r\n"), "nowarn")) {
+        nowarn = true;
+    } else if (std.mem.trim(u8, opts, " \t\r\n").len > 0) {
+        try st.diags.warn(0, "Extraneous argument text on %SYSMACDELETE call ignored: {s}", .{try upperDup(st.a, std.mem.trimEnd(u8, opts, " \t\r\n"))});
+    }
+    if (name.len == 0 or !isNameStart(name[0]) or name.len > 32) {
+        const shown = if (name.len == 0) ";" else name;
+        try st.diags.macroErr(0, "Invalid macro name {s}.  It should be a valid SAS identifier no longer than 32 characters.", .{shown});
+        try st.diags.macroErr(0, "The value '{s}'n is not a valid SAS name.", .{shown});
+        return next;
+    }
+    const lname = try lowerDup(st.a, name);
+    for (st.running.items) |r| if (eqi(r, name)) {
+        try st.diags.macroErr(0, "Attempt to delete macro definition for {s} failed.  Macro is currently executing.", .{try upperDup(st.a, name)});
+        return next;
+    };
+    if (!st.macros.remove(lname) and !nowarn)
+        try st.diags.warn(0, "Attempt to delete macro definition for {s} failed.  Macro definition not found.", .{try upperDup(st.a, name)});
+    return next;
+}
+
+/// `%syslput`, `%sysrput` and `%copy` need something opensas never has: a
+/// SAS/CONNECT server session, the DMR option of such a session, and a stored
+/// compiled macro catalog (SASMSTORE=). SAS 9.4M9 without them reports the
+/// ERROR lines below and carries on with the next statement; so do we, instead
+/// of leaking the statement to the step compiler.
+/// ponytail: %COPY reports "SASMSTORE = libref is not set" even after
+/// `options sasmstore=` (accepted, without effect) — no macro can be stored
+/// (%MACRO / STORE is an error), so %COPY could only fail there too, with
+/// another text.
+fn handleNoSessionStmt(st: *State, src: []const u8, from: usize, word: []const u8) Error!usize {
+    var e = from;
+    while (e < src.len and src[e] != ';') e += 1;
+    const next = if (e < src.len) e + 1 else e;
+    const text = try resolveText(st, src[from..e]);
+    if (eqi(word, "sysrput")) {
+        try st.diags.macroErr(0, "%SYSRPUT statement is valid only when OPTION DMR is in effect.", .{});
+    } else if (eqi(word, "syslput")) {
+        // `/ remote=server-ID` names the session; without it SAS says UNKNOWN
+        var server: []const u8 = "UNKNOWN";
+        if (std.mem.lastIndexOfScalar(u8, text, '/')) |sl| {
+            const opt = std.mem.trim(u8, text[sl + 1 ..], " \t\r\n");
+            if (opt.len > 7 and std.ascii.startsWithIgnoreCase(opt, "remote=")) {
+                const id = std.mem.trim(u8, opt[7..], " \t\r\n");
+                if (id.len > 0 and isNameStart(id[0])) server = try upperDup(st.a, id);
+            }
+        }
+        try st.diags.macroErr(0, "A link must be established by executing the SIGNON command before you can communicate with {s}.", .{server});
+    } else {
+        if (std.mem.trim(u8, text, " \t\r\n").len == 0)
+            try st.diags.macroErr(0, "Invalid or missing macro name specified in the %COPY statement, ;.", .{})
+        else
+            try st.diags.macroErr(0, "The option SASMSTORE = libref is not set.", .{});
+        try st.diags.macroErr(0, "An error occurred during the execution of the %COPY statement.", .{});
+    }
+    return next;
 }
 
 /// `%sysmacexist(name)` — "1" if a macro named `name` is defined, else "0".
