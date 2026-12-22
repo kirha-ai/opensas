@@ -510,6 +510,11 @@ file_option    = "DLM" "=" value | "DELIMITER" "=" value | "DSD"   (* opensas: h
                | "LRECL" "=" number                              (* opensas: external
                  files only — the line length PUT wraps at (default OPTIONS LRECL=, 32767; also
                  taken from FILENAME LRECL=) (put_linesize) *)
+               | ( "LINESIZE" | "LS" ) "=" integer                 (* opensas: the line
+                 length PUT wraps at for this destination, for the whole step;
+                 10..32767, above 256 the log and FILE PRINT take 256 with a
+                 WARNING; a non-integer is a loud gap (put_file_linesize,
+                 rc_file_linesize_range, rc_file_linesize_decimal) *)
                | "MOD" | "PRINT" | "FOOTNOTES" | "NOFOOTNOTES"     (* documented FILE
                  options (Statements: FILE — MOD appends to an existing file,
                  PRINT routes print-formatted output, FOOTNOTES|NOFOOTNOTES

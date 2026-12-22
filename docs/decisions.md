@@ -530,7 +530,8 @@ header or function comment), with its guard and its check.
 - D-036 **PUT WRAPS AT 132 COLUMNS WHEN NO LINESIZE IS SET** [files: src/exec.zig]
   The batch default, applied to PUT to the log and `FILE PRINT` through
   `Executor.putLineSize`. An explicit `LINESIZE=` (or `MAX`) wins; external files
-  wrap at their LRECL. Do not settle this value against SAS Studio, whose
+  wrap at their LRECL. `FILE ... LINESIZE=` replaces either for its destination,
+  for the whole step (measured; rules at `putLineSize`). Do not settle this value against SAS Studio, whose
   interactive default is shorter. A program that PUTs longer lines and wants
   them whole says `options linesize=max;`.
 

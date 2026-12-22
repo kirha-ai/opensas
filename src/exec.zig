@@ -1072,6 +1072,9 @@ pub const Executor = struct {
     file: ?ast.File = null, // the FILE statement in effect in this iteration (PUT destination)
     ext_file: ?ast.File = null, // the external file written at step end (the last one named)
     file_out: std.ArrayList(u8) = .empty, // buffered FILE output, flushed at step end
+    /// FILE LINESIZE= per destination, for the whole step (scan; the last
+    /// FILE statement naming the destination with LINESIZE= wins).
+    file_ls: std.ArrayList(FileLs) = .empty,
 
     pub fn init(arena: std.mem.Allocator, p: *Pdv, d: *diag.Diagnostics, ev: *eval.Evaluator, lib: *Library) Executor {
         p.diags = d; // wire the run's reporter so Pdv.set can NOTE char→num conversions (ISS-charnumassign)
@@ -1973,8 +1976,9 @@ pub const Executor = struct {
                     if (inf.end_var) |ev| try self.drops.append(self.arena, ev); // END= var is temporary, like SET end= (FEAT-infileend)
                     if (inf.length_var) |lv| try self.drops.append(self.arena, lv); // LENGTH= var is temporary too
                 },
-                .file => |f| if (!f.print_log) {
-                    self.ext_file = f;
+                .file => |f| {
+                    if (!f.print_log) self.ext_file = f;
+                    try self.scanFileLineSize(f);
                 },
                 .format => |items| for (items) |it| {
                     // A LABEL statement / ATTRIB label= rides the `.format` node with a
@@ -8929,6 +8933,7 @@ pub const Executor = struct {
         self.put_held = null;
         self.put_held_owes = false;
         self.put_cursor = null;
+        try self.cutExtLine(b);
         try b.append(self.arena, '\n');
     }
 
@@ -9459,9 +9464,83 @@ pub const Executor = struct {
     /// system option) say only that the system option applies and do not give
     /// the per-mode default; 132 is the user's ruling, interactive SAS differs.
     /// ponytail: 132 is a constant, not a per-run-mode table.
+    ///
+    /// FILE LINESIZE=/LS=n (SAS 9.4 M9 runs, 10 <= n <= 32767) replaces that
+    /// length for its destination, for the WHOLE step:
+    /// - it is a compile-time option: `put ...; file log ls=20;` wraps the
+    ///   first PUT at 20 too, and the next step is back at the default;
+    /// - several FILE statements naming one destination share it, the last
+    ///   LINESIZE= wins (`file f ls=20; put ..; file f ls=40; put ..; file f;
+    ///   put ..;` wraps all three at 40);
+    /// - it may exceed the LINESIZE system option (`file log ls=200` and
+    ///   `file print ls=100` under OPTIONS LINESIZE=64 write 195- and
+    ///   97-column lines);
+    /// - an external file wraps at LINESIZE= instead of its LRECL; when the
+    ///   LRECL is shorter each record is then cut to it (truncateFileOut).
     fn putLineSize(self: *Executor) ?usize {
-        if (self.put_redirect == null) if (self.file) |f| if (!f.print_log) return f.lrecl orelse io.global_lrecl;
+        const log_dest: ast.File = .{ .path = "log", .print_log = true };
+        const dest = if (self.put_redirect != null) log_dest else self.file orelse log_dest;
+        for (self.file_ls.items) |e| if (sameFileDest(e.file, dest)) if (e.ls) |ls| return ls;
+        if (!dest.print_log) return dest.lrecl orelse io.global_lrecl;
         return if (io.global_linesize == 0) 132 else io.global_linesize;
+    }
+
+    /// One destination's FILE statements in this step: the LINESIZE= in
+    /// effect, and whether they all give the same LRECL.
+    const FileLs = struct { file: ast.File, ls: ?usize = null, lrecl_differs: bool = false };
+
+    /// Step compile: fold one FILE statement into `file_ls`.
+    /// - On the log and FILE PRINT a LINESIZE= above 256 is replaced by 256
+    ///   with SAS's WARNING (SAS 9.4 M9, `file log ls=300` / `file print
+    ///   ls=300`: lines of 256). An external file takes up to 32767.
+    /// - ponytail: SAS merges the options of every FILE statement naming a
+    ///   file; opensas applies LRECL= per statement. With LINESIZE= the two
+    ///   would cut records differently, so statements that disagree on LRECL=
+    ///   stay loud (not measured).
+    fn scanFileLineSize(self: *Executor, f: ast.File) Error!void {
+        var ls = f.linesize;
+        if (f.print_log and ls != null and ls.? > 256) {
+            try self.diags.warn(0, "LINESIZE=256 overrides LINESIZE value given for FILE {s}.", .{if (eqi(f.path, "print")) "PRINT" else "LOG"});
+            ls = 256;
+        }
+        const e = for (self.file_ls.items) |*e| {
+            if (sameFileDest(e.file, f)) break e;
+        } else blk: {
+            try self.file_ls.append(self.arena, .{ .file = f });
+            break :blk &self.file_ls.items[self.file_ls.items.len - 1];
+        };
+        if (ls) |n| e.ls = n;
+        if (e.file.lrecl != f.lrecl) e.lrecl_differs = true;
+        if (e.ls != null and e.lrecl_differs) {
+            diag.markGap();
+            return self.diags.fail(error.ExecError, 0, "FILE LINESIZE= on a file whose FILE statements give different LRECL= values is not supported", .{});
+        }
+    }
+
+    /// An external file whose FILE LINESIZE= is above its LRECL: the line,
+    /// wrapped at LINESIZE=, is cut to the LRECL when it is released, with
+    /// SAS's WARNING at that point of the log. SAS 9.4 M9, a=123456,
+    /// `file f lrecl=10 ls=20;`: `put a a a;` writes `123456 123`,
+    /// `put @15 'x';` writes 10 blanks, `put 'abcdefghijkl' @; put 'mn';`
+    /// writes `abcdefghij`; a FILENAME LRECL= cuts the same way.
+    fn cutExtLine(self: *Executor, buf: *std.ArrayList(u8)) Error!void {
+        if (buf != &self.file_out) return;
+        const f = self.ext_file orelse return;
+        const ls = for (self.file_ls.items) |e| {
+            if (sameFileDest(e.file, f)) break e.ls orelse return;
+        } else return;
+        const lrecl = f.lrecl orelse io.global_lrecl;
+        if (ls <= lrecl) return;
+        const start = if (std.mem.lastIndexOfScalar(u8, buf.items, '\n')) |nl| nl + 1 else 0;
+        if (buf.items.len - start <= lrecl) return;
+        buf.shrinkRetainingCapacity(start + lrecl);
+        try self.diags.warn(0, "Truncated record.", .{});
+    }
+
+    /// Two FILE statements name the same destination.
+    fn sameFileDest(a: ast.File, b: ast.File) bool {
+        if (a.print_log != b.print_log) return false;
+        return if (a.print_log) eqi(a.path, b.path) else std.mem.eql(u8, a.path, b.path);
     }
 
     /// Place one item at the PUT pointer. For list, formatted, named, literal
@@ -9528,6 +9607,7 @@ pub const Executor = struct {
 
     fn putNewline(self: *Executor) Error!void {
         self.put_cursor = null;
+        try self.cutExtLine(self.putBuf());
         try self.putBuf().append(self.arena, '\n');
     }
 

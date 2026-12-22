@@ -881,8 +881,9 @@ pub const Parser = struct {
         return .{ .infile = inf };
     }
 
-    /// `file "path" [DLM=|DELIMITER= "x"] [DSD];` — external text output for
-    /// `put`. Mirrors parseInfile's option shape; an unknown option fails loud.
+    /// `file "path" [DLM=|DELIMITER= "x"] [DSD] [LRECL=n] [LINESIZE=|LS=n];` —
+    /// external text output for `put`. Mirrors parseInfile's option shape; an
+    /// unknown option fails loud.
     fn parseFile(self: *Parser) Error!ast.Stmt {
         _ = self.p.advance(); // file
         // GAP-fileprint: unquoted PRINT/LOG fileref keywords (atKw matches a
@@ -915,6 +916,20 @@ pub const Parser = struct {
                 const v = std.fmt.parseInt(usize, n.text, 10) catch 0;
                 if (v == 0) return self.p.diags.fail(error.ParseError, n.line, "FILE LRECL= expects a positive integer", .{});
                 f.lrecl = v;
+            } else if (self.atKw("linesize") or self.atKw("ls")) {
+                // LINESIZE=/LS=n (BUG-datefnshift): the line length PUT wraps
+                // at for this destination. An integer literal only.
+                const kw = self.p.advance();
+                _ = try self.p.expect(.eq, "'=' after FILE LINESIZE");
+                const n = try self.p.expect(.number, "a length after FILE LINESIZE=");
+                // SAS 9.4 takes `ls=20.5` without a message; what length it
+                // then uses is not measured, so a non-integer stays loud.
+                f.linesize = std.fmt.parseInt(usize, n.text, 10) catch
+                    return failGap(self.p.diags, kw.line, "FILE LINESIZE={s}: only an integer is supported", .{n.text});
+                // SAS 9.4: "ERROR 7-322: 10 <= LS <= 32767." for 0, 1, 5 and 9 on
+                // the log, FILE PRINT and an external file; the step does not run.
+                if (f.linesize.? < 10 or f.linesize.? > 32767)
+                    return self.p.diags.fail(error.ParseError, n.line, "FILE LINESIZE={s}: 10 <= LS <= 32767", .{n.text});
             } else {
                 // House rule: an unrecognized FILE option must FAIL LOUD, never a
                 // silent no-op — a swallowed DLM=/DSD silently misformats the

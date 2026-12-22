@@ -268,6 +268,9 @@ pub const File = struct {
     notitles: bool = false,
     /// LRECL= of an external file, from FILE or its FILENAME: PUT wraps there.
     lrecl: ?usize = null,
+    /// LINESIZE=/LS=n: the line length PUT wraps at for this destination,
+    /// for the whole step (BUG-datefnshift; rules at Executor.putLineSize).
+    linesize: ?usize = null,
 };
 
 /// One argument to a hash method: `key: 1` (named) or `"k"` (positional, name null).
