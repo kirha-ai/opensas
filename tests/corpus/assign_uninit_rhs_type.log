@@ -1,4 +1,8 @@
+NOTE: Variable zz is uninitialized.
+NOTE: Variable qq is uninitialized.
 x="" zz=""
 n=.
+NOTE: Numeric values have been converted to character values at the places given by: (Line):(Column).
 x="       ."
+NOTE: Numeric values have been converted to character values at the places given by: (Line):(Column).
 x="       A"
