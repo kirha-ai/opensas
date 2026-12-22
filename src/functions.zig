@@ -6874,11 +6874,11 @@ test "string: upcase/lowcase/trim/strip/left/length/substr/index" {
     try t.expectEqualStrings("alpha", (try dispatch(&e, "scan", &.{ strV("alpha beta gamma"), numV(1) })).str);
     try t.expectEqualStrings("beta", (try dispatch(&e, "scan", &.{ strV("alpha beta gamma"), numV(2) })).str);
     try t.expectEqualStrings("gamma", (try dispatch(&e, "scan", &.{ strV("alpha beta gamma"), numV(-1) })).str);
-    try t.expectEqualStrings("", (try dispatch(&e, "scan", &.{ strV("alpha beta"), numV(9) })).str); // out of range
+    try t.expectEqualStrings(" ", (try dispatch(&e, "scan", &.{ strV("alpha beta"), numV(9) })).str); // out of range: one blank (SAS 9.4, GAP-findwrest)
     try t.expectEqualStrings("b", (try dispatch(&e, "scan", &.{ strV("a,,b"), numV(2), strV(",") })).str); // collapse
     // BUG-scandelim: one shared ASCII default set — '>' and TAB are NOT delimiters
-    try t.expectEqualStrings("", (try dispatch(&e, "scan", &.{ strV("x>y"), numV(2) })).str);
-    try t.expectEqualStrings("", (try dispatch(&e, "scan", &.{ strV("a\tb"), numV(2) })).str);
+    try t.expectEqualStrings(" ", (try dispatch(&e, "scan", &.{ strV("x>y"), numV(2) })).str);
+    try t.expectEqualStrings(" ", (try dispatch(&e, "scan", &.{ strV("a\tb"), numV(2) })).str);
     // BUG-scanmodifiers: `d` adds the digit class, `k` keeps only the listed chars
     try t.expectEqualStrings("cd", (try dispatch(&e, "scan", &.{ strV("ab12cd"), numV(2), strV(" "), strV("d") })).str);
     try t.expectEqualStrings("2", (try dispatch(&e, "scan", &.{ strV("a1b2c3"), numV(2), strV("123"), strV("k") })).str);
