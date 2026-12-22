@@ -2539,7 +2539,9 @@ fn evalConst(arena: std.mem.Allocator, diags: *diag.Diagnostics, toks: []const T
     var pdv = Pdv.init(arena);
     var ev: eval.Evaluator = .{ .arena = arena, .pdv = &pdv, .diags = diags, .call_fn = &sqlDispatch, .strict_concat = true };
     var p = pe.Parser.init(arena, try withEof(arena, toks), diags);
-    const e = p.parseExpr() catch return Value.missing;
+    const e = p.parseExpr() catch return Value.missing; // the parser already reported its ERROR into diags
+    // An unread tail (`values (1 2)`) used to be dropped, storing the first operand only.
+    if (p.peek().tag != .eof) return diags.fail(error.ParseError, p.peek().line, "PROC SQL: unexpected `{s}` after the expression", .{p.peek().text});
     return ev.eval(e);
 }
 
@@ -2938,6 +2940,15 @@ fn parseItem(arena: std.mem.Allocator, toks: []const Token, start: usize) !struc
         } else if (depth == 0 and (tk.tag == .comma or tkKw(tk, "from") or tkKw(tk, "as") or tkKw(tk, "into") or isColModAt(toks, i))) break;
     }
     const span = toks[start..i];
+    // A select item has no implicit alias: `x*2 y` / `x z` is ERROR 22-322 in SAS 9.4
+    // (an alias needs AS). It used to evaluate `x*2` and drop `y`, naming the column _COL1.
+    if (span.len >= 2) {
+        const last = span[span.len - 1];
+        const prev = span[span.len - 2];
+        if (last.tag == .name and endsOperand(prev) and !isLeftStop(last.text) and !isPostOperandKw(last.text) and
+            !tkKw(last, "null") and !tkKw(last, "missing") and !tkKw(last, "distinct") and !tkKw(prev, "case"))
+            return intoSyntax(last, "PROC SQL: a select item needs AS before its alias (SAS 9.4: ERROR 22-322)");
+    }
 
     var item = Item{};
     if (atKw(toks, i, "as")) { // optional `as alias`
@@ -6529,7 +6540,8 @@ fn armTypeBit(ev: *eval.Evaluator, toks: []const Token) u2 {
 fn evalSpan(arena: std.mem.Allocator, diags: *diag.Diagnostics, ev: *eval.Evaluator, toks: []const Token) diag.Error!Value {
     const resolved = try substituteCase(arena, diags, ev, toks);
     var p = pe.Parser.init(arena, try withEof(arena, resolved), diags);
-    const expr = p.parseExpr() catch return Value.missing;
+    const expr = p.parseExpr() catch return Value.missing; // the parser already reported its ERROR into diags
+    if (p.peek().tag != .eof) return diags.fail(error.ParseError, p.peek().line, "PROC SQL: unexpected `{s}` after the expression", .{p.peek().text});
     return ev.eval(expr);
 }
 
@@ -11228,7 +11240,7 @@ test "UPDATE SET bad col / SELECT bad col fail loud; DROP TABLE/VIEW implemented
     try t.expect(!d5.hasErrors());
     var named5 = false;
     for (d5.list.items) |m|
-        if (m.severity == .warning and std.mem.indexOf(u8, m.message, "does not exist") != null and std.mem.indexOf(u8, m.message, "nonesuch") != null) {
+        if (m.severity == .warning and std.mem.indexOf(u8, m.message, "does not exist") != null and std.mem.indexOf(u8, m.message, "NONESUCH") != null) {
             named5 = true;
         };
     try t.expect(named5);
