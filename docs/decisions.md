@@ -535,9 +535,8 @@ header or function comment), with its guard and its check.
   them whole says `options linesize=max;`.
 
 - D-037 **STDOUT IS THE LISTING, STDERR IS THE LOG** (GH#79) [files: src/diag.zig,
-  src/exec.zig, src/main.zig, tests/corpus_runner.zig] The split SAS makes with
-  `-stdio`. `PUT` to the default destination, `FILE LOG` and `PUTLOG` are log
-  text and go to stderr in step with NOTEs and messages; `FILE PRINT` and PROC
-  output are the listing on stdout. `FILE` is executable: every iteration starts
-  at the log. A corpus fixture checks the listing in `<name>.txt` and the log in
-  `<name>.log` (checked only when that file exists).
+  src/exec.zig, src/main.zig, tests/corpus_runner.zig] `PUT`, `FILE LOG` and
+  `PUTLOG` go to the log (stderr); `FILE PRINT` and PROC output go to the listing
+  (stdout). A corpus fixture's `<name>.txt` is checked
+  against stdout (absent means stdout must be empty) and `<name>.log` against
+  stderr (absent means stderr is not checked).
