@@ -1364,6 +1364,17 @@ pub const Executor = struct {
         // drops/keeps/retained are complete here (scan, extractSetOptions,
         // expandSpecialVarLists, collectExtraSets, buildDriver and the read-flag
         // registration above all ran) — hash them.
+        // BUG-pointnobsinit: SAS initialises the POINT= variable to 0 (not missing):
+        // `set x point=p nobs=n; put p=;` shows p=0 (and the read is the invalid
+        // obs 0), and it is retained across iterations (verified on SAS). A user
+        // assignment before the SET simply overwrites it.
+        if (self.set_point_var) |pv| {
+            try self.retained.append(self.arena, pv);
+            if (self.pdv.indexOf(pv) == null) _ = try self.pdv.define(pv, .num);
+            if (self.pdv.get(pv)) |cur| if (cur == .num)
+                try self.pdv.set(pv, .{ .num = 0 });
+        }
+
         try self.freezeNameLists();
         // nobs= must be known BEFORE the step's loops run (BUG-setpoint-doloop) —
         // set it to the source row count up front, not at first read.
@@ -1382,6 +1393,12 @@ pub const Executor = struct {
                 };
             }
             try self.pdv.set(nv, .{ .num = @floatFromInt(n) });
+            // BUG-pointnobsinit: the desugared `nv = _setobs_` assignment runs every
+            // iteration; with the read never executed (`if 0 then set x nobs=n
+            // point=p;`, or an invalid POINT= value) `_setobs_` was still missing and
+            // overwrote the compile-time count. SAS sets NOBS= at compile time.
+            _ = try self.pdv.define("_setobs_", .num);
+            try self.pdv.set("_setobs_", .{ .num = @floatFromInt(n) });
         }
 
         // Per-iteration scratch (BUG-datastepoom): eval temporaries (every
