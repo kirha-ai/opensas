@@ -1,8 +1,8 @@
 # corpus assertions
-row GROUPED g=A _NAME_=v pX=30 pY=50
-row GROUPED g=B _NAME_=v pX=70 pY=.
-row GROUPED g=C _NAME_=v pX=. pY=.
-row PLAIN _NAME_=v pX=70
+log-row GROUPED g=A _NAME_=v pX=30 pY=50
+log-row GROUPED g=B _NAME_=v pX=70 pY=.
+log-row GROUPED g=C _NAME_=v pX=. pY=.
+log-row PLAIN _NAME_=v pX=70
 stderr-count 1 GROUPED_STATUS=4
 stderr-count 1 PLAIN_STATUS=4
 stderr-count 3 The ID value "pX" occurs twice in the same BY group.

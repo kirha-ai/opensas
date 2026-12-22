@@ -1,30 +1,30 @@
 # corpus assertions
-row SCAN n=1 p=1 l=2 _ERROR_=0
-row SCANQ n=1 p=1 l=2 _ERROR_=0
-row SCAN n=-1 p=4 l=2 _ERROR_=0
-row SCANQ n=-1 p=4 l=2 _ERROR_=0
-row SCAN n=3 p=0 l=0 _ERROR_=0
-row SCANQ n=3 p=0 l=0 _ERROR_=0
-row SCAN n=0 p=. l=. _ERROR_=1
-row SCANQ n=0 p=0 l=0 _ERROR_=0
-row SCAN n=. p=. l=. _ERROR_=1
-row SCANQ n=. p=. l=. _ERROR_=1
-row SCAN n=1.9 p=. l=. _ERROR_=1
-row SCANQ n=1.9 p=. l=. _ERROR_=1
-row SCAN n=-0.5 p=. l=. _ERROR_=1
-row SCANQ n=-0.5 p=. l=. _ERROR_=1
-row SCAN n=-2147483648 p=0 l=0 _ERROR_=0
-row SCANQ n=-2147483648 p=0 l=0 _ERROR_=0
-row SCAN n=2147483647 p=0 l=0 _ERROR_=0
-row SCANQ n=2147483647 p=0 l=0 _ERROR_=0
-row SCAN n=-2147483649 p=. l=. _ERROR_=1
-row SCANQ n=-2147483649 p=. l=. _ERROR_=1
-row SCAN n=2147483648 p=. l=. _ERROR_=1
-row SCANQ n=2147483648 p=. l=. _ERROR_=1
-row SCAN n=2 p=4 l=2 _ERROR_=0
-row SCANQ n=2 p=4 l=2 _ERROR_=0
-row LAG _N_=3 p=3 l=6 q=3 m=6
-row LAG _N_=5 p=3 l=6 q=3 m=6
+log-row SCAN n=1 p=1 l=2 _ERROR_=0
+log-row SCANQ n=1 p=1 l=2 _ERROR_=0
+log-row SCAN n=-1 p=4 l=2 _ERROR_=0
+log-row SCANQ n=-1 p=4 l=2 _ERROR_=0
+log-row SCAN n=3 p=0 l=0 _ERROR_=0
+log-row SCANQ n=3 p=0 l=0 _ERROR_=0
+log-row SCAN n=0 p=. l=. _ERROR_=1
+log-row SCANQ n=0 p=0 l=0 _ERROR_=0
+log-row SCAN n=. p=. l=. _ERROR_=1
+log-row SCANQ n=. p=. l=. _ERROR_=1
+log-row SCAN n=1.9 p=. l=. _ERROR_=1
+log-row SCANQ n=1.9 p=. l=. _ERROR_=1
+log-row SCAN n=-0.5 p=. l=. _ERROR_=1
+log-row SCANQ n=-0.5 p=. l=. _ERROR_=1
+log-row SCAN n=-2147483648 p=0 l=0 _ERROR_=0
+log-row SCANQ n=-2147483648 p=0 l=0 _ERROR_=0
+log-row SCAN n=2147483647 p=0 l=0 _ERROR_=0
+log-row SCANQ n=2147483647 p=0 l=0 _ERROR_=0
+log-row SCAN n=-2147483649 p=. l=. _ERROR_=1
+log-row SCANQ n=-2147483649 p=. l=. _ERROR_=1
+log-row SCAN n=2147483648 p=. l=. _ERROR_=1
+log-row SCANQ n=2147483648 p=. l=. _ERROR_=1
+log-row SCAN n=2 p=4 l=2 _ERROR_=0
+log-row SCANQ n=2 p=4 l=2 _ERROR_=0
+log-row LAG _N_=3 p=3 l=6 q=3 m=6
+log-row LAG _N_=5 p=3 l=6 q=3 m=6
 stderr-count 6 Argument 2 to function SCAN is invalid.
 stderr-count 4 Argument 2 to function SCANQ is invalid.
 stderr-count 2 Invalid argument to function SCAN.
