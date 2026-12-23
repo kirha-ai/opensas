@@ -540,3 +540,12 @@ header or function comment), with its guard and its check.
   (stdout). A corpus fixture's `<name>.txt` is checked
   against stdout (absent means stdout must be empty) and `<name>.log` against
   stderr (absent means stderr is not checked).
+- D-038 **PROC EXPORT (DBMS=CSV) DROPS THE LEADING AND TRAILING BLANKS OF A CHAR
+  VALUE** (2026-12-24, GH#112) [files: src/io.zig]. Live SAS 9.4 exports
+  `'  ab'` as `ab`, `' a b '` as `a b`, and a value stored with trailing blanks
+  (the result of `r = substr(r, 5)`) as its bare text, unquoted. This reverses
+  the earlier in-tree position that the export keeps padding "for round-trip
+  fidelity". Scoped per D-001 to `writeCsvExport` ONLY: the libname TARGET
+  engine's CSV still writes a char value verbatim, so its readCsv round trip
+  holds. Fixture: tests/corpus/export_csv_trim_blanks.sas; io.zig test
+  "CSV round-trip: header, quoting, char/num missing" pins both writers.
