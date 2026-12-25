@@ -243,19 +243,34 @@ fn skipOptionValue(opt_toks: []const lex.Token, i: *usize) void {
 
 /// Parse ENCRYPT=/ENCRYPTKEY= from a dataset option list. Quoted keys are
 /// case-sensitive; unquoted keys are SAS names and are uppercase-canonicalized.
-/// When `require_key` is true (output writing), ENCRYPT=AES/AES2 without a key
-/// fails and sets `blocked`.
-pub fn parseEncryptionOptions(opt_toks: []const lex.Token, diags: *diag.Diagnostics, require_key: bool) diag.Error!EncryptionOptions {
+/// Pass the output member name for DATA targets. Only inputs can supply a key
+/// without choosing an encryption algorithm.
+pub fn parseEncryptionOptions(opt_toks: []const lex.Token, diags: *diag.Diagnostics, output: ?[]const u8) diag.Error!EncryptionOptions {
     var out = EncryptionOptions{};
     errdefer out.intent.deinit();
     var encrypt_line: usize = 0;
+    var key_line: usize = 0;
+    var in_name_list = false;
     var i: usize = 0;
     while (i < opt_toks.len) {
         if (!(opt_toks[i].tag == .name and i + 1 < opt_toks.len and opt_toks[i + 1].tag == .eq)) {
+            // A bare ENCRYPTKEY may be a column in KEEP=/DROP=. Elsewhere
+            // a missing '=' must not silently turn a write into plaintext.
+            const quoted_value = i + 1 < opt_toks.len and opt_toks[i + 1].tag == .string;
+            if (output != null and (!in_name_list or quoted_value) and
+                opt_toks[i].tag == .name and isEncryptionKeyName(opt_toks[i].text))
+            {
+                out.intent.blocked = true;
+                const option = try std.ascii.allocUpperString(diags.arena, opt_toks[i].text);
+                try diags.report(.err, opt_toks[i].line, "Missing '=' for option {s}.", .{option});
+                return out;
+            }
             i += 1;
             continue;
         }
         const key = opt_toks[i].text;
+        in_name_list = (eqiTok(key, "keep") or eqiTok(key, "drop")) and
+            i + 2 < opt_toks.len and opt_toks[i + 2].tag != .lparen;
         const line = opt_toks[i].line;
         i += 2;
         if (i >= opt_toks.len) {
@@ -293,6 +308,7 @@ pub fn parseEncryptionOptions(opt_toks: []const lex.Token, diags: *diag.Diagnost
             }
         } else if (eqiTok(key, "encryptkey")) {
             out.saw_key = true;
+            key_line = line;
             if (val.tag == .string) {
                 if (!validQuotedKey(val.text)) {
                     out.intent.blocked = true;
@@ -333,12 +349,21 @@ pub fn parseEncryptionOptions(opt_toks: []const lex.Token, diags: *diag.Diagnost
         }
         skipOptionValue(opt_toks, &i);
     }
-    if (require_key and
-        (out.intent.algorithm == .aes or out.intent.algorithm == .aes2) and
-        out.intent.credential == null and !out.intent.blocked)
-    {
-        out.intent.blocked = true;
-        try diags.report(.err, encrypt_line, "ENCRYPTKEY= is required when ENCRYPT=AES or ENCRYPT=AES2.", .{});
+    if (output) |name| {
+        if (out.intent.blocked) return out;
+        if (out.saw_key and out.intent.algorithm == .none) {
+            out.intent.blocked = true;
+            const member = try std.ascii.allocUpperString(diags.arena, name);
+            const prefix: []const u8 = if (std.mem.indexOfScalar(u8, name, '.') == null) "WORK." else "";
+            if (!out.saw_encrypt) {
+                try diags.report(.err, key_line, "Missing ENCRYPT option on member {s}{s}.DATA.", .{ prefix, member });
+            } else {
+                try diags.report(.err, encrypt_line, "Invalid ENCRYPT option value on member {s}{s}.DATA when used in conjunction with the ENCRYPTKEY option.", .{ prefix, member });
+            }
+        } else if (out.intent.algorithm != .none and out.intent.credential == null) {
+            out.intent.blocked = true;
+            try diags.report(.err, encrypt_line, "ENCRYPTKEY= is required when ENCRYPT=AES or ENCRYPT=AES2.", .{});
+        }
     }
     return out;
 }
@@ -1671,6 +1696,14 @@ pub fn readFileRaw(a: std.mem.Allocator, path: []const u8) ?[]const u8 {
     return std.Io.Dir.cwd().readFileAlloc(rawIo(), path, a, .limited(1 << 31)) catch null;
 }
 
+pub fn hasIndex(a: std.mem.Allocator, dir: []const u8, member: []const u8) !bool {
+    for ([_][]const u8{ ".sas7bndx", ".SAS7BNDX" }) |ext| {
+        const path = try std.fmt.allocPrint(a, "{s}/{s}{s}", .{ dir, member, ext });
+        if (fileExistsRaw(path)) return true;
+    }
+    return false;
+}
+
 /// Whether a file exists at `path` (existence probe only, nothing is opened).
 /// For the no-`Io` leaf paths (EXIST's disk probe, BUG-existdisk).
 pub fn fileExistsRaw(path: []const u8) bool {
@@ -2508,8 +2541,20 @@ pub fn applyDatasetOptionsObs(a: std.mem.Allocator, ds: *Dataset, opt_toks: []co
 
     var i: usize = 0;
     while (i < opt_toks.len) {
-        // an option is `key = …`; anything else we skip past
+        // KEEP/DROP lists and nested expressions are consumed below. A
+        // leftover option name can indicate a missing equals sign.
+        // Do not echo its value, which may be a credential.
         if (!(opt_toks[i].tag == .name and i + 1 < opt_toks.len and opt_toks[i + 1].tag == .eq)) {
+            if (opt_toks[i].tag == .name and
+                (isEncryptionKeyName(opt_toks[i].text) or eqiTok(opt_toks[i].text, "keep") or eqiTok(opt_toks[i].text, "drop")))
+            {
+                if (input) {
+                    ds.rows = .empty;
+                    if (obs_out) |t| t.* = &.{};
+                } else ds.write_blocked = true;
+                try diags.report(.err, opt_toks[i].line, "Missing '=' for option {s}.", .{try std.ascii.allocUpperString(a, opt_toks[i].text)});
+                return;
+            }
             i += 1;
             continue;
         }
@@ -4341,7 +4386,7 @@ test "ENCRYPT=/ENCRYPTKEY= parsing, canonicalization, and fail-closed diagnostic
 
     {
         var d = diag.Diagnostics.init(a);
-        var opts = try parseEncryptionOptions(try tokenizeOptionList(a, "encrypt=aes encryptkey=\"DemoKey42\""), &d, true);
+        var opts = try parseEncryptionOptions(try tokenizeOptionList(a, "encrypt=aes encryptkey=\"DemoKey42\""), &d, "out.test");
         defer opts.intent.deinit();
         try t.expectEqual(sas7bdat.Encryption.aes, opts.intent.algorithm);
         try t.expect(opts.saw_encrypt and opts.saw_key and !opts.intent.blocked);
@@ -4352,7 +4397,7 @@ test "ENCRYPT=/ENCRYPTKEY= parsing, canonicalization, and fail-closed diagnostic
     }
     {
         var d = diag.Diagnostics.init(a);
-        var opts = try parseEncryptionOptions(try tokenizeOptionList(a, "encrypt=aes encryptkey=demokey42"), &d, true);
+        var opts = try parseEncryptionOptions(try tokenizeOptionList(a, "encrypt=aes encryptkey=demokey42"), &d, "out.test");
         defer opts.intent.deinit();
         try t.expectEqual(sas7bdat.Encryption.aes, opts.intent.algorithm);
         const cred = &opts.intent.credential.?;
@@ -4360,7 +4405,7 @@ test "ENCRYPT=/ENCRYPTKEY= parsing, canonicalization, and fail-closed diagnostic
     }
     {
         var d = diag.Diagnostics.init(a);
-        var opts = try parseEncryptionOptions(try tokenizeOptionList(a, "encryptkey=\"two words\""), &d, false);
+        var opts = try parseEncryptionOptions(try tokenizeOptionList(a, "encryptkey=\"two words\""), &d, null);
         defer opts.intent.deinit();
         try t.expectEqual(sas7bdat.Encryption.none, opts.intent.algorithm);
         try t.expect(opts.saw_key and !opts.saw_encrypt and !opts.intent.blocked);
@@ -4369,7 +4414,7 @@ test "ENCRYPT=/ENCRYPTKEY= parsing, canonicalization, and fail-closed diagnostic
     }
     {
         var d = diag.Diagnostics.init(a);
-        var opts = try parseEncryptionOptions(try tokenizeOptionList(a, "encrypt=aes"), &d, true);
+        var opts = try parseEncryptionOptions(try tokenizeOptionList(a, "encrypt=aes"), &d, "out.test");
         defer opts.intent.deinit();
         try t.expect(opts.intent.blocked);
         try t.expect(diagTextHas(&d, "ENCRYPTKEY= is required"));
@@ -4379,7 +4424,7 @@ test "ENCRYPT=/ENCRYPTKEY= parsing, canonicalization, and fail-closed diagnostic
         @memset(&big, 'k');
         const src = try std.fmt.allocPrint(a, "encryptkey=\"{s}\"", .{big[0..]});
         var d = diag.Diagnostics.init(a);
-        var opts = try parseEncryptionOptions(try tokenizeOptionList(a, src), &d, true);
+        var opts = try parseEncryptionOptions(try tokenizeOptionList(a, src), &d, "out.test");
         defer opts.intent.deinit();
         try t.expect(opts.intent.blocked);
         try t.expect(diagTextHas(&d, "Invalid ENCRYPTKEY="));
@@ -4389,7 +4434,7 @@ test "ENCRYPT=/ENCRYPTKEY= parsing, canonicalization, and fail-closed diagnostic
     }
     {
         var d = diag.Diagnostics.init(a);
-        var opts = try parseEncryptionOptions(try tokenizeOptionList(a, "encrypt=yes encryptkey=\"DemoKey42\""), &d, true);
+        var opts = try parseEncryptionOptions(try tokenizeOptionList(a, "encrypt=yes encryptkey=\"DemoKey42\""), &d, "out.test");
         defer opts.intent.deinit();
         try t.expect(opts.intent.blocked);
         try t.expect(diagTextHas(&d, "proprietary encryption"));
@@ -4398,7 +4443,7 @@ test "ENCRYPT=/ENCRYPTKEY= parsing, canonicalization, and fail-closed diagnostic
     }
     {
         var d = diag.Diagnostics.init(a);
-        var opts = try parseEncryptionOptions(try tokenizeOptionList(a, "where=(encryptkey=\"inside\") keep=x"), &d, true);
+        var opts = try parseEncryptionOptions(try tokenizeOptionList(a, "where=(encryptkey=\"inside\") keep=x encryptkey encrypt"), &d, "out.test");
         defer opts.intent.deinit();
         try t.expect(!opts.saw_key);
         try t.expect(opts.intent.credential == null);

@@ -30,7 +30,7 @@ the [regression tests](sas7bdat-aes-testing.md) for coverage.
 | `src/sas7bdat.zig` | Key-aware `read`/`write`, clear-header encryption detection, standard 64-bit layout, metadata, page encryption/decryption, error classification | SAS option syntax; libref resolution; log wording |
 | `src/sas7bdat_crypto.zig` | `Credential`, AES/AES2 KDF, page-key derivation, AES-256-CBC page operation, zeroization, known-vector tests | Quoted-token parsing; librefs; diagnostics |
 | `src/io.zig` | `EncryptionIntent`, `parseEncryptionOptions`, `stripEncryptionOptions`, key-aware read/write wrappers, dataset-option integration | Cipher internals; retaining credentials in a libref |
-| `src/exec.zig` | `Library` output-intent map, loaded-encrypted tags, failed-attempt dedup, cleanup on replacement/run end | Keeping keys in `Dataset` |
+| `src/exec.zig` | `Library` output-intent map, loaded-encrypted tags, cleanup on replacement/run end | Keeping keys in `Dataset` |
 | `src/main.zig` | Pre-read credential extraction, cache guard, sidecar policy, end-of-run writer, blocked-output handling, diagnostics | Cryptographic decisions |
 | `src/dataset.zig` | A non-key `write_blocked` fail-closed marker | Key material |
 | Source `test` blocks | Invented-data AES/AES2 fixtures, KDF vectors, metadata round trips, option/cache/failure paths | Vendor bytes or private fixtures |
@@ -117,45 +117,48 @@ authenticate the contents or guarantee detection of changes to a row.
 
 ## 5. Write path
 
-1. A DATA-step output option list is parsed after the step. `runStep` captures
-   an `EncryptionIntent` (algorithm, credential, blocked) and strips the
-   `encrypt=`/`encryptkey=` tokens before the general dataset-option pass.
-2. The intent is stored in the per-run `Library`, keyed by the canonical
-   member name. A blocked intent marks the dataset `write_blocked`; it is never
-   written.
+1. Before the DATA step runs, `runStep` checks the encryption options on
+   every output. Invalid combinations stop the step before it can create or
+   replace a member.
+2. OpenSAS applies the remaining dataset options to all staged outputs
+   before replacing any member. For each encrypted output, the `Library`
+   stores the validated intent by canonical member name.
 3. `writeWithOptions` builds the complete standard 64-bit/a1=4 image in memory:
    a MIX metadata page plus DATA pages, with the standard schema subheaders and
    in-file dataset/variable metadata. If encryption is requested, it derives
    the page key/IV and encrypts each page in place.
-4. Only after the complete encrypted image is ready does `writeMemberWithIntent`
-   write the target. Key/encryption failures leave an existing target
-   untouched. The current writer writes the completed ciphertext directly;
-   filesystem I/O errors after serialization are not made atomic (this is the
-   existing plain-writer behavior).
-5. An encrypted directory member writes only the encrypted `.sas7bdat`; it
-   does not call `writeCsv` or `labelSidecar`. XPORT targets and file-target
+4. The writer saves the completed ciphertext to a temporary file and
+   atomically replaces the target. A failed replacement leaves existing files
+   alone.
+5. After replacement, the writer removes the member's old `.csv` and `.labels`
+   files. A cleanup failure reports the path and makes the run fail. The
+   encrypted member remains in place. XPORT targets and file-target
    librefs are rejected for encryption. A non-DATA output path that receives
    `ENCRYPT=` fails loudly and sets `write_blocked` instead of writing plaintext.
 6. `writeLibOutputs` consumes the intent, skips blocked members, and wipes any
    remaining intents at run end. A later step that re-creates a member replaces
    the intent; a superseded intent is deinitialized.
 
+An in-place PROC SORT validates the input key and sorts a private copy.
+Only after BY and output option validation does it replace the member,
+using the original encryption variant and the key from this step. A
+distinct OUT= creates a plain copy and leaves the input untouched.
+
 ## 6. Access and cache rules
 
-`main.loadLibInputs` extracts the member's parenthesized options before reading
-bytes. A member reference carries its own credential; the preload and per-step
-passes share the same option parser.
+The initial scan defers encrypted inputs to the step that references them.
+`main.loadLibInputs` checks each credential before that step runs. Earlier
+steps keep their output and status if a later key check fails.
 
-- On a successful encrypted open, the `Library` records a SHA-256 tag of the
-  credential for the canonical member. A later reference to that cached member
+- When opening or creating an encrypted member, the `Library` records the encryption
+  variant and a SHA-256 tag of the credential for the canonical member. A later reference to that cached member
   must present a key with the same tag; a missing or different key fails before
   the cached dataset is used.
 - The raw credential is not stored in the `Library` entry. The tag is
   non-reversible, but it is not a process-keyed digest; it is an in-process
   reuse guard, not an on-disk authentication scheme.
-- Missing/wrong-key attempts are recorded by member and credential tag so the
-  loader's up-front and per-step passes report the same attempt once. A
-  different key has a different tag and is still tried.
+- With `OPTIONS NOSYNTAXCHECK`, a later step can retry. Each attempt must
+  pass its own key check.
 - `putInput` clears a member's output intent and loaded-credential tag when the
   member is replaced.
 - Encrypted inputs never apply a plaintext `.labels` sidecar and never fall
@@ -172,7 +175,7 @@ not mistaken for the member's key. It:
 - accepts quoted key values with exact case, and unquoted SAS names uppercased;
 - enforces 1–64 bytes, nonblank, NUL-free;
 - requires a key for AES/AES2 output (otherwise the intent is blocked);
-- treats a key without `ENCRYPT=` as input-only/ignored for output;
+- rejects an output key if `ENCRYPT=` is absent or set to `NO` or `NONE`;
 - reports no key bytes in diagnostics.
 
 `stripEncryptionOptions` removes only the top-level encryption options for the
@@ -224,8 +227,7 @@ include key bytes in diagnostics. Representative messages:
 
 | Condition | Diagnostic |
 | --- | --- |
-| Encrypted member, no key | `cannot load X: ENCRYPTKEY= is required for this encrypted member` |
-| Encrypted member, wrong key | `cannot load X: the ENCRYPTKEY= value is not correct` |
+| Encrypted member, missing or wrong key | `Invalid ENCRYPTKEY value for LIB.MEMBER.DATA.` |
 | Password-protected member | `cannot load X: READ/WRITE/ALTER password-protected encrypted members are not supported` |
 | Unknown marker | `cannot load X: this encryption variant is not supported` |
 | Unsupported output path | `dataset option encrypt= is only supported on a DATA statement's output data set` |
@@ -235,8 +237,7 @@ include key bytes in diagnostics. Representative messages:
 
 The loader reports a damaged/truncated member with the existing "damaged or
 truncated" class; missing/wrong credentials use the distinct messages above.
-The up-front and per-step loader passes share a per-attempt failure record so a
-single missing/wrong-key attempt is reported once.
+A DATA step that fails a key check sets `SYSERR=1012`.
 
 ## 10. Scope
 

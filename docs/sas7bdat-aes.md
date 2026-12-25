@@ -9,6 +9,9 @@ uncompressed 64-bit little-endian `.sas7bdat` files.
   `ENCRYPT=AES2` and supply `ENCRYPTKEY=` on the output dataset.
 - **Read** an encrypted dataset by supplying `ENCRYPTKEY=` on each input
   reference. OpenSAS reads the encryption variant from the file header.
+- **Sort in place** with `PROC SORT DATA=lib.member(ENCRYPTKEY=...)`.
+  A successful sort keeps the original AES or AES2 setting. A different
+  `OUT=` member is a separate, unencrypted dataset.
 - **Choose a key** between 1 and 64 bytes. Quoted values preserve case and
   can contain spaces. OpenSAS converts unquoted names to uppercase.
   Empty and all-blank values are invalid.
@@ -20,9 +23,10 @@ control, command lines and logs.
 ## Output and errors
 
 The writer stores labels, formats and informats in the encrypted dataset.
-For encrypted output it skips the CSV and label files that normally accompany
-a directory member. Key and option errors prevent the writer from replacing
-an existing target.
+Use a directory libref for encrypted output. OpenSAS keeps WORK in memory
+and rejects encryption requests there. An invalid key or dataset option
+leaves the old file in place. After a successful encrypted replacement,
+OpenSAS removes any old CSV and label files for that member.
 
 Invalid or missing keys produce exit code 1. Unsupported protection modes
 and unsupported output paths produce exit code 2. See the
@@ -65,9 +69,10 @@ through seven bytes keeps the most significant bytes, so a value can lose
 precision when stored. Missing codes fit in three bytes.
 
 **Metadata.** The writer embeds the dataset label, variable labels, and
-format/informat names with width/digits; the reader reads them back. Encrypted
-writes create only the encrypted `.sas7bdat` and no `.csv` or `.labels`;
-encrypted reads never apply a plaintext `.labels` sidecar and do not fall back
+format/informat names with width/digits; the reader reads them back. An encrypted
+write replaces the `.sas7bdat` file and removes any existing `.csv` and
+`.labels` files with the same member name. If removal fails, OpenSAS reports
+which file remains. Encrypted reads ignore plaintext labels and never fall back
 to a same-name `.csv` or `.xpt`.
 
 The reader checks the structure of the decrypted data. These checks cannot

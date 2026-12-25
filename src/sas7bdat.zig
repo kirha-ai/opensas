@@ -711,7 +711,9 @@ fn formatNameInto(buf: []u8, spec: FormatSpec) []const u8 {
         n = 1;
     }
     const count = @min(spec.name.len, buf.len - n);
-    @memcpy(buf[n .. n + count], spec.name[0..count]);
+    // SAS 9.4 stores the base name in uppercase even for lowercase
+    // source tokens. PROC COMPARE checks the stored case.
+    _ = std.ascii.upperString(buf[n .. n + count], spec.name[0..count]);
     n += count;
     return buf[0..n];
 }
@@ -2263,6 +2265,13 @@ test "writer emits 64-bit MIX metadata layout with standard subheaders" {
     const back = try read(a, bytes, "work.layout");
     try t.expectEqual(@as(usize, 2), back.rowCount());
     try t.expectEqualStrings("row", back.row(0)[1].str);
+}
+
+test "native format and informat names use SAS descriptor case" {
+    var buf: [64]u8 = undefined;
+    try std.testing.expectEqualStrings("COMMA", formatNameInto(&buf, parseFormatSpec("comma12.2")));
+    try std.testing.expectEqualStrings("DATE", formatNameInto(&buf, parseFormatSpec("Date9.")));
+    try std.testing.expectEqualStrings("$CHAR", formatNameInto(&buf, parseFormatSpec("$char12.")));
 }
 
 test "AES round-trip preserves dataset label, informats, and format width/digits" {

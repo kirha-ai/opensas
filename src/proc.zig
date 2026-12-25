@@ -411,18 +411,27 @@ pub fn runSort(cx: ProcCtx, toks: []const Token) diag.Error!void {
     // collision is a user mistake with no sane silent outcome, so ERROR + stop.
     if (dupout_name) |dn| {
         const sorted_member = if (out_name != null and !eqi(out_name.?, raw.name)) out_name.? else raw.name;
-        if (eqi(dn, sorted_member)) {
+        if (eqi(stripWorkPrefix(dn), stripWorkPrefix(raw.name)) and !eqi(dn, sorted_member))
+            return diags.fail(error.ExecError, toks[1].line, "PROC SORT: DUPOUT= cannot replace the input dataset without FORCE", .{});
+        if (eqi(stripWorkPrefix(dn), stripWorkPrefix(sorted_member))) {
             diags.report(.err, if (toks.len > 1) toks[1].line else 0, "PROC SORT: DUPOUT= dataset {s} is also the sorted output (DATA=/OUT=) — the duplicates would overwrite the sorted result", .{dn}) catch {};
             return;
         }
     }
+
+    const protected = lib.encryptedMember(raw.name);
+    const in_place = out_name == null or eqi(stripWorkPrefix(out_name.?), stripWorkPrefix(raw.name));
+    var intent = if (in_place) try lib.updateIntent(raw.name, dataOptionToks(toks), diags) else io.EncryptionIntent{};
+    defer intent.deinit();
 
     // Input dataset options + WHERE statement (BUG-sortinputopts): route the input
     // through the SAME procInput helper every other PROC uses, so
     // data=x(where=/keep=/drop=/rename=) and a `where …;` statement filter rows/cols
     // BEFORE sorting instead of being skipped. Returns `raw` itself when nothing
     // filters (byte-identical path). A WHERE may sit before OR after BY.
-    const src = try procInput(arena, raw, toks, diags);
+    // Invalid input KEEP/DROP/RENAME must stop an in-place sort. Ignoring
+    // these errors could silently replace the source with fewer columns.
+    const src = (try procInputWith(arena, raw, dataOptionToks(toks), try whereStmtToks(arena, toks), diags, protected != null and in_place)).ds;
 
     // OUT= produces a sorted copy (sharing the immutable row slices) and leaves the
     // source untouched; otherwise we sort in place — and if input options produced a
@@ -431,7 +440,7 @@ pub fn runSort(cx: ProcCtx, toks: []const Token) diag.Error!void {
     // `out=_null_ nodupkey dupout=g` still extracts dups) — only the final put of
     // the sorted result is skipped (F5).
     const out_null = out_name != null and eqi(out_name.?, "_null_");
-    const target = if (out_name != null and !eqi(out_name.?, src.name)) blk: {
+    const target = if (!in_place) blk: {
         const o = try arena.create(Dataset);
         o.* = Dataset.init(arena, out_name.?);
         o.sortseq_linguistic = src.sortseq_linguistic;
@@ -439,12 +448,14 @@ pub fn runSort(cx: ProcCtx, toks: []const Token) diag.Error!void {
         o.label = src.label; // GH#68: and the data set label (SAS 9.4: a FREQ OUT= sorted with OUT= compares with no label difference)
         for (src.columns.items) |c| try o.columns.append(arena, c); // full struct: keep format/informat/label (GH#49)
         try o.rows.appendSlice(arena, src.rows.items);
-        if (!out_null) try lib.put(out_name.?, o);
         break :blk o;
-    } else blk: {
-        if (src != raw) try lib.put(raw.name, src); // filtered copy → persist in place
-        break :blk src;
-    };
+    } else src;
+    // A keyed read always returns a private option-filtered copy. Do not
+    // publish it (or lose the existing member's key) before BY validation.
+    if (protected != null) {
+        assert(src != raw);
+        target.label = raw.label;
+    }
 
     // SAS validates the BY statement (missing BY, bad BY var, empty BY list)
     // regardless of row count, so we DON'T short-circuit past validation for a
@@ -453,7 +464,10 @@ pub fn runSort(cx: ProcCtx, toks: []const Token) diag.Error!void {
     // produced no rows and no columns) has no columns to check a BY var against,
     // so it stays tolerant (SORT-emptytol). A 0-obs input WITH a schema goes
     // through BY parsing/validation like any other.
-    if (target.rows.items.len == 0 and target.columns.items.len == 0) return;
+    if (target.rows.items.len == 0 and target.columns.items.len == 0) {
+        if (!in_place and !out_null) try lib.put(out_name.?, target);
+        return;
+    }
 
     // ── the `by` statement:  by [descending] name … ;  — find it past the header,
     // skipping any WHERE / other statements that precede it (any statement order).
@@ -546,6 +560,7 @@ pub fn runSort(cx: ProcCtx, toks: []const Token) diag.Error!void {
         unsupported("PROC SORT: empty BY list");
         return;
     }
+    if (diags.hasStepErrors()) return;
     target.sortseq_linguistic = linguistic;
 
     // A 0-observation input goes through the rest too: SAS still creates DUPOUT=,
@@ -560,6 +575,7 @@ pub fn runSort(cx: ProcCtx, toks: []const Token) diag.Error!void {
     // drops a row identical (EVERY column) to the previous kept row. The stable
     // sort keeps the first of each run (matches SAS). Removed rows optionally go to
     // DUPOUT= (BUG-sortnoduprec).
+    var duplicates: ?*Dataset = null;
     if (nodupkey or noduprec) {
         var dups: std.ArrayList([]const Value) = .empty;
         if (target.rows.items.len > 1) {
@@ -589,7 +605,7 @@ pub fn runSort(cx: ProcCtx, toks: []const Token) diag.Error!void {
             d.* = Dataset.init(arena, dn);
             for (target.columns.items) |c| try d.columns.append(arena, c); // full struct: keep format/informat/label
             try d.rows.appendSlice(arena, dups.items);
-            try lib.put(dn, d);
+            duplicates = d;
             // dupout=X(keep=/drop=/rename=) — same option path as out= (F4).
             try applyOutOptions(arena, d, toks, diags, "dupout");
         }
@@ -613,6 +629,17 @@ pub fn runSort(cx: ProcCtx, toks: []const Token) diag.Error!void {
     // OUT=X(keep=/drop=/rename=) applied AFTER the sort, so a BY variable that
     // keep= excludes is still present while sorting (BUG-procoutkeep).
     if (out_name != null) try applyOutOptions(arena, target, toks, diags, "out");
+    if (diags.hasStepErrors()) return;
+    if (!in_place) {
+        if (!out_null) try lib.put(out_name.?, target);
+    } else if (target != raw) {
+        try lib.put(raw.name, target);
+        if (protected) |member| {
+            try lib.setOutputIntent(raw.name, intent);
+            try lib.setEncryptedMember(raw.name, member);
+        }
+    }
+    if (duplicates) |d| try lib.put(d.name, d);
 }
 
 /// Equal on EVERY column — the NODUPREC "exact duplicate row" test.
@@ -7980,7 +8007,11 @@ pub fn runContents(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) di
     if (in_name) |n| if (contentsAllLib(n)) |prefix| {
         if (noprint) return;
         var members: std.ArrayList(*Dataset) = .empty;
-        for (lib.names.items, 0..) |nm, k| if (memberInLib(nm, prefix)) try members.append(arena, lib.sets.items[k]);
+        for (lib.names.items, 0..) |nm, k| if (memberInLib(nm, prefix)) {
+            if (lib.encryptedMember(nm) != null)
+                return diags.fail(error.ExecError, 0, "ENCRYPTKEY required for {s}. Use explicit DATA= with a key.", .{nm});
+            try members.append(arena, lib.sets.items[k]);
+        };
         // SAS 9.4M9 (STAT-CONTENTS-001 dev3 probes): DATA=_ALL_ lists the
         // Position tables in member-name order, not creation order.
         const sorted = try arena.dupe(*Dataset, members.items);
@@ -8889,6 +8920,8 @@ fn appendRun(cx: ProcCtx, proc: []const u8, bn: []const u8, raw: *Dataset, args:
         } else return failGap(diags, ln, "{s}: data set option {s}= on BASE= is not supported", .{ proc, o.key });
         i = o.end;
     }
+    if (cx.lib.encryptedMember(bn) != null or (cx.lib.find(bn) == null and dsfns.encryptedOnDisk(bn)))
+        return failGap(diags, ln, "{s}: appending to encrypted member {s} is not supported", .{ proc, bn });
     const data = (try procInputWith(arena, raw, args.data_opts, wstmt, diags, true)).ds;
     if (cx.lib.find(bn)) |base| {
         const view: ?[]const ?[]const u8 = if (args.base_opts.len > 0) try appendBaseView(arena, diags, base, args.base_opts, ln) else null;
@@ -9231,6 +9264,8 @@ pub fn runDatasets(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) di
             if (cur == null) {
                 unsupported("PROC DATASETS: MODIFY member not found");
             } else {
+                if (lib.encryptedMember(cur.?.name) != null)
+                    return failGap(diags, kw.line, "PROC DATASETS: MODIFY of encrypted member {s} is not supported", .{cur.?.name});
                 cur.?.touch();
                 // `modify d (label='…')` — set the dataset label (BUG-datasetsstrip)
                 for (stmt[2..], 2..) |tk, k| {
@@ -9297,6 +9332,8 @@ pub fn runDatasets(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) di
                     // The skip needs the member PROVABLY absent: a disk-only
                     // member we cannot rename is still a loud gap.
                     const oldq = try dsQualify(arena, libname, stmt[k].text);
+                    if (lib.encryptedMember(oldq) != null or dsfns.encryptedOnDisk(newq))
+                        return failGap(diags, kw.line, "PROC DATASETS: CHANGE involving an encrypted member is not supported", .{});
                     if (!dsRename(lib, oldq, newq) and !(nowarn and !dsfns.onDisk(oldq)))
                         unsupported("PROC DATASETS: CHANGE member not found");
                 } else break;
@@ -9311,6 +9348,8 @@ pub fn runDatasets(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) di
             // FORCE gate; the old dsAppend copied by name, silent corruption.
             const bn = try dsQualify(arena, libname, args.base.?);
             const dn = try dsQualify(arena, libname, args.data.?);
+            if (lib.encryptedMember(dn) != null)
+                return failGap(diags, kw.line, "PROC DATASETS: APPEND from encrypted member {s} is not supported", .{dn});
             const d = lib.find(dn) orelse
                 return diags.fail(error.ExecError, stmt[0].line, "PROC DATASETS: APPEND DATA= dataset {s} not found", .{dn});
             // A WHERE statement later in the same RUN group filters DATA= (SAS
@@ -9488,6 +9527,9 @@ pub fn runDatasets(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) di
                     // CONTENTS is valid SAS 9.4 → a gap (rc 2), not the user's 1.
                     diag.markGap();
                     try diags.report(.err, 0, "PROC DATASETS: CONTENTS {s} (whole-library contents) is not supported — name a single DATA= member", .{qn});
+                } else if (lib.encryptedMember(qn) != null and !eqi(qn, dn)) {
+                    // LIB= qualified this name after the loader checked explicit references.
+                    return diags.fail(error.ExecError, kw.line, "ENCRYPTKEY required for {s}. Use explicit DATA= with a key.", .{qn});
                 } else if (lib.find(qn)) |ds|
                     try printOneContents(arena, out, ds, false, false)
                 else
@@ -13071,7 +13113,14 @@ pub fn decodeProcBy(arena: std.mem.Allocator, encoded: []const []const u8) error
 
 pub fn lastDataset(lib: *Library) ?*Dataset {
     const n = lib.sets.items.len;
-    return if (n == 0) null else lib.sets.items[n - 1];
+    if (n == 0) return null;
+    // An implicit input has no DATA= options to supply a key.
+    const name = lib.names.items[n - 1];
+    if (lib.encryptedMember(name) != null) {
+        if (lib.diags) |d| d.report(.err, 0, "ENCRYPTKEY required for {s}. Use explicit DATA= with a key.", .{name}) catch {};
+        return null;
+    }
+    return lib.sets.items[n - 1];
 }
 
 pub fn eqi(a: []const u8, b: []const u8) bool {
