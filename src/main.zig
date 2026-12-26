@@ -9652,7 +9652,7 @@ test "NOTE-truncreadmsg: a truncated sas7bdat/xpt member reports 'damaged or tru
 
     // Build truncated members from real fixture bytes (hermetic), in /tmp like
     // the F7/FLM tests, deleted on exit.
-    const s7 = try Io.Dir.cwd().readFileAlloc(io_, "tests/corpus/includes/dslabel/d.sas7bdat", a, max_file);
+    const s7 = try Io.Dir.cwd().readFileAlloc(io_, "tests/corpus/includes/readarms/d.sas7bdat", a, max_file);
     const s7p = "/tmp/opensas_lb_trunc.sas7bdat";
     defer Io.Dir.cwd().deleteFile(io_, s7p) catch {};
     try std.testing.expect(sas.io.writeFileRaw(s7p, s7[0..200]));
