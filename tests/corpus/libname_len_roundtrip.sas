@@ -14,11 +14,11 @@ AB
 CD
 ;
 run;
-libname L "tests/corpus/includes/libnamelenloss";
+libname L ".zig-cache/corpus-scratch/libnamelenloss";
 proc copy in=work out=L;
   select src;
 run;
-libname R "tests/corpus/includes/libnamelenloss";
+libname R ".zig-cache/corpus-scratch/libnamelenloss";
 data back; set R.src; run;
 proc contents data=back; run;
 data _null_;
