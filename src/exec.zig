@@ -187,6 +187,19 @@ pub const Library = struct {
     /// itself at 50 references.
     view_depth: usize = 0,
 
+    /// Encryption requested by a DATA-step output, keyed by the canonical
+    /// (WORK-stripped, lowercased) member name. The writer consumes these; the
+    /// credentials are wiped when the intent is replaced or the run ends.
+    output_intents: std.StringHashMapUnmanaged(io.EncryptionIntent) = .empty,
+    /// SHA-256 tags of the keys used to open or create encrypted members.
+    /// A later read must supply the same key. This map holds no raw keys.
+    loaded_encrypted: std.StringHashMapUnmanaged(EncryptedMember) = .empty,
+
+    pub const EncryptedMember = struct {
+        tag: [32]u8,
+        algorithm: @import("sas7bdat.zig").Encryption,
+    };
+
     pub const ViewHook = *const fn (lib: *Library, name: []const u8, def: *const anyopaque) ?*Dataset;
 
     /// Next DATAn member name (see `datan`).
@@ -197,6 +210,110 @@ pub const Library = struct {
 
     pub fn init(arena: std.mem.Allocator) Library {
         return .{ .arena = arena, .names = .empty, .sets = .empty };
+    }
+
+    fn intentKey(self: *Library, name: []const u8) ![]const u8 {
+        return try std.ascii.allocLowerString(self.arena, stripWork(name));
+    }
+
+    /// Record (or clear) the encryption request for a DATA-step output.
+    pub fn setOutputIntent(self: *Library, name: []const u8, intent: ?io.EncryptionIntent) !void {
+        const key = try self.intentKey(name);
+        if (self.output_intents.fetchRemove(key)) |kv| {
+            var old = kv.value;
+            old.deinit();
+        }
+        if (intent) |it| try self.output_intents.put(self.arena, key, it);
+    }
+
+    /// Remove and return the output intent for `name` (the caller owns it).
+    pub fn takeOutputIntent(self: *Library, name: []const u8) !?io.EncryptionIntent {
+        const key = try self.intentKey(name);
+        if (self.output_intents.fetchRemove(key)) |kv| return kv.value;
+        return null;
+    }
+
+    pub fn clearOutputIntent(self: *Library, name: []const u8) void {
+        const key = self.intentKey(name) catch return;
+        if (self.output_intents.fetchRemove(key)) |kv| {
+            var old = kv.value;
+            old.deinit();
+        }
+    }
+
+    pub fn wipeOutputIntents(self: *Library) void {
+        var it = self.output_intents.valueIterator();
+        while (it.next()) |intent| intent.deinit();
+        self.output_intents.clearRetainingCapacity();
+    }
+
+    /// Dictionary queries have no key option. Exclude protected members just
+    /// as we would if those files had never been opened during this run.
+    pub fn dictionaryView(self: *const Library, arena: std.mem.Allocator, comptime kind: enum { tables, columns }) !*Dataset {
+        const build = if (kind == .tables) io.buildVtable else io.buildVcolumn;
+        if (self.loaded_encrypted.count() == 0) return build(arena, self.names.items, self.sets.items);
+        var names: std.ArrayList([]const u8) = .empty;
+        var sets: std.ArrayList(*Dataset) = .empty;
+        for (self.names.items, self.sets.items) |name, ds| {
+            if (self.encryptedMember(name) != null) continue;
+            try names.append(arena, name);
+            try sets.append(arena, ds);
+        }
+        return build(arena, names.items, sets.items);
+    }
+
+    pub fn keyTag(cred: *const @import("sas7bdat.zig").Credential) [32]u8 {
+        var tag: [32]u8 = undefined;
+        std.crypto.hash.sha2.Sha256.hash(cred.slice(), &tag, .{});
+        return tag;
+    }
+
+    /// In-place writers retain the existing mode. Only the current reference
+    /// may supply the credential, including when the member is already loaded.
+    pub fn updateIntent(self: *Library, name: []const u8, opts: []const lex.Token, diags: *diag.Diagnostics) Error!io.EncryptionIntent {
+        const member = self.encryptedMember(name) orelse return .{};
+        if (self.readonlyOut(name)) return self.failReadonly(name);
+        var enc = try io.parseEncryptionOptions(opts, diags, null);
+        errdefer enc.intent.deinit();
+        if (enc.intent.blocked) return error.ExecError;
+        if (enc.saw_encrypt) {
+            diag.markGap();
+            return diags.fail(error.ExecError, 0, "ENCRYPT= cannot change the encryption of {s} in place.", .{name});
+        }
+        if (enc.intent.credential == null or !std.mem.eql(u8, &keyTag(&enc.intent.credential.?), &member.tag))
+            return diags.fail(error.ExecError, 0, "Invalid ENCRYPTKEY value for {s}.DATA.", .{try std.ascii.allocUpperString(self.arena, name)});
+        if (!isWork(name)) {
+            const key = try self.intentKey(name);
+            const dot = std.mem.indexOfScalar(u8, key, '.') orelse return error.ExecError;
+            if (dsfns.librefDir(key[0..dot])) |dir| {
+                if (try io.hasIndex(self.arena, dir, key[dot + 1 ..])) {
+                    diag.markGap();
+                    return diags.fail(error.ExecError, 0, "Cannot update indexed encrypted member {s}: SAS7BNDX updates are not supported.", .{name});
+                }
+            }
+        }
+        enc.intent.algorithm = member.algorithm;
+        return enc.intent;
+    }
+
+    fn isWork(name: []const u8) bool {
+        return std.mem.indexOfScalar(u8, stripWork(name), '.') == null;
+    }
+
+    pub fn setEncryptedMember(self: *Library, name: []const u8, member: EncryptedMember) !void {
+        try self.loaded_encrypted.put(self.arena, try self.intentKey(name), member);
+    }
+
+    pub fn encryptedMember(self: *const Library, name: []const u8) ?EncryptedMember {
+        if (self.loaded_encrypted.count() == 0) return null;
+        const nm = stripWork(name);
+        var buf: [256]u8 = undefined;
+        if (nm.len > buf.len) {
+            var it = self.loaded_encrypted.iterator();
+            while (it.next()) |e| if (std.ascii.eqlIgnoreCase(e.key_ptr.*, nm)) return e.value_ptr.*;
+            return null;
+        }
+        return self.loaded_encrypted.get(std.ascii.lowerString(&buf, nm));
     }
 
     /// True if `name` is a two-level `libref.member` whose libref is read-only.
@@ -299,6 +416,10 @@ pub const Library = struct {
     }
 
     pub fn putInput(self: *Library, name: []const u8, ds: *Dataset) Error!void {
+        // A new member supersedes any pending encryption intent for its old
+        // contents, and any on-disk encrypted identity for a same-named input.
+        self.clearOutputIntent(name);
+        if (self.loaded_encrypted.count() != 0) _ = self.loaded_encrypted.remove(try self.intentKey(name));
         // Replace an existing member: `data x; … data x; …` re-creates x, and
         // MODIFY commits the edited master back over itself. Without this, put
         // appended a duplicate and find (first match) kept returning the stale one.
@@ -3542,6 +3663,10 @@ pub const Executor = struct {
         // rejected outright. The options themselves are none of this guard's
         // business — they say WHICH ROWS to update, not WHICH DATA SET.
         const master = splitSourceRef(names[0]);
+        if (self.lib.encryptedMember(master.name) != null) {
+            diag.markGap();
+            return self.diags.fail(error.ExecError, 0, "MODIFY of encrypted member {s} is not supported", .{master.name});
+        }
         if (self.outputNamed(master.name) == null)
             return self.diags.fail(error.ExecError, 0, "MODIFY updates {s} in place, but the DATA statement names {s} — the MODIFY data set must also appear in the DATA statement", .{ master.name, if (self.cur_out) |co| co.name else "no data set" });
         // Row-subsetting on the master — the where=/obs=/firstobs= OPTIONS and
@@ -5867,9 +5992,9 @@ pub const Executor = struct {
         // step (BUG-xptcreat-novtable).
         const view: ?*Dataset =
             if (std.ascii.eqlIgnoreCase(base, "sashelp.vtable"))
-                try io.buildVtable(self.arena, self.lib.names.items, self.lib.sets.items)
+                try self.lib.dictionaryView(self.arena, .tables)
             else if (std.ascii.eqlIgnoreCase(base, "sashelp.vcolumn"))
-                try io.buildVcolumn(self.arena, self.lib.names.items, self.lib.sets.items)
+                try self.lib.dictionaryView(self.arena, .columns)
             else
                 null;
         if (view) |vt| {
@@ -5883,6 +6008,9 @@ pub const Executor = struct {
             return self.stampPhys(try self.finishResolve(vt, toks, where_first, srcobs), phys);
         }
         if (ref0.opts.len == 0) {
+            // SET prefixes and numbered ranges expand after the input scan.
+            if (self.lib.encryptedMember(name) != null)
+                return self.diags.fail(error.ExecError, 0, "ENCRYPTKEY required for {s}.", .{name});
             const ds = self.lib.find(name) orelse return null;
             // No per-dataset options: the global `options obs=/firstobs=` still
             // bound the read (BUG-globalobs). Slice a COPY — the library dataset
@@ -10042,7 +10170,7 @@ pub const Executor = struct {
     /// modify invty.stock;` (printed p.260 Example 8) writes two BRAND-NEW data
     /// sets alongside it, and those take the ordinary full-PDV schema — hence the
     /// per-output test rather than a step-wide flag.
-    fn modifyFrozenMaster(self: *Executor, out: *Dataset) ?*Dataset {
+    pub fn modifyFrozenMaster(self: *Executor, out: *Dataset) ?*Dataset {
         const names = self.modify_names orelse return null;
         if (names.len == 0) return null;
         // BUG-modifymasteroptname: the same split the output guard needs. Without

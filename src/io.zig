@@ -164,6 +164,244 @@ pub fn writeSas7bdat(a: std.mem.Allocator, ds: *const Dataset) sas7bdat.Error![]
     return sas7bdat.write(a, ds);
 }
 
+pub fn writeSas7bdatWithOptions(a: std.mem.Allocator, ds: *const Dataset, opts: sas7bdat.WriteOptions) sas7bdat.Error![]const u8 {
+    return sas7bdat.writeWithOptions(a, ds, opts);
+}
+
+pub fn readSas7bdatWithOptions(a: std.mem.Allocator, bytes: []const u8, name: []const u8, credential: ?*const sas7bdat.Credential) sas7bdat.Error!*Dataset {
+    return sas7bdat.readWithOptions(a, bytes, name, .{ .credential = credential });
+}
+
+pub fn isEncryptedSas7bdat(bytes: []const u8) bool {
+    return sas7bdat.isEncryptedSas7bdat(bytes);
+}
+
+/// Output-side encryption request. The credential is owned by the intent; call
+/// `deinit` when the intent is no longer needed. `blocked` means the user asked
+/// for encryption but the request was invalid, so the writer must not fall back
+/// to a plaintext file.
+pub const EncryptionIntent = struct {
+    algorithm: sas7bdat.Encryption = .none,
+    credential: ?sas7bdat.Credential = null,
+    blocked: bool = false,
+
+    pub fn deinit(self: *EncryptionIntent) void {
+        if (self.credential) |*c| c.deinit();
+        self.credential = null;
+        self.algorithm = .none;
+        self.blocked = false;
+    }
+};
+
+pub const EncryptionOptions = struct {
+    intent: EncryptionIntent = .{},
+    saw_encrypt: bool = false,
+    saw_key: bool = false,
+};
+
+fn isEncryptionKeyName(name: []const u8) bool {
+    return eqiTok(name, "encrypt") or eqiTok(name, "encryptkey");
+}
+
+fn validQuotedKey(text: []const u8) bool {
+    if (text.len == 0 or text.len > 64) return false;
+    if (std.mem.indexOfScalar(u8, text, 0) != null) return false;
+    if (std.mem.trim(u8, text, " \t").len == 0) return false;
+    return true;
+}
+
+fn validUnquotedKey(text: []const u8) bool {
+    if (text.len == 0 or text.len > 64) return false;
+    if (!std.ascii.isAlphabetic(text[0])) return false;
+    for (text) |c| {
+        if (!(std.ascii.isAlphanumeric(c) or c == '_')) return false;
+    }
+    return true;
+}
+
+/// Advance over one option value. Parenthesized values (where=, rename=,
+/// keep=(...)) are skipped as a balanced group so an inner `name=` is never
+/// mistaken for a top-level option.
+fn skipOptionValue(opt_toks: []const lex.Token, i: *usize) void {
+    if (i.* >= opt_toks.len) return;
+    if (opt_toks[i.*].tag == .lparen) {
+        var depth: usize = 0;
+        while (i.* < opt_toks.len) {
+            const tag = opt_toks[i.*].tag;
+            i.* += 1;
+            if (tag == .lparen) {
+                depth += 1;
+            } else if (tag == .rparen) {
+                depth -= 1;
+                if (depth == 0) break;
+            }
+        }
+    } else {
+        i.* += 1;
+    }
+}
+
+/// Parse ENCRYPT=/ENCRYPTKEY= from a dataset option list. Quoted keys are
+/// case-sensitive; unquoted keys are SAS names and are uppercase-canonicalized.
+/// Pass the output member name for DATA targets. Only inputs can supply a key
+/// without choosing an encryption algorithm.
+pub fn parseEncryptionOptions(opt_toks: []const lex.Token, diags: *diag.Diagnostics, output: ?[]const u8) diag.Error!EncryptionOptions {
+    var out = EncryptionOptions{};
+    errdefer out.intent.deinit();
+    var encrypt_line: usize = 0;
+    var key_line: usize = 0;
+    var in_name_list = false;
+    var i: usize = 0;
+    while (i < opt_toks.len) {
+        if (!(opt_toks[i].tag == .name and i + 1 < opt_toks.len and opt_toks[i + 1].tag == .eq)) {
+            // A bare ENCRYPTKEY may be a column in KEEP=/DROP=. Elsewhere
+            // a missing '=' must not silently turn a write into plaintext.
+            const quoted_value = i + 1 < opt_toks.len and opt_toks[i + 1].tag == .string;
+            if (output != null and (!in_name_list or quoted_value) and
+                opt_toks[i].tag == .name and isEncryptionKeyName(opt_toks[i].text))
+            {
+                out.intent.blocked = true;
+                const option = try std.ascii.allocUpperString(diags.arena, opt_toks[i].text);
+                try diags.report(.err, opt_toks[i].line, "Missing '=' for option {s}.", .{option});
+                return out;
+            }
+            i += 1;
+            continue;
+        }
+        const key = opt_toks[i].text;
+        in_name_list = (eqiTok(key, "keep") or eqiTok(key, "drop")) and
+            i + 2 < opt_toks.len and opt_toks[i + 2].tag != .lparen;
+        const line = opt_toks[i].line;
+        i += 2;
+        if (i >= opt_toks.len) {
+            if (eqiTok(key, "encrypt")) {
+                out.saw_encrypt = true;
+                out.intent.blocked = true;
+                try diags.report(.err, line, "ENCRYPT= requires a value.", .{});
+            } else if (eqiTok(key, "encryptkey")) {
+                out.saw_key = true;
+                out.intent.blocked = true;
+                try diags.report(.err, line, "ENCRYPTKEY= requires a value.", .{});
+            }
+            break;
+        }
+        const val = opt_toks[i];
+        if (eqiTok(key, "encrypt")) {
+            out.saw_encrypt = true;
+            encrypt_line = line;
+            if (val.tag != .name and val.tag != .string) {
+                out.intent.blocked = true;
+                try diags.report(.err, line, "Invalid value for ENCRYPT=; expected AES, AES2, or NO.", .{});
+            } else if (eqiTok(val.text, "aes")) {
+                out.intent.algorithm = .aes;
+            } else if (eqiTok(val.text, "aes2")) {
+                out.intent.algorithm = .aes2;
+            } else if (eqiTok(val.text, "no") or eqiTok(val.text, "none")) {
+                out.intent.algorithm = .none;
+            } else if (eqiTok(val.text, "yes")) {
+                out.intent.blocked = true;
+                diag.markGap(); // valid SAS feature, unimplemented (D-009 exit 2)
+                try diags.report(.err, line, "ENCRYPT=YES uses SAS proprietary encryption, which is not supported; use ENCRYPT=AES or ENCRYPT=AES2.", .{});
+            } else {
+                out.intent.blocked = true;
+                try diags.report(.err, line, "Invalid value for ENCRYPT=; expected AES, AES2, or NO.", .{});
+            }
+        } else if (eqiTok(key, "encryptkey")) {
+            out.saw_key = true;
+            key_line = line;
+            if (val.tag == .string) {
+                if (!validQuotedKey(val.text)) {
+                    out.intent.blocked = true;
+                    try diags.report(.err, line, "Invalid ENCRYPTKEY= value; the key must be 1 to 64 bytes, nonblank, and NUL-free.", .{});
+                } else {
+                    if (out.intent.credential) |*old| old.deinit();
+                    out.intent.credential = sas7bdat.Credential.init(val.text) catch {
+                        out.intent.blocked = true;
+                        try diags.report(.err, line, "Invalid ENCRYPTKEY= value; the key must be 1 to 64 bytes.", .{});
+                        continue;
+                    };
+                }
+            } else if (val.tag == .name) {
+                if (!validUnquotedKey(val.text)) {
+                    out.intent.blocked = true;
+                    try diags.report(.err, line, "Invalid unquoted ENCRYPTKEY= value; unquoted keys must start with a letter and contain only letters, digits, and underscores.", .{});
+                } else {
+                    var buf: [64]u8 = undefined;
+                    for (val.text, 0..) |ch, k| {
+                        buf[k] = if (ch >= 'a' and ch <= 'z') ch - 32 else ch;
+                    }
+                    if (out.intent.credential) |*old| old.deinit();
+                    out.intent.credential = sas7bdat.Credential.init(buf[0..val.text.len]) catch {
+                        out.intent.blocked = true;
+                        try diags.report(.err, line, "Invalid ENCRYPTKEY= value; the key must be 1 to 64 bytes.", .{});
+                        continue;
+                    };
+                }
+            } else {
+                out.intent.blocked = true;
+                try diags.report(.err, line, "ENCRYPTKEY= requires a quoted string or a SAS name.", .{});
+            }
+        } else {
+            // Not an encryption option: skip its value (or balanced group) so
+            // a name= inside WHERE=(...) is not read as a top-level option.
+            skipOptionValue(opt_toks, &i);
+            continue;
+        }
+        skipOptionValue(opt_toks, &i);
+    }
+    if (output) |name| {
+        if (out.intent.blocked) return out;
+        if (out.saw_key and out.intent.algorithm == .none) {
+            out.intent.blocked = true;
+            const member = try std.ascii.allocUpperString(diags.arena, name);
+            const prefix: []const u8 = if (std.mem.indexOfScalar(u8, name, '.') == null) "WORK." else "";
+            if (!out.saw_encrypt) {
+                try diags.report(.err, key_line, "Missing ENCRYPT option on member {s}{s}.DATA.", .{ prefix, member });
+            } else {
+                try diags.report(.err, encrypt_line, "Invalid ENCRYPT option value on member {s}{s}.DATA when used in conjunction with the ENCRYPTKEY option.", .{ prefix, member });
+            }
+        } else if (out.intent.algorithm != .none and out.intent.credential == null) {
+            out.intent.blocked = true;
+            try diags.report(.err, encrypt_line, "ENCRYPTKEY= is required when ENCRYPT=AES or ENCRYPT=AES2.", .{});
+        }
+    }
+    return out;
+}
+
+/// Remove ENCRYPT=/ENCRYPTKEY= from a DATA-step output option list after the
+/// intent has been captured. Other dataset options are preserved verbatim.
+pub fn stripEncryptionOptions(a: std.mem.Allocator, opt_toks: []const lex.Token) ![]lex.Token {
+    const out = try a.alloc(lex.Token, opt_toks.len);
+    var n: usize = 0;
+    var i: usize = 0;
+    while (i < opt_toks.len) {
+        if (opt_toks[i].tag == .name and i + 1 < opt_toks.len and opt_toks[i + 1].tag == .eq) {
+            if (isEncryptionKeyName(opt_toks[i].text)) {
+                i += 2;
+                skipOptionValue(opt_toks, &i);
+                continue;
+            }
+            out[n] = opt_toks[i];
+            n += 1;
+            out[n] = opt_toks[i + 1];
+            n += 1;
+            i += 2;
+            const start = i;
+            skipOptionValue(opt_toks, &i);
+            const count = i - start;
+            if (count > 0) {
+                @memcpy(out[n .. n + count], opt_toks[start..i]);
+                n += count;
+            }
+            continue;
+        }
+        out[n] = opt_toks[i];
+        n += 1;
+        i += 1;
+    }
+    return out[0..n];
+}
+
 /// Extensions a directory LIBNAME probes for a member, binary (metadata-carrying)
 /// engines FIRST so a `.sas7bdat`/`.xpt` TARGET is preferred over a legacy/staging
 /// `.csv` when both exist (E-sas7write-hookup); `.csv` remains for staging inputs.
@@ -175,9 +413,13 @@ pub const member_exts = [_][]const u8{ ".sas7bdat", ".xpt", ".csv" };
 /// to an engine, for both directory members (`dir/member.ext`) and a libref
 /// pointed straight at one file.
 pub fn readByExt(a: std.mem.Allocator, path: []const u8, bytes: []const u8, name: []const u8) (sas7bdat.Error || xport.Error || diag.Error)!?*Dataset {
+    return readByExtWithOptions(a, path, bytes, name, null);
+}
+
+pub fn readByExtWithOptions(a: std.mem.Allocator, path: []const u8, bytes: []const u8, name: []const u8, credential: ?*const sas7bdat.Credential) (sas7bdat.Error || xport.Error || diag.Error)!?*Dataset {
     if (endsWithIgnoreCase(path, ".csv")) return try readCsv(a, bytes, name);
     if (endsWithIgnoreCase(path, ".xpt")) return try xport.read(a, bytes, name);
-    if (endsWithIgnoreCase(path, ".sas7bdat")) return try sas7bdat.read(a, bytes, name);
+    if (endsWithIgnoreCase(path, ".sas7bdat")) return try sas7bdat.readWithOptions(a, bytes, name, .{ .credential = credential });
     return null;
 }
 
@@ -1534,6 +1776,14 @@ pub fn readFileRaw(a: std.mem.Allocator, path: []const u8) ?[]const u8 {
     return std.Io.Dir.cwd().readFileAlloc(rawIo(), path, a, .limited(1 << 31)) catch null;
 }
 
+pub fn hasIndex(a: std.mem.Allocator, dir: []const u8, member: []const u8) !bool {
+    for ([_][]const u8{ ".sas7bndx", ".SAS7BNDX" }) |ext| {
+        const path = try std.fmt.allocPrint(a, "{s}/{s}{s}", .{ dir, member, ext });
+        if (fileExistsRaw(path)) return true;
+    }
+    return false;
+}
+
 /// Whether a file exists at `path` (existence probe only, nothing is opened).
 /// For the no-`Io` leaf paths (EXIST's disk probe, BUG-existdisk).
 pub fn fileExistsRaw(path: []const u8) bool {
@@ -1589,16 +1839,17 @@ pub fn writeCsv(a: std.mem.Allocator, ds: *const Dataset) diag.Error![]const u8 
     return writeCsvImpl(a, ds, .internal, .{});
 }
 
-/// PROC EXPORT (dbms=csv) differs from the internal writer in two policies, never
+/// PROC EXPORT (dbms=csv) differs from the internal writer in three policies, never
 /// in mechanism (D-001): a missing numeric writes an EMPTY field (`,,`) — a "."
-/// there would be read back as data by a strict reader (BUG-exportmissing) — and
-/// an ATTACHED format is PRESERVED (GH#25): live SAS 9.4 EFI exports
+/// there would be read back as data by a strict reader (BUG-exportmissing) — an
+/// ATTACHED format is PRESERVED (GH#25): live SAS 9.4 EFI exports
 /// `format d yymmdd10.;` as `2024-02-15`, never the day count; BEST12. is only
-/// the DEFAULT for numerics with NO format. This variant is ONLY for the EXPORT
+/// the DEFAULT for numerics with NO format — and a char value loses its LEADING
+/// and TRAILING blanks (GH#112). This variant is ONLY for the EXPORT
 /// code path — the libname TARGET engine keeps the internal rendering (D-001:
 /// scope to the caller, never the shared writer).
 pub fn writeCsvExport(a: std.mem.Allocator, ds: *const Dataset) diag.Error![]const u8 {
-    return writeCsvImpl(a, ds, .exporting, .{});
+    return writeCsvImpl(a, ds, .exporting, .{ .trim = true });
 }
 
 /// How PROC EXPORT shapes a delimited file beyond the CSV defaults
@@ -1620,9 +1871,9 @@ pub fn writeDlmExport(a: std.mem.Allocator, ds: *const Dataset, shape: ExportSha
     return writeCsvImpl(a, ds, .exporting, shape);
 }
 
-/// Which caller is serializing. The impl below forks on this for exactly the two
+/// Which caller is serializing. The impl below forks on this for exactly the three
 /// documented policy differences (missing rendering, BUG-exportmissing; attached
-/// formats, GH#25) — everything else is byte-identical for both callers, per
+/// formats, GH#25; char blank trimming, GH#112) — everything else is byte-identical for both callers, per
 /// D-001's "scope any behavior change to the caller".
 const CsvVariant = enum { internal, exporting };
 
@@ -1721,8 +1972,14 @@ fn writeCsvImpl(a: std.mem.Allocator, ds: *const Dataset, variant: CsvVariant, s
             switch (v) {
                 // An all-blank char value is character-missing → empty field (SDTM
                 // convention). GH#60 makes a quoted `''` a single blank, so `x=""`
-                // must still export empty, not " ". Values with content are written
-                // verbatim (padding like " A " is preserved for round-trip fidelity).
+                // must still export empty, not " ". The INTERNAL libname CSV writes
+                // a value with content verbatim (padding like " A " survives the
+                // readCsv round trip). GH#112 (EXPORT ONLY — D-001): EFI writes a
+                // char value through list `put`, which drops its LEADING and
+                // TRAILING blanks — live SAS 9.4 exports '  ab' as `ab`, ' a b '
+                // as `a b`, and 'cd  ' as `cd` (oracle 9.4M9, DBMS=CSV and =TAB
+                // alike). The trim rides in `shape.trim`, which every PROC EXPORT
+                // caller sets; `appendDlmField` applies it.
                 .str => |s| if (std.mem.trim(u8, s, " ").len != 0) try appendDlmField(a, &buf, s, shape),
                 .num => |x| if (!std.math.isNan(x)) {
                     if (fmt) |f| {
@@ -2449,8 +2706,20 @@ pub fn applyDatasetOptionsObs(a: std.mem.Allocator, ds: *Dataset, opt_toks: []co
 
     var i: usize = 0;
     while (i < opt_toks.len) {
-        // an option is `key = …`; anything else we skip past
+        // KEEP/DROP lists and nested expressions are consumed below. A
+        // leftover option name can indicate a missing equals sign.
+        // Do not echo its value, which may be a credential.
         if (!(opt_toks[i].tag == .name and i + 1 < opt_toks.len and opt_toks[i + 1].tag == .eq)) {
+            if (opt_toks[i].tag == .name and
+                (isEncryptionKeyName(opt_toks[i].text) or eqiTok(opt_toks[i].text, "keep") or eqiTok(opt_toks[i].text, "drop")))
+            {
+                if (input) {
+                    ds.rows = .empty;
+                    if (obs_out) |t| t.* = &.{};
+                } else ds.write_blocked = true;
+                try diags.report(.err, opt_toks[i].line, "Missing '=' for option {s}.", .{try std.ascii.allocUpperString(a, opt_toks[i].text)});
+                return;
+            }
             i += 1;
             continue;
         }
@@ -2565,6 +2834,19 @@ pub fn applyDatasetOptionsObs(a: std.mem.Allocator, ds: *Dataset, opt_toks: []co
                 ds.label = if (txt.len == 0) null else try a.dupe(u8, txt);
             }
             i += 1;
+        } else if (eqiTok(key, "encrypt") or eqiTok(key, "encryptkey")) {
+            // Encrypted INPUT is handled by main.zig's loader (it must have the
+            // credential before the file is read); encrypted DATA-step OUTPUT is
+            // handled by main.runStep through the Library's output-intent map.
+            // Any other writer path reaching this arm has not honored the
+            // request and must not silently write a plaintext member.
+            if (!input) {
+                ds.write_blocked = true;
+                diag.markGap(); // valid SAS output option, not yet supported on this path
+                try diags.report(.err, 0, "dataset option {s}= is only supported on a DATA statement's output data set", .{key});
+                return;
+            }
+            if (i < opt_toks.len) skipOptionValue(opt_toks, &i);
         } else {
             // BUG-wheredsoptswallow: a misspelled or unimplemented option used
             // to fall through this chain and vanish — `set d(wehre=(x>2))`
@@ -3012,7 +3294,7 @@ fn nameIn(list: []const []const u8, name: []const u8) bool {
 pub fn documentedDsoptGap(name: []const u8) bool {
     const words = [_][]const u8{
         "alter",   "bufno",      "bufsize",          "cntllev",   "compress", "dldmgaction",
-        "encrypt", "encryptkey", "extendobscounter", "fileclose", "genmax",   "gennum",
+        "extendobscounter", "fileclose", "genmax",   "gennum",
         "idxname", "idxwhere",   "obsbuf",    "outrep",   "pw",
         "pwreq",   "read",       "repempty",          "replace",   "reuse",
         "sortseq", "spill",      "tobsno",            "type",      "whereup",  "write",
@@ -3043,7 +3325,9 @@ test "CSV round-trip: header, quoting, char/num missing" {
     const text = try writeCsv(a, &ds);
     try std.testing.expectEqualStrings("name,age\n\" A\",40\n,.\n", text); // missing num → "."
     const exp = try writeCsvExport(a, &ds);
-    try std.testing.expectEqualStrings("name,age\n\" A\",40\n,\n", exp); // EXPORT → empty (,,)
+    // EXPORT → empty (,,); GH#112: EXPORT drops leading/trailing blanks, so the
+    // field is bare `A` while the internal writer above keeps `" A "`.
+    try std.testing.expectEqualStrings("name,age\nA,40\n,\n", exp);
 
     // parse it back: `name` stays character, `age` is inferred numeric (BUG-csvnumtype)
     const back = try readCsv(a, text, "d2");
@@ -4371,4 +4655,139 @@ test "STAT-DATASET-001: TYPE= output option, input override, sidecar round trip"
     try applyLabelSidecar(a, &back, side);
     try std.testing.expectEqualStrings("CORR", back.ds_type.?);
     try std.testing.expect(back.columns.items[0].label == null); // marker never lands on a column
+}
+
+fn tokenizeOptionList(a: std.mem.Allocator, src: []const u8) ![]lex.Token {
+    var lex_diags = diag.Diagnostics.init(a);
+    const toks = try lex.tokenize(a, src, &lex_diags);
+    return toks[0 .. toks.len - 1]; // strip the synthesised EOF token
+}
+
+fn diagTextHas(diags: *const diag.Diagnostics, needle: []const u8) bool {
+    for (diags.list.items) |d| {
+        if (std.mem.indexOf(u8, d.message, needle) != null) return true;
+    }
+    return false;
+}
+
+test "ENCRYPT=/ENCRYPTKEY= parsing, canonicalization, and fail-closed diagnostics" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const t = std.testing;
+    diag.resetGap();
+
+    {
+        var d = diag.Diagnostics.init(a);
+        var opts = try parseEncryptionOptions(try tokenizeOptionList(a, "encrypt=aes encryptkey=\"DemoKey42\""), &d, "out.test");
+        defer opts.intent.deinit();
+        try t.expectEqual(sas7bdat.Encryption.aes, opts.intent.algorithm);
+        try t.expect(opts.saw_encrypt and opts.saw_key and !opts.intent.blocked);
+        try t.expect(opts.intent.credential != null);
+        const cred = &opts.intent.credential.?;
+        try t.expectEqualStrings("DemoKey42", cred.slice());
+        try t.expect(!d.hasErrors());
+    }
+    {
+        var d = diag.Diagnostics.init(a);
+        var opts = try parseEncryptionOptions(try tokenizeOptionList(a, "encrypt=aes encryptkey=demokey42"), &d, "out.test");
+        defer opts.intent.deinit();
+        try t.expectEqual(sas7bdat.Encryption.aes, opts.intent.algorithm);
+        const cred = &opts.intent.credential.?;
+        try t.expectEqualStrings("DEMOKEY42", cred.slice());
+    }
+    {
+        var d = diag.Diagnostics.init(a);
+        var opts = try parseEncryptionOptions(try tokenizeOptionList(a, "encryptkey=\"two words\""), &d, null);
+        defer opts.intent.deinit();
+        try t.expectEqual(sas7bdat.Encryption.none, opts.intent.algorithm);
+        try t.expect(opts.saw_key and !opts.saw_encrypt and !opts.intent.blocked);
+        const cred = &opts.intent.credential.?;
+        try t.expectEqualStrings("two words", cred.slice());
+    }
+    {
+        var d = diag.Diagnostics.init(a);
+        var opts = try parseEncryptionOptions(try tokenizeOptionList(a, "encrypt=aes"), &d, "out.test");
+        defer opts.intent.deinit();
+        try t.expect(opts.intent.blocked);
+        try t.expect(diagTextHas(&d, "ENCRYPTKEY= is required"));
+    }
+    {
+        var big: [65]u8 = undefined;
+        @memset(&big, 'k');
+        const src = try std.fmt.allocPrint(a, "encryptkey=\"{s}\"", .{big[0..]});
+        var d = diag.Diagnostics.init(a);
+        var opts = try parseEncryptionOptions(try tokenizeOptionList(a, src), &d, "out.test");
+        defer opts.intent.deinit();
+        try t.expect(opts.intent.blocked);
+        try t.expect(diagTextHas(&d, "Invalid ENCRYPTKEY="));
+        for (d.list.items) |diag_item| {
+            try t.expect(std.mem.indexOf(u8, diag_item.message, big[0..]) == null);
+        }
+    }
+    {
+        var d = diag.Diagnostics.init(a);
+        var opts = try parseEncryptionOptions(try tokenizeOptionList(a, "encrypt=yes encryptkey=\"DemoKey42\""), &d, "out.test");
+        defer opts.intent.deinit();
+        try t.expect(opts.intent.blocked);
+        try t.expect(diagTextHas(&d, "proprietary encryption"));
+        try t.expect(diag.gapHit());
+        diag.resetGap();
+    }
+    {
+        var d = diag.Diagnostics.init(a);
+        var opts = try parseEncryptionOptions(try tokenizeOptionList(a, "where=(encryptkey=\"inside\") keep=x encryptkey encrypt"), &d, "out.test");
+        defer opts.intent.deinit();
+        try t.expect(!opts.saw_key);
+        try t.expect(opts.intent.credential == null);
+        try t.expect(!opts.intent.blocked);
+        try t.expect(!d.hasErrors());
+    }
+    diag.resetGap();
+}
+
+test "stripEncryptionOptions preserves other options and WHERE content" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const stripped = try stripEncryptionOptions(a, try tokenizeOptionList(a, "keep=x encrypt=aes encryptkey=\"DemoKey42\" where=(encryptkey=\"inside\")"));
+    var has_encrypt = false;
+    var has_inner = false;
+    var has_keep = false;
+    var has_where = false;
+    for (stripped) |tok| {
+        if (tok.tag == .name and eqiTok(tok.text, "encrypt")) has_encrypt = true;
+        if (tok.tag == .name and eqiTok(tok.text, "encryptkey")) has_inner = true;
+        if (tok.tag == .name and eqiTok(tok.text, "keep")) has_keep = true;
+        if (tok.tag == .name and eqiTok(tok.text, "where")) has_where = true;
+    }
+    try std.testing.expect(!has_encrypt);
+    try std.testing.expect(has_inner);
+    try std.testing.expect(has_keep);
+    try std.testing.expect(has_where);
+}
+
+test "output-path ENCRYPT= blocks the dataset; input ENCRYPTKEY= is consumed" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var out = Dataset.init(a, "out");
+    _ = try out.addColumn("x", .num);
+    try out.appendRow(&.{.{ .num = 1 }});
+    diag.resetGap();
+    var d = diag.Diagnostics.init(a);
+    try applyDatasetOptions(a, &out, try tokenizeOptionList(a, "encrypt=aes encryptkey=\"DemoKey42\""), &d, false);
+    try std.testing.expect(d.hasErrors());
+    try std.testing.expect(out.write_blocked);
+    try std.testing.expect(diag.gapHit());
+
+    var inp = Dataset.init(a, "in");
+    _ = try inp.addColumn("x", .num);
+    diag.resetGap();
+    var d2 = diag.Diagnostics.init(a);
+    try applyDatasetOptions(a, &inp, try tokenizeOptionList(a, "encryptkey=\"DemoKey42\""), &d2, true);
+    try std.testing.expect(!d2.hasErrors());
+    try std.testing.expect(!inp.write_blocked);
+    try std.testing.expect(!diag.gapHit());
+    diag.resetGap();
 }

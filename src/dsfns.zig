@@ -219,6 +219,16 @@ pub fn onDisk(name: []const u8) bool {
     return diskPath(name) != null;
 }
 
+/// PROC DATASETS can name an unqualified BASE= under LIB= without
+/// loading it. Never let that turn an encrypted file into a new plain base.
+pub fn encryptedOnDisk(name: []const u8) bool {
+    const path = diskPath(name) orelse return false;
+    if (!sio.endsWithIgnoreCase(path, ".sas7bdat")) return false;
+    const bytes = sio.readFileRaw(std.heap.page_allocator, path) orelse return true;
+    defer std.heap.page_allocator.free(bytes);
+    return (@import("sas7bdat.zig").detectEncryption(bytes) catch return true) != .none;
+}
+
 /// OPEN(member): a positive dsid, or 0 if the table does not exist. A member
 /// that lives only on disk under a bound libref (never SET) is lazy-loaded
 /// (GAP-opendisk). ponytail: the load cache is per run (cleared on rebind);
@@ -229,6 +239,7 @@ pub fn open(name: []const u8) f64 {
     // only data set option honoured here (SAS 9.4 run: ATTRC TYPE then reads
     // COV); the dsid sees a shallow copy whose type is the override.
     if (typeOverride(name)) |ov| {
+        if (bound) |lib| if (lib.encryptedMember(ov.member) != null) return 0;
         const src = find(ov.member) orelse loadFromDisk(ov.member) orelse return 0;
         const copy = arena().create(Dataset) catch return 0;
         copy.* = src.*;
@@ -236,6 +247,8 @@ pub fn open(name: []const u8) f64 {
         opens.append(arena(), .{ .ds = copy }) catch return 0;
         return @floatFromInt(opens.items.len);
     }
+    // OPEN has no authenticated credential here, even after a keyed SET.
+    if (bound) |lib| if (lib.encryptedMember(name) != null) return 0;
     const ds = find(name) orelse loadFromDisk(name) orelse return 0;
     opens.append(arena(), .{ .ds = ds }) catch return 0;
     return @floatFromInt(opens.items.len);
