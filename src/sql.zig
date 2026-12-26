@@ -1237,6 +1237,16 @@ fn runStmt(arena: std.mem.Allocator, out: *std.ArrayList(u8), lib: *Library, dia
     // F1: under NOEXEC every side-effecting statement is syntax-checked but NOT run —
     // a `noexec` dry-run of a destructive DROP/DELETE/UPDATE/CREATE must not mutate.
     if (g_opts.noexec) return 0;
+    // These writers do not parse dataset options or preserve encryption.
+    // In particular, DELETE must never mistake a key option for no WHERE.
+    if (tkKw(stmt[0], "update") or tkKw(stmt[0], "insert") or tkKw(stmt[0], "delete") or tkKw(stmt[0], "alter")) {
+        if (sqlTargetName(stmt)) |name| {
+            if (lib.encryptedMember(name) != null) {
+                diag.markGap();
+                return diags.fail(error.ExecError, stmt[0].line, "PROC SQL: {s} of encrypted member {s} is not supported", .{ stmt[0].text, name });
+            }
+        }
+    }
     if (tkKw(stmt[0], "drop")) {
         try runDrop(arena, lib, diags, stmt);
         return 0;
@@ -1556,6 +1566,7 @@ fn libRemove(arena: std.mem.Allocator, lib: *Library, name: []const u8) bool {
 /// into N`, `update N`, `delete from N`) — skips the connector keyword.
 fn sqlTargetName(stmt: []const Token) ?[]const u8 {
     var i: usize = 1; // past the leading keyword
+    if (atKw(stmt, 0, "delete") and atTag(stmt, i, .star)) i += 1;
     if (atKw(stmt, i, "table") or atKw(stmt, i, "into") or atKw(stmt, i, "from")) i += 1;
     return if (atTag(stmt, i, .name)) stmt[i].text else null;
 }
@@ -2473,6 +2484,10 @@ fn runDelete(arena: std.mem.Allocator, lib: *Library, diags: *diag.Diagnostics, 
     };
     i += 1;
     const ds = lib.find(name) orelse return tableNotFound(arena, diags, name, stmt[0].line);
+    if (atTag(stmt, i, .lparen)) {
+        diag.markGap();
+        return diags.fail(error.ExecError, stmt[i].line, "PROC SQL: dataset options on a DELETE target are not supported", .{});
+    }
     if (!(atKw(stmt, i, "where"))) {
         ds.rows = .empty; // DELETE FROM t; → remove every row
         return;
@@ -5929,8 +5944,8 @@ fn unsupportedDict(arena: std.mem.Allocator, name: []const u8) void {
 /// omit most symbols — worse than a visible error for clinical use.
 fn synthDictView(arena: std.mem.Allocator, lib: *Library, name: []const u8) !?*Dataset {
     return switch (dictKind(name).?) {
-        .columns => try io.buildVcolumn(arena, lib.names.items, lib.sets.items),
-        .tables => try io.buildVtable(arena, lib.names.items, lib.sets.items),
+        .columns => try lib.dictionaryView(arena, .columns),
+        .tables => try lib.dictionaryView(arena, .tables),
         .catalogs => blk: {
             // ponytail: CREATED, MODIFIED, ALIAS and LEVEL are not kept; the
             // identifying columns are (as VTABLE keeps a subset of TABLES).
