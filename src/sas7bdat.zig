@@ -2155,6 +2155,24 @@ test "writer emits 64-bit MIX metadata layout with standard subheaders" {
     try t.expectEqual(@as(u8, 0x33), bytes[32]);
     try t.expectEqual(@as(u8, 0x33), bytes[35]);
 
+    // Measured from stat_dataset001_plain.sas7bdat, written by real SAS 9.4M9
+    // on 64-bit Linux. A round trip through our reader misses changes here.
+    // Changing these expectations requires a fresh real-SAS run. Never update
+    // them just to match the writer.
+    const expected_platform = [_]u8{
+        0x33, 0x22, 0x00, 0x33, 0x33, 0x01, 0x02, 0x31,
+        0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x14,
+        0x00, 0x00, 0x03, 0x01, 0x18, 0x1f, 0x10, 0x11,
+        0x33, 0x22, 0x00, 0x33, 0x33, 0x01, 0x02, 0x31,
+        0x01, 0x33, 0x01, 0x23, 0x33, 0x00, 0x14, 0x14,
+        0x00, 0x20, 0x03, 0x01, 0x00, 0x00, 0x00, 0x00,
+        0x00, 0x00, 0x00, 0x00,
+    };
+    try t.expectEqualSlices(u8, &expected_platform, bytes[0x20..0x54]);
+    try t.expectEqualStrings("SAS FILE", bytes[0x54..0x5c]);
+    try t.expectEqualStrings("9.0401M9", bytes[0xe0..0xe8]);
+    try t.expectEqualStrings("Linux\x00\x00\x00", bytes[0xe8..0xf0]);
+
     const page = bytes[hlen..][0..psize];
     const mask = rd32(bytes, 0x148);
     try t.expectEqual(mask ^ 1, rd32(page, 0));
