@@ -1,0 +1,7 @@
+set inside PROC FORMAT
+second line, between two VALUEs
+Obs   x
+
+  1   a
+  2   b
+foot inside PROC FORMAT

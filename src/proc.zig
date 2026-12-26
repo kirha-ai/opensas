@@ -13990,6 +13990,15 @@ pub fn runFormat(cx: ProcCtx, toks: []const Token) diag.Error!void {
             try parseInvalue(arena, diags, toks, &i, &infs);
             continue;
         }
+        // BUG-formatglobalstmt (D-014): a legal mid-step global — TITLE,
+        // FOOTNOTE, OPTIONS, FILENAME, ODS were hoisted and EXECUTED before this
+        // step, LIBNAME by the pre-pass, the inert set is unobservable. The
+        // loop used to end in its own keyword list, so `title "t";` killed the
+        // step and the format was never created (SAS 9.4M9: &syserr 0).
+        if (@import("parser.zig").midStepGlobalEnd(toks, i)) |end| {
+            i = end;
+            continue;
+        }
         if (!tkKw(toks[i], "value"))
             return diags.fail(error.ParseError, toks[i].line, "PROC FORMAT: statement {s} is not supported (only VALUE, INVALUE and PICTURE)", .{toks[i].text});
         i += 1; // past `value`

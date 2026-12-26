@@ -260,6 +260,36 @@ pub fn isMidStepSkippable(text: []const u8) bool {
     return isHoistedGlobalKw(text) or isInertGlobalKw(text) or std.ascii.eqlIgnoreCase(text, "libname");
 }
 
+/// The D-014 arm of a PROC statement loop, in ONE place so the loops stop
+/// drifting apart (BUG-formatglobalstmt, BUG-globalstmtloops: FORMAT and EXPORT
+/// each ended in a private keyword list and killed the step on a legal
+/// `title`). `i` must be at a statement start. When `toks[i]` opens a mid-step
+/// global the top level already HANDLED (isMidStepSkippable), returns the index
+/// of its terminating `;` (or `toks.len`): the whole statement is skipped,
+/// name-token arguments included (`options nodate`, `title j=c "x"`). Null for
+/// anything else — the caller's own arms and its fail-loud `else` decide.
+/// NOT for PROC SQL: main.segments does not hoist out of SQL, so skipping
+/// there would lose the effect (sql.zig runs the statement in source order).
+pub fn midStepGlobalEnd(toks: []const Token, i: usize) ?usize {
+    if (i >= toks.len or toks[i].tag != .name or !isMidStepSkippable(toks[i].text)) return null;
+    var j = i;
+    while (j < toks.len and toks[j].tag != .semicolon and toks[j].tag != .eof) j += 1;
+    return j;
+}
+
+test "midStepGlobalEnd: skips a whole mid-step global to its `;`, nothing else" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    var diags = diag.Diagnostics.init(arena.allocator());
+    const toks = try lex.tokenize(arena.allocator(), "title j=c \"x\"; options nodate; value a 1=\"b\";", &diags);
+    // `title j=c "x"` — the name-token args go with it: index of its `;`
+    try std.testing.expectEqual(@as(?usize, 5), midStepGlobalEnd(toks, 0));
+    try std.testing.expectEqual(@as(?usize, 8), midStepGlobalEnd(toks, 6));
+    try std.testing.expectEqual(@as(?usize, null), midStepGlobalEnd(toks, 9)); // VALUE: the loop's own
+    try std.testing.expectEqual(@as(?usize, null), midStepGlobalEnd(toks, 5)); // a `;`
+    try std.testing.expectEqual(@as(?usize, null), midStepGlobalEnd(toks, toks.len));
+}
+
 fn startsWithI(text: []const u8, prefix: []const u8) bool {
     return text.len >= prefix.len and std.ascii.eqlIgnoreCase(text[0..prefix.len], prefix);
 }
