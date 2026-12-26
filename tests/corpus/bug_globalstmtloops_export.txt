@@ -1,0 +1,6 @@
+set inside PROC EXPORT
+Obs   x
+
+  1   1
+  2   2
+foot inside PROC EXPORT

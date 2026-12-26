@@ -1119,6 +1119,7 @@ pub fn run(arena: std.mem.Allocator, out: *std.ArrayList(u8), lib: *Library, dia
     const hdr_end = stmtEnd(toks, i);
     try parseOptions(diags, toks[i..hdr_end]); // statement-header options (F1–F4)
     i = if (hdr_end < toks.len) hdr_end + 1 else hdr_end; // past the header ';'
+    var raw_i = rawStmtNext(toks_in, 0); // the same statement in the unfolded tokens
 
     while (i < toks.len and toks[i].tag != .eof) {
         if (tkKw(toks[i], "quit")) break;
@@ -1130,6 +1131,28 @@ pub fn run(arena: std.mem.Allocator, out: *std.ArrayList(u8), lib: *Library, dia
         // leaves &SQLOBS/&SQLRC untouched.
         if (try titles.set(arena, diags, stmt)) {
             i = if (end < toks.len) end + 1 else end;
+            raw_i = rawStmtNext(toks_in, raw_i);
+            continue;
+        }
+        // BUG-globalstmtloops (D-014): the other legal mid-step globals. The
+        // same predicate as every PROC loop, but NOT the same action: nothing
+        // was hoisted out of this step (above), so skipping OPTIONS / FILENAME
+        // / ODS here would silently lose the effect. They RUN, now, through
+        // the top-level handler — source order, so `options obs=1;` between
+        // two SELECTs limits only the second, as in SAS. LIBNAME was bound by
+        // the whole-program pre-pass and the inert set is unobservable: those
+        // two are skipped. Not SQL statements: &SQLOBS/&SQLRC stay untouched.
+        if (stmt.len > 0 and stmt[0].tag == .name and @import("parser.zig").isMidStepSkippable(stmt[0].text)) {
+            if (@import("parser.zig").isHoistedGlobalKw(stmt[0].text)) {
+                const hook = global_hook orelse
+                    return diags.fail(error.ExecError, stmt[0].line, "PROC SQL: the {s} statement cannot be applied here", .{stmt[0].text});
+                // The RAW statement, `;` included: coalesceDots folded
+                // `work.t` into one name, which the handler does not expect.
+                const raw_end = rawStmtNext(toks_in, raw_i);
+                try hook.run(hook.ctx, arena, titles, diags, toks_in[raw_i..raw_end]);
+            }
+            i = if (end < toks.len) end + 1 else end;
+            raw_i = rawStmtNext(toks_in, raw_i);
             continue;
         }
         // GAP-findwrest: the `o` modifier freezes a call site for the statement,
@@ -1143,8 +1166,27 @@ pub fn run(arena: std.mem.Allocator, out: *std.ArrayList(u8), lib: *Library, dia
         try lib.setMacroVar("sqlobs", try std.fmt.allocPrint(arena, "{d}", .{nobs}));
         try lib.setMacroVar("sqlrc", "0"); // ponytail: 0=success; error-code paths TBD
         i = if (end < toks.len) end + 1 else end; // skip the ';'
+        raw_i = rawStmtNext(toks_in, raw_i);
     }
 }
+
+/// The index just past the `;` that ends the raw statement starting at `i`.
+/// coalesceDots never adds or drops a `;`, so stepping this once per statement
+/// keeps a cursor into the UNFOLDED tokens in step with the folded ones.
+fn rawStmtNext(toks: []const Token, i: usize) usize {
+    const end = stmtEnd(toks, i);
+    return if (end < toks.len and toks[end].tag == .semicolon) end + 1 else end;
+}
+
+/// How PROC SQL runs a mid-step OPTIONS / FILENAME / ODS statement: the
+/// driver's own global-statement handler, installed for the run (main.zig).
+/// Null outside a driver run (unit tests) — the statement then fails loud;
+/// it is never skipped unexecuted (D-014).
+pub const GlobalHook = struct {
+    ctx: *anyopaque,
+    run: *const fn (ctx: *anyopaque, arena: std.mem.Allocator, titles: *Titles, diags: *diag.Diagnostics, toks: []const Token) diag.Error!void,
+};
+pub var global_hook: ?GlobalHook = null;
 
 /// A mnemonic operator emitted as a `.name` token — after one of these a `.` is
 /// the numeric-missing literal, not a member-access dot (so `col ne . group by`
@@ -12979,4 +13021,57 @@ test "BUG-sqlbadqualifier: a qualifier naming no table or correlation name in sc
         }
         try t.expect(seen);
     }
+}
+
+test "BUG-globalstmtloops: PROC SQL runs a mid-step global through the hook, in source order, raw tokens; loud with no hook" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var lib = Library.init(a);
+    const d = try a.create(Dataset);
+    d.* = Dataset.init(a, "t");
+    _ = try d.addColumn("x", .num);
+    try d.appendRow(&.{numV(1)});
+    try lib.put("t", d);
+    var out: std.ArrayList(u8) = .empty;
+    var titles: Titles = .{};
+
+    const Seen = struct {
+        var n: usize = 0;
+        var out_len_at_ods: usize = 0;
+        var ods_toks: usize = 0;
+        var listing: *std.ArrayList(u8) = undefined;
+        fn run(_: *anyopaque, _: std.mem.Allocator, _: *Titles, _: *diag.Diagnostics, toks: []const Token) diag.Error!void {
+            n += 1;
+            if (tkKw(toks[0], "ods")) {
+                out_len_at_ods = listing.items.len;
+                ods_toks = toks.len;
+            }
+        }
+    };
+    Seen.listing = &out;
+    var dummy: u8 = 0;
+    const saved = global_hook;
+    defer global_hook = saved;
+
+    // OPTIONS and ODS reach the hook; LIBNAME (pre-pass) and GOPTIONS (inert)
+    // are skipped without it; TITLE stays SQL's own. The ODS statement arrives
+    // AFTER the first SELECT listed (source order) and UNFOLDED: `ods output
+    // a=work.s;` is 8 tokens raw, 6 once coalesceDots has made `work.s` one.
+    global_hook = .{ .ctx = &dummy, .run = Seen.run };
+    var d1 = diag.Diagnostics.init(a);
+    try run(a, &out, &lib, &d1, &titles, try lex.tokenize(a,
+        "proc sql; options nodate; select x from t; libname z 'p'; goptions reset=all; title 'k'; " ++
+            "ods output a=work.s; select x from t; quit;", &d1));
+    try std.testing.expect(!d1.hasErrors());
+    try std.testing.expectEqual(@as(usize, 2), Seen.n);
+    try std.testing.expect(Seen.out_len_at_ods > 0 and Seen.out_len_at_ods < out.items.len);
+    try std.testing.expectEqual(@as(usize, 8), Seen.ods_toks);
+
+    // No hook: the statement is not skipped unexecuted — it fails loud, named.
+    global_hook = null;
+    var d2 = diag.Diagnostics.init(a);
+    try std.testing.expectError(error.ExecError, run(a, &out, &lib, &d2, &titles, try lex.tokenize(a,
+        "proc sql; options nodate; select x from t; quit;", &d2)));
+    try std.testing.expect(d2.hasErrors());
 }

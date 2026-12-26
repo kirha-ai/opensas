@@ -1,0 +1,3 @@
+UNSUPPORTED: PROC SQL: unsupported statement
+ERROR(L13): PROC FORMAT: statement titlex is not supported (only VALUE, INVALUE and PICTURE)
+ERROR(L18): PROC EXPORT: statement option optionz is not supported

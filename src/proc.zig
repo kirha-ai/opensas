@@ -13034,6 +13034,13 @@ pub fn runExport(cx: ProcCtx, toks: []const Token) diag.Error!void {
             i += 3;
             continue;
         }
+        // BUG-globalstmtloops (D-014): a legal mid-step global is skipped —
+        // the top level already executed it (hoist / LIBNAME pre-pass) or it is
+        // inert. It used to reach the fail-loud below as a "statement option".
+        if (@import("parser.zig").midStepGlobalEnd(toks, i)) |end| {
+            i = end;
+            continue;
+        }
         // GAP-procopts: any other sub-statement used to be skipped token by
         // token — a typo'd `putname=no` silently re-armed the header row.
         // SPLIT: DELIMITER=/DBENCODING=/FMTLIB=/META= are the documented

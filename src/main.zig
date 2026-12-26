@@ -303,6 +303,11 @@ pub fn interpret(a: std.mem.Allocator, out: *std.ArrayList(u8), diags: *sas.diag
     // stale pointer to this stack slot would outlive the arena.
     sas.macro.setLiveSession(&session);
     defer sas.macro.setLiveSession(null);
+    // BUG-globalstmtloops: PROC SQL is not hoisted out of (segments), so it
+    // runs its own mid-step OPTIONS/FILENAME/ODS through handleGlobal.
+    const prev_sql_hook = sas.sql.global_hook;
+    sas.sql.global_hook = .{ .ctx = &session, .run = sqlGlobal };
+    defer sas.sql.global_hook = prev_sql_hook;
     const chunks = try rawSegments(a, src);
     var ctx = StepCtx{
         .a = a,
@@ -1815,6 +1820,12 @@ var native_graphics_session: ?*sas.proc.native_graphics.Session = null;
 /// (applyOptionsStmt; BUG-mcompilenotevarlate), so this chain is the VALIDATOR
 /// and a backstop for a hoisted statement the scan hook can miss, never the
 /// first point at which a ch.20 setting takes effect.
+/// sql.GlobalHook: a mid-PROC-SQL global statement, run where it stands.
+fn sqlGlobal(ctx: *anyopaque, a: std.mem.Allocator, g: *Globals, diags: *sas.diag.Diagnostics, toks: []const Token) sas.diag.Error!void {
+    const session: *sas.macro.Session = @ptrCast(@alignCast(ctx));
+    return handleGlobal(a, g, diags, session, toks);
+}
+
 fn handleGlobal(a: std.mem.Allocator, g: *Globals, diags: *sas.diag.Diagnostics, session: *sas.macro.Session, toks: []const Token) !void {
     if (try g.set(a, diags, toks)) return; // TITLE/FOOTNOTE — consumed into the shared state
     const kw = toks[0].text;

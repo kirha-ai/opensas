@@ -1,0 +1,19 @@
+x
+-
+1
+.
+3
+set inside PROC SQL
+x
+-
+1
+*
+3
+set inside PROC SQL
+n
+-
+3
+Obs   x
+
+  1   1
+  2   .
