@@ -1,0 +1,8 @@
+s=. a=miss b=early e=ub f=o g=dot
+s=_ a=_ b=early e=ub f=o g=_
+s=A a=miss b=early e=ub f=ub g=ac
+s=B a=miss b=early e=o f=ub g=ac
+s=C a=miss b=early e=o f=o g=ac
+s=D a=miss b=late e=o f=o g=D
+s=Z a=miss b=late e=o f=o g=Z
+s=5 a=ok b=num e=o f=o g=n

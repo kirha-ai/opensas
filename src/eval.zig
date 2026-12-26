@@ -54,11 +54,23 @@ const InSet = struct {
     },
 };
 
+/// The `o` modifier's frozen arguments (see Evaluator.o_frozen).
+pub const OFrozen = std.AutoHashMapUnmanaged(usize, []const ?[]const u8);
+/// PROC SQL evaluates one statement through many short-lived Evaluators (one
+/// per group, per correlated subquery row, ...), and SAS freezes an `o` call
+/// site for the whole statement: sql.zig points this at a per-statement map
+/// while a statement runs. Null: the Evaluator's own map (a DATA step).
+pub var o_statement: ?*OFrozen = null;
+pub var o_statement_arena: std.mem.Allocator = undefined;
+
 pub const Evaluator = struct {
     arena: std.mem.Allocator,
     pdv: *pdv_mod.Pdv,
     diags: *diag.Diagnostics,
     call_fn: ?CallFn = null,
+    /// PROC SQL: `||` accepts only character operands (SAS 9.4: "ERROR: Concatenation (||)
+    /// requires character operands."); the DATA step converts numerics (BUG-missingrender).
+    strict_concat: bool = false,
     // CALL SET links belong to one DATA step, never to a global PDV pointer.
     set_links: std.AutoHashMapUnmanaged(u64, @import("dsfns.zig").SetBinding) = .empty,
     fetch_message: []const u8 = "",
@@ -80,6 +92,22 @@ pub const Evaluator = struct {
     /// SAS compiles a literal PRXPARSE once per call site, then returns that
     /// site's ID on later rows. Separate sites and variable patterns get new IDs.
     prx_literal_ids: std.AutoHashMapUnmanaged(*const ast.Expr, u32) = .empty,
+    /// GAP-findwmore: the `o` modifier of FINDC / COUNTC / FINDW / SCAN / COUNTW /
+    /// COMPRESS. SAS 9.4 processes the character-list and modifier arguments of
+    /// such a call ONCE: from the first call that carries `o`, that call site
+    /// keeps both for the rest of the step, whatever the arguments hold later
+    /// (measured: `do c='c','a'; r=findc('xaybzc',c,'o'); end;` is 6 and 6). The
+    /// frozen argument values, by argument index, keyed by call site.
+    /// The key is the address of the call's NAME in the source text, not of the
+    /// AST node: PROC SQL parses a select item again for every row, and SAS
+    /// freezes there too (GAP-findwrest).
+    o_frozen: OFrozen = .empty,
+    /// %SYSFUNC / %SCAN: a SCAN that finds no word yields nothing there, not the
+    /// one blank the DATA step and PROC SQL get.
+    in_sysfunc: bool = false,
+    /// True while a frozen call site replays its modifiers: SAS warned about an
+    /// invalid letter once, when it processed them.
+    o_replay: bool = false,
     /// BUG-declaredobjnamevalue: the names this DATA step declared as COMPONENT
     /// OBJECTS (`declare hash h;` / `declare hiter hi;` / `h = _new_ hash();`).
     /// Component Objects Ref printed p.12: "The DECLARE statement tells the
@@ -217,7 +245,9 @@ pub const Evaluator = struct {
             .ge => boolVal(try self.cmp(l, r) != .lt),
             .@"and" => boolVal(l.truthy() and r.truthy()),
             .@"or" => boolVal(l.truthy() or r.truthy()),
-            .concat => .{ .str = try std.mem.concat(self.arena, u8, &.{ try self.concatStr(b.lhs, l), try self.concatStr(b.rhs, r) }) },
+            .concat => if (self.strict_concat and (l == .num or r == .num))
+                return self.diags.fail(error.ExecError, 0, "Concatenation (||) requires character operands.", .{})
+            else .{ .str = try std.mem.concat(self.arena, u8, &.{ try self.concatStr(b.lhs, l), try self.concatStr(b.rhs, r) }) },
         };
     }
 
@@ -396,11 +426,22 @@ pub const Evaluator = struct {
         // declared width from the variable directly — same bare-var precedent as VLENGTH.
         // A non-var arg, or a var with no declared LENGTH (len==0), falls through to the
         // value-based lengthc (counts the value's bytes). LENGTH/LENGTHN (used/trimmed) unaffected.
-        if (std.ascii.eqlIgnoreCase(c.name, "lengthc") and c.args.len == 1 and c.args[0] == .variable) {
+        // GAP-pdvpadmore: LENGTHM of a variable is the same number (10 for $10).
+        if ((std.ascii.eqlIgnoreCase(c.name, "lengthc") or std.ascii.eqlIgnoreCase(c.name, "lengthm")) and c.args.len == 1 and c.args[0] == .variable) {
             if (self.pdv.indexOf(c.args[0].variable)) |i| {
                 const v = self.pdv.vars.items[i];
                 if (v.type == .char and v.len > 0) return .{ .num = @floatFromInt(v.len) };
+                // BUG-pdvpadlen: a computed char variable (`a = substr(v,2,5);`) has
+                // no PDV len but the compiler-inferred descriptor length; its value
+                // is blank-padded to that length in SAS, so LENGTHC reports it.
+                if (v.type == .char and v.desc_len > 0) return .{ .num = @floatFromInt(v.desc_len) };
             }
+        }
+        // GAP-pdvpadmore: an ARRAY ELEMENT is a variable too: `lengthc(t{i})` is the
+        // member's length (`array t{3} $5`: 5; `$12 _temporary_`: 12, SAS 9.4 runs).
+        if ((std.ascii.eqlIgnoreCase(c.name, "lengthc") or std.ascii.eqlIgnoreCase(c.name, "lengthm")) and c.args.len == 1 and c.args[0] == .array_ref) {
+            const v = try self.evalPadded(&c.args[0]);
+            if (v == .str) return .{ .num = @floatFromInt(v.str.len) };
         }
         // `of x:` evaluated AS the call (a CALL statement's args are evaluated
         // one by one, never through the loop below): valid SAS there too
@@ -503,7 +544,7 @@ pub const Evaluator = struct {
             if (prx_subject) |si| if (ai == si and arg.* == .variable) {
                 if (self.pdv.indexOf(arg.variable)) |vi| {
                     const vr = self.pdv.vars.items[vi];
-                    if (vr.type == .char and vr.len > 0) {
+                    if (vr.type == .char and padWidth(vr) > 0) {
                         try argv.append(self.arena, .{ .str = try self.concatStr(arg, try self.eval(arg)) });
                         continue;
                     }
@@ -516,6 +557,16 @@ pub const Evaluator = struct {
             if (ai == 0 and (std.ascii.eqlIgnoreCase(c.name, "substr") or std.ascii.eqlIgnoreCase(c.name, "substrn") or
                 std.ascii.eqlIgnoreCase(c.name, "ksubstr") or std.ascii.eqlIgnoreCase(c.name, "ksubstrb")))
             {
+                try argv.append(self.arena, try self.evalPadded(arg));
+                continue;
+            }
+            // BUG-searchblanks: INDEX / FIND / FINDW / VERIFY see a bare char
+            // variable at its full declared width (`index(s,"t ")` on $6 'cat'
+            // is 3; `verify(w,'abc')` on $10 'abc' is 4), and so does a variable
+            // search argument (SAS does not trim it: needle 't' held in $4 is
+            // 't   '). Literals and computed values keep their own width, so
+            // `index("cat","t ")` stays 0.
+            if (paddedSearchArg(c.name, ai) or paddedSourceArg(c, ai)) {
                 try argv.append(self.arena, try self.evalPadded(arg));
                 continue;
             }
@@ -535,9 +586,27 @@ pub const Evaluator = struct {
             }
         };
         if (self.call_fn) |f| {
+            const replay = if (argv.items.len == c.args.len) try self.freezeOnce(@intFromPtr(c.name.ptr), c.name, argv.items) else false;
+            const saved_replay = self.o_replay;
+            self.o_replay = replay;
+            defer self.o_replay = saved_replay;
             const result = try f(self, c.name, argv.items);
             if (literal_prxparse and result == .num and !result.isMissing())
                 try self.prx_literal_ids.put(self.stateArena(), site, @intFromFloat(result.num));
+            // GAP-pdvpadmore: LAGn(var) returns a value of the variable's length
+            // (`lengthc(lag(w))` on $10 is 10, also for the blank first row).
+            if (result == .str and c.args.len == 1 and c.args[0] == .variable and paddedResultFn(c.name)) {
+                if (self.pdv.indexOf(c.args[0].variable)) |vi| {
+                    const vr = self.pdv.vars.items[vi];
+                    const w = padWidth(vr);
+                    if (vr.type == .char and vr.format == null and result.str.len < w) {
+                        const out = try self.arena.alloc(u8, w);
+                        @memcpy(out[0..result.str.len], result.str);
+                        @memset(out[result.str.len..], ' ');
+                        return .{ .str = out };
+                    }
+                }
+            }
             return result;
         }
         try self.diags.report(.err, 0, "function {s}() is not supported yet", .{c.name});
@@ -664,7 +733,7 @@ pub const Evaluator = struct {
     /// padded to its declared length — what SAS's fixed-width storage hands a
     /// function. Anything else (literal, computed expression, numeric, a var
     /// with no declared length) evaluates unchanged.
-    fn evalPadded(self: *Evaluator, e: *const ast.Expr) Error!Value {
+    pub fn evalPadded(self: *Evaluator, e: *const ast.Expr) Error!Value {
         const name, const v = switch (e.*) {
             .variable => |n| .{ n, try self.evalVariable(n) },
             .array_ref => |ar| blk: {
@@ -679,27 +748,175 @@ pub const Evaluator = struct {
         };
         const i = self.pdv.indexOf(name) orelse return v;
         const vr = self.pdv.vars.items[i];
-        if (vr.type != .char or vr.len == 0 or s.len >= vr.len) return v;
-        const out = try self.arena.alloc(u8, vr.len);
+        const w = padWidth(vr);
+        if (vr.type != .char or w == 0 or s.len >= w) return v;
+        const out = try self.arena.alloc(u8, w);
         @memcpy(out[0..s.len], s);
         @memset(out[s.len..], ' ');
         return .{ .str = out };
     }
 
+    /// Argument slots of a search function that read a variable at full width.
+    fn paddedSearchArg(name: []const u8, ai: usize) bool {
+        const eqi = std.ascii.eqlIgnoreCase;
+        // GAP-searchpadmore: INDEXC / FINDC / COUNT / COUNTC read a bare variable at
+        // full width too (`count(w,' ')` on $10 'abcd' is 6, `countc(w,'cd ')` is 8),
+        // and CAT keeps every variable argument at full width (`cat(w,'|')` is
+        // 11 bytes; CATS / CATT / CATX trim, so they are left alone).
+        if (eqi(name, "index") or eqi(name, "find") or eqi(name, "indexc") or
+            eqi(name, "findc") or eqi(name, "count") or eqi(name, "countc")) return ai <= 1;
+        if (eqi(name, "findw")) return true; // string, word and the delimiter list (a number is unchanged)
+        // GAP-findwmore: SCAN and COUNTW read their string at full width too, so
+        // the trailing blanks of a variable are a word of their own when blank
+        // is no delimiter (SAS 9.4: `length x $10; x='a,b,';` gives
+        // countw(x,',') = 3 and a blank scan(x,-1,',')).
+        // GAP-findwrest: and a delimiter list held in a variable is its full
+        // width, so a list shorter than its variable makes blank a delimiter
+        // (SAS 9.4: `length dl $5; dl=',';` gives scan('a b,c d',1,dl) = `a`).
+        if (eqi(name, "scan")) return ai == 0 or ai == 2;
+        if (eqi(name, "countw")) return ai <= 1;
+        if (eqi(name, "compress")) return ai == 1;
+        if (eqi(name, "indexw")) return ai == 2;
+        return eqi(name, "verify") or eqi(name, "cat");
+    }
+
+    /// The `o` modifier (see `o_frozen`). `argv` is the evaluated argument list of
+    /// the call at `site`: a frozen site gets its character-list and modifier
+    /// arguments replaced by the kept ones (returns true); a call whose modifiers
+    /// hold `o` freezes them. COUNT takes `o` too but has nothing to keep: its
+    /// arguments are read again at every call (measured on SAS 9.4).
+    pub fn freezeOnce(self: *Evaluator, site: usize, name: []const u8, argv: []Value) Error!bool {
+        const eqi = std.ascii.eqlIgnoreCase;
+        // (first frozen slot, modifier slot); FINDC and FINDW take a start
+        // position among the optional arguments, so their modifier slot is found
+        // by type below.
+        const Slots = struct { first: usize, mods: ?usize };
+        const slots: Slots = if (eqi(name, "countc") or eqi(name, "countw") or eqi(name, "compress"))
+            .{ .first = 1, .mods = 2 }
+        else if (eqi(name, "scan"))
+            .{ .first = 2, .mods = 3 }
+        else if (eqi(name, "findc"))
+            .{ .first = 1, .mods = null }
+        else if (eqi(name, "findw"))
+            .{ .first = 2, .mods = null }
+        else
+            return false;
+        if (argv.len <= slots.first) return false;
+        const map = o_statement orelse &self.o_frozen;
+        if (map.get(site)) |kept| {
+            for (kept, 0..) |k, i| if (k) |text| {
+                if (i < argv.len and argv[i] == .str) argv[i] = .{ .str = text };
+            };
+            return true;
+        }
+        var mods: ?[]const u8 = null;
+        if (slots.mods) |mi| {
+            if (mi < argv.len and argv[mi] == .str) mods = argv[mi].str;
+        } else if (eqi(name, "findc")) {
+            for (argv[2..]) |a| if (a == .str and std.mem.indexOfAny(u8, a.str, "oO") != null) {
+                mods = a.str;
+            };
+        } else {
+            // FINDW: the second character argument after the word.
+            var nstr: usize = 0;
+            for (argv[2..]) |a| if (a == .str) {
+                nstr += 1;
+                if (nstr == 2) mods = a.str;
+            };
+        }
+        if (mods == null or std.mem.indexOfAny(u8, mods.?, "oO") == null) return false;
+        const sa = if (o_statement != null) o_statement_arena else self.stateArena();
+        const kept = try sa.alloc(?[]const u8, argv.len);
+        for (argv, 0..) |a, i| kept[i] = if (i >= slots.first and a == .str) try sa.dupe(u8, a.str) else null;
+        try map.put(sa, site, kept);
+        return false;
+    }
+
+    /// GAP-pdvpadmore: argument slots of functions that read a bare character
+    /// variable (or array element) at its full length, because in SAS the value
+    /// IS blank-padded and these functions keep or see the trailing blanks. All
+    /// measured on SAS 9.4 with `length w $10; w='abcd';`: upcase / lowcase /
+    /// left / propcase give 10 bytes, right(w) is '      abcd',
+    /// reverse(w) '      dcba', translate(w,'_',' ') and tranwrd(w,' ','_') are
+    /// 'abcd______', compress(w,'a') is 9 bytes, compbl(w) 5, quote(w) 12,
+    /// repeat(w,1) 20, scan(c,2,',') keeps the tail blanks, char(w,7) is a blank,
+    /// md5(w) / sha256(w) hash all 10 bytes, urlencode(w) ends in six %20,
+    /// input(w,$5.) is 5 bytes, notalpha(w) / anyspace(w) are 5, and
+    /// ifc(1,w,'x') / coalescec(w,'x') / choosec(1,w,'x') return the 10 bytes.
+    /// A nested call needs nothing more: `substr(upcase(w),2,7)` is 7 bytes
+    /// because UPCASE already returned 10. TRIM / STRIP / CATS / SCAN with blank
+    /// delimiters drop the blanks themselves, so they are not listed.
+    fn paddedSourceArg(c: ast.Call, ai: usize) bool {
+        const eqi = std.ascii.eqlIgnoreCase;
+        const name = c.name;
+        if (eqi(name, "coalescec")) return true;
+        if (eqi(name, "ifc")) return ai >= 1;
+        if (eqi(name, "choosec") or eqi(name, "catq")) return ai >= 1;
+        if (eqi(name, "hashing") or eqi(name, "hashing_hex")) return ai == 1;
+        // GAP-pdvpadrest: the target and the replacement of TRANWRD / TRANSTRN and
+        // the character lists of TRANSLATE are read at full width too (SAS 9.4:
+        // with fr $3 = 'b', tranwrd('abc b',fr,'x') finds nothing, the target is
+        // `b` and two blanks).
+        if (eqi(name, "tranwrd") or eqi(name, "transtrn") or eqi(name, "translate")) return true;
+        if (ai != 0) return false;
+        // INPUT / INPUTC: only a character informat reads the blanks as data
+        if (eqi(name, "input")) return c.args.len == 2 and c.args[1] == .str and c.args[1].str.len > 0 and c.args[1].str[0] == '$';
+        // PUT with $CHARw. / $HEXw.: `put(w,$char.)` is 10 bytes and `put(w,$hex.)`
+        // 20 hex digits. Other character formats are left alone (a user format
+        // looks the trimmed value up).
+        if (eqi(name, "put")) {
+            if (c.args.len != 2 or c.args[1] != .str) return false;
+            const spec = c.args[1].str;
+            // GAP-pdvpadrest: a width-less $UPCASE. / $QUOTE. takes the variable's
+            // length (`put(w,$upcase.)` is 10 bytes, `put(w,$quote.)` 12).
+            if (eqi(spec, "$upcase.") or eqi(spec, "$quote.")) return true;
+            return (spec.len >= 5 and eqi(spec[0..5], "$char")) or (spec.len >= 4 and eqi(spec[0..4], "$hex"));
+        }
+        inline for (.{
+            "upcase",    "lowcase",    "left",       "right",   "reverse", "propcase",
+            "translate", "tranwrd",    "transtrn",   "compress", "compbl",  "quote",
+            "repeat",    "scan",       "char",       "md5",     "sha256",  "dequote",
+            "sha256hex", "urlencode",  "htmlencode", "inputc",  "kupcase", "klowcase",
+            "kreverse",  "kverify",
+        }) |f| if (eqi(name, f)) return true;
+        // the ANY* / NOT* character-class searches
+        if (name.len > 3 and (eqi(name[0..3], "any") or eqi(name[0..3], "not"))) {
+            inline for (.{ "alpha", "alnum", "digit", "punct", "space", "upper", "lower", "xdigit", "graph", "print", "cntrl", "name", "first" }) |cls|
+                if (eqi(name[3..], cls)) return true;
+        }
+        return false;
+    }
+
+    fn paddedResultFn(name: []const u8) bool {
+        const eqi = std.ascii.eqlIgnoreCase;
+        if (name.len >= 3 and eqi(name[0..3], "lag")) {
+            for (name[3..]) |ch| if (!std.ascii.isDigit(ch)) return false;
+            return true;
+        }
+        return false;
+    }
+
     /// The argument slot holding what a character search function looks for.
     fn blankSearchArg(name: []const u8) ?usize {
-        const first_after_source = [_][]const u8{ "index", "indexc", "find", "findc", "findw", "count", "countc", "tranwrd", "transtrn" };
+        const first_after_source = [_][]const u8{ "index", "__contains", "indexc", "find", "findc", "findw", "count", "countc", "tranwrd", "transtrn" };
         for (first_after_source) |n| if (std.ascii.eqlIgnoreCase(name, n)) return 1;
         return if (std.ascii.eqlIgnoreCase(name, "translate")) 2 else null;
     }
 
     fn concatStr(self: *Evaluator, e: *const ast.Expr, v: Value) Error![]const u8 {
         const s = try self.toStr(v);
-        if (e.* != .variable) return s;
-        const i = self.pdv.indexOf(e.variable) orelse return s;
+        // GAP-pdvpadmore: an array element is a variable like any other
+        // (`t{i}||'|'` with `array t{3} $5` is 6 bytes, SAS 9.4 run)
+        const name = switch (e.*) {
+            .variable => |n| n,
+            .array_ref => |ar| if (v == .str) try self.arrayElemName(ar) else return s,
+            else => return s,
+        };
+        const i = self.pdv.indexOf(name) orelse return s;
         const vr = self.pdv.vars.items[i];
-        if (vr.type != .char or vr.len == 0 or s.len >= vr.len) return s;
-        const out = try self.arena.alloc(u8, vr.len);
+        const w = padWidth(vr);
+        if (vr.type != .char or w == 0 or s.len >= w) return s;
+        const out = try self.arena.alloc(u8, w);
         @memcpy(out[0..s.len], s);
         @memset(out[s.len..], ' ');
         return out;
@@ -727,6 +944,14 @@ pub const Evaluator = struct {
         self.diags.report(.note, 0, fmt, args) catch {};
     }
 };
+
+/// BUG-pdvpadlen: the width SAS blank-pads a char variable to when a function
+/// or `||` reads it: the declared LENGTH, else the compiler-inferred descriptor
+/// length of a computed assignment (`a = substr(v,2,5)` is $8 and reads as 8
+/// bytes). 0 = unknown width, value read as stored.
+fn padWidth(vr: anytype) usize {
+    return if (vr.len > 0) vr.len else vr.desc_len;
+}
 
 fn boolVal(b: bool) Value {
     return .{ .num = if (b) 1 else 0 };

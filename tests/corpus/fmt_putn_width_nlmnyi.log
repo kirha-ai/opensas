@@ -1,0 +1,158 @@
+P 1 [  1,234.57          ] _ERROR_=0
+P 2 [    1,234.57        ] _ERROR_=0
+P 3 [     1,234.6        ] _ERROR_=0
+P 4 [       1,235        ] _ERROR_=0
+P 5 [  $1,235            ] _ERROR_=0
+P 6 [  $1,234.567        ] _ERROR_=0
+P 7 [ 1.2E+03            ] _ERROR_=0
+P 8 [ 1.23457E+03        ] _ERROR_=0
+P 9 [04JUL2020           ] _ERROR_=0
+P 10 [04JUL20             ] _ERROR_=0
+P 11 [04JUL20             ] _ERROR_=0
+P 12 [2020-07-04          ] _ERROR_=0
+P 13 [20-07-04            ] _ERROR_=0
+P 14 [   1234.57          ] _ERROR_=0
+P 15 [    1234.6          ] _ERROR_=0
+P 16 [1234.6              ] _ERROR_=0
+P 17 [1234.6              ] _ERROR_=0
+P 18 [01234.57            ] _ERROR_=0
+P 19 [0001234.57          ] _ERROR_=0
+P 20 [  1,234.57          ] _ERROR_=0
+P 21 [1234.6              ] _ERROR_=0
+P 22 [     1,235          ] _ERROR_=0
+NOTE: Argument 3 to function PUTN is invalid.
+P 23 [                    ] _ERROR_=1
+P 24 [  1,234.57          ] _ERROR_=0
+P 25 [  1234.6            ] _ERROR_=0
+P 26 [  1234.6            ] _ERROR_=0
+P 27 [  123457%           ] _ERROR_=0
+NOTE: Argument 3 to function PUTN is invalid.
+P 28 [                    ] _ERROR_=1
+P 29 [1E3                 ] _ERROR_=0
+NOTE: Argument 4 to function PUTN is invalid.
+P 30 [                    ] _ERROR_=1
+P 31 [000004D2            ] _ERROR_=0
+P 32 [MCCXXXIV            ] _ERROR_=0
+NOTE: Argument 3 to function PUTN is invalid.
+P 33 [                    ] _ERROR_=1
+P 34 [    1234.567        ] _ERROR_=0
+P 35 [       1,235        ] _ERROR_=0
+P 36 [ 1,235              ] _ERROR_=0
+P 37 [       1,235        ] _ERROR_=0
+P 38 [abc                 ] _ERROR_=0
+P 39 [ABCD                ] _ERROR_=0
+P 40 [ab                  ] _ERROR_=0
+P 41 [abc                 ] _ERROR_=0
+P 42 ["abcdef"            ] _ERROR_=0
+P 43 [616263              ] _ERROR_=0
+P 44 [abcde               ] _ERROR_=0
+P 45 [ABCDEF              ] _ERROR_=0
+P 46 [abcdef              ] _ERROR_=0
+P 47 [      1234.5        ] _ERROR_=0
+P 48 [        1234        ] _ERROR_=0
+P 49 [      123.45        ] _ERROR_=0
+P 50 [      123.45        ] _ERROR_=0
+P 51 [         123        ] _ERROR_=0
+P 52 [       22100        ] _ERROR_=0
+P 53 [       12.34        ] _ERROR_=0
+P 54 [       123.4        ] _ERROR_=0
+P 55 [abc                 ] _ERROR_=0
+P 56 [ABCD                ] _ERROR_=0
+P 57 [abcde               ] _ERROR_=0
+NOTE: Argument 3 to function PUTN is invalid.
+E6 1 1 [        ] _ERROR_=1
+NOTE: Argument 3 to function PUTN is invalid.
+E6 1 2 [        ] _ERROR_=1
+NOTE: Argument 3 to function PUTN is invalid.
+E6 1 3 [        ] _ERROR_=1
+NOTE: Argument 3 to function PUTN is invalid.
+E6 1 4 [        ] _ERROR_=1
+NOTE: Argument 3 to function PUTN is invalid.
+E6 1 5 [        ] _ERROR_=1
+NOTE: Argument 3 to function PUTN is invalid.
+E6 1 6 [        ] _ERROR_=1
+NOTE: Argument 3 to function PUTN is invalid.
+E6 4 1 [        ] _ERROR_=1
+NOTE: Argument 3 to function PUTN is invalid.
+E6 4 2 [        ] _ERROR_=1
+NOTE: Argument 3 to function PUTN is invalid.
+E6 4 3 [        ] _ERROR_=1
+NOTE: Argument 3 to function PUTN is invalid.
+E6 4 4 [        ] _ERROR_=1
+NOTE: Argument 3 to function PUTN is invalid.
+E6 4 5 [        ] _ERROR_=1
+NOTE: Argument 3 to function PUTN is invalid.
+E6 4 6 [        ] _ERROR_=1
+s=  c=abcdef x=1234.567 dte=22100 y=-12345 _ERROR_=1 _N_=1
+NL nlmnyi 1 0 0 [USD1,235                          ]
+NL nlmnyi 1 6 0 [******                            ]
+NL nlmnyi 1 8 2 [USD1235                           ]
+NL nlmnyi 1 10 2 [USD1234.6                         ]
+NL nlmnyi 1 12 0 [   USD1,235                       ]
+NL nlmnyi 1 15 2 [   USD1,234.57                    ]
+NL nlmnyi 1 15 3 [  USD1,234.567                    ]
+NL nlmnyi 1 20 3 [       USD1,234.567               ]
+NL nlmnyi 1 32 4 [                  USD1,234.5670   ]
+NL nlmnyi 2 0 0 [(USD1235)                         ]
+NL nlmnyi 2 6 0 [******                            ]
+NL nlmnyi 2 8 2 [(USD1E3)                          ]
+NL nlmnyi 2 10 2 [ (USD1235)                        ]
+NL nlmnyi 2 12 0 [  (USD1,235)                      ]
+NL nlmnyi 2 15 2 [  (USD1,234.57)                   ]
+NL nlmnyi 2 15 3 [ (USD1,234.567)                   ]
+NL nlmnyi 2 20 3 [      (USD1,234.567)              ]
+NL nlmnyi 2 32 4 [                 (USD1,234.5670)  ]
+NL nlmnyi 3 0 0 [     USD0                         ]
+NL nlmnyi 3 6 0 [  USD0                            ]
+NL nlmnyi 3 8 2 [ USD0.00                          ]
+NL nlmnyi 3 10 2 [   USD0.00                        ]
+NL nlmnyi 3 12 0 [        USD0                      ]
+NL nlmnyi 3 15 2 [        USD0.00                   ]
+NL nlmnyi 3 15 3 [       USD0.000                   ]
+NL nlmnyi 3 20 3 [            USD0.000              ]
+NL nlmnyi 3 32 4 [                       USD0.0000  ]
+NL nlmnyi 4 0 0 [    USD1                          ]
+NL nlmnyi 4 6 0 [ USD1                             ]
+NL nlmnyi 4 8 2 [USD0.50                           ]
+NL nlmnyi 4 10 2 [  USD0.50                         ]
+NL nlmnyi 4 12 0 [       USD1                       ]
+NL nlmnyi 4 15 2 [       USD0.50                    ]
+NL nlmnyi 4 15 3 [      USD0.500                    ]
+NL nlmnyi 4 20 3 [           USD0.500               ]
+NL nlmnyi 4 32 4 [                      USD0.5000   ]
+NL nlmnyi 5 0 0 [  USD1E9                          ]
+NL nlmnyi 5 6 0 [******                            ]
+NL nlmnyi 5 8 2 [ USD1E9                           ]
+NL nlmnyi 5 10 2 [   USD1E9                         ]
+NL nlmnyi 5 12 0 [     USD1E9                       ]
+NL nlmnyi 5 15 2 [ USD1000000000                    ]
+NL nlmnyi 5 15 3 [ USD1000000000                    ]
+NL nlmnyi 5 20 3 [  USD1000000000.000               ]
+NL nlmnyi 5 32 4 [          USD1,000,000,000.0000   ]
+NL nlmnyi 6 0 0 [   (USD0)                         ]
+NL nlmnyi 6 6 0 [(USD0)                            ]
+NL nlmnyi 6 8 2 [(USD0.0)                          ]
+NL nlmnyi 6 10 2 [ (USD0.00)                        ]
+NL nlmnyi 6 12 0 [      (USD0)                      ]
+NL nlmnyi 6 15 2 [      (USD0.00)                   ]
+NL nlmnyi 6 15 3 [     (USD0.004)                   ]
+NL nlmnyi 6 20 3 [          (USD0.004)              ]
+NL nlmnyi 6 32 4 [                     (USD0.0040)  ]
+NL nlmnyi 7 0 0 [USD123E4                          ]
+NL nlmnyi 7 6 0 [******                            ]
+NL nlmnyi 7 8 2 [USD12E5                           ]
+NL nlmnyi 7 10 2 [USD1.23E6                         ]
+NL nlmnyi 7 12 0 [ USD1234568                       ]
+NL nlmnyi 7 15 2 [ USD1234567.89                    ]
+NL nlmnyi 7 15 3 [USD1234567.891                    ]
+NL nlmnyi 7 20 3 [   USD1,234,567.891               ]
+NL nlmnyi 7 32 4 [              USD1,234,567.8910   ]
+NL nlmnyi 8 0 0 [        .                         ]
+NL nlmnyi 8 6 0 [     .                            ]
+NL nlmnyi 8 8 2 [     .                            ]
+NL nlmnyi 8 10 2 [       .                          ]
+NL nlmnyi 8 12 0 [           .                      ]
+NL nlmnyi 8 15 2 [            .                     ]
+NL nlmnyi 8 15 3 [           .                      ]
+NL nlmnyi 8 20 3 [                .                 ]
+NL nlmnyi 8 32 4 [                           .      ]

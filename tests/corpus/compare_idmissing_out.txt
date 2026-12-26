@@ -1,0 +1,57 @@
+Obs   _TYPE_    _OBS_   g   id    x
+
+  1   BASE          1   a    1   10
+  2   COMPARE       1        1   10
+  3   DIF           1   a    1    0
+  4   PERCENT       1   a    1    0
+  5   BASE          2   a    2   20
+  6   COMPARE       2        2   21
+  7   DIF           2   a    2    1
+  8   PERCENT       2   a    2    5
+  9   BASE          3   b    3   30
+ 10   COMPARE       3        3   30
+ 11   DIF           3   b    3    0
+ 12   PERCENT       3   b    3    0
+ 13   COMPARE       4        4   40
+ 14   BASE          4   b    5   50
+Obs   _TYPE_    _OBS_   id   g    x
+
+  1   BASE          1    1   a   10
+  2   COMPARE       1    1       10
+  3   DIF           1    1   a    0
+  4   BASE          2    2   a   20
+  5   COMPARE       2    2       21
+  6   DIF           2    2   a    1
+  7   BASE          3    3   b   30
+  8   COMPARE       3    3       30
+  9   DIF           3    3   b    0
+ 10   COMPARE       4    4       40
+ 11   BASE          4    5   b   50
+Obs   _TYPE_    _OBS_   id     x
+
+  1   BASE          1    1    10
+  2   COMPARE       1    .    10
+  3   DIF           1    1     0
+  4   PERCENT       1    1     0
+  5   BASE          2    2    20
+  6   COMPARE       2    .    21
+  7   DIF           2    2     1
+  8   PERCENT       2    2     5
+  9   BASE          3    3    30
+ 10   COMPARE       3    .    30
+ 11   DIF           3    3     0
+ 12   PERCENT       3    3     0
+ 13   BASE          4    5    50
+ 14   COMPARE       4    .    40
+ 15   DIF           4    5   -10
+ 16   PERCENT       4    5   -20
+Obs   _TYPE_    _OBS_   g   id    x
+
+  1   BASE          1   7    1   10
+  2   COMPARE       1   .    1   11
+  3   DIF           1   7    1    1
+  4   PERCENT       1   7    1   10
+  5   BASE          2   8    2   20
+  6   COMPARE       2   .    2   21
+  7   DIF           2   8    2    1
+  8   PERCENT       2   8    2    5

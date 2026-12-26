@@ -1,0 +1,4 @@
+NOTE: SQL view WORK.V has been defined.
+ERROR: File WORK.T.DATA does not exist.
+ERROR: SQL View WORK.V could not be processed because at least one of the data sets, or views, referenced directly (or indirectly) by it could not be located, or opened successfully.
+NOTE: The SAS System stopped processing this step because of errors.

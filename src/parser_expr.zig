@@ -551,7 +551,7 @@ pub const Parser = struct {
         const args = try self.arena.alloc(ast.Expr, 2);
         args[0] = lhs.*;
         args[1] = rhs.*;
-        const call = try self.mk(.{ .call = .{ .name = "index", .args = args } });
+        const call = try self.mk(.{ .call = .{ .name = "__contains", .args = args } });
         const zero = try self.mk(.{ .num = 0 });
         return self.mk(.{ .binary = .{ .op = if (negated) .eq else .gt, .lhs = call, .rhs = zero } });
     }
@@ -1312,7 +1312,7 @@ test "where CONTAINS / ? desugar to index()>0; rejected outside where (GH#16)" {
     p.where_ctx = true;
     const e = try p.parseExpr();
     try std.testing.expect(e.binary.op == .gt);
-    try std.testing.expectEqualStrings("index", e.binary.lhs.call.name);
+    try std.testing.expectEqualStrings("__contains", e.binary.lhs.call.name);
     try std.testing.expectEqual(@as(usize, 2), e.binary.lhs.call.args.len);
     try std.testing.expectEqual(@as(f64, 0), e.binary.rhs.num);
 

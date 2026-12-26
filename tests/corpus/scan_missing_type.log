@@ -1,8 +1,10 @@
 NOTE: Character values have been converted to numeric values at the places given by: (Line):(Column).
 NOTE: Invalid numeric data, ':'.
+NOTE: scan: argument out of domain (result set to missing)
 type_invalidcount=C
           
 |
+NOTE: scan: argument out of domain (result set to missing)
 type_oob=C
 type_zero=C
 type_neg=C

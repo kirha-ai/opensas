@@ -540,7 +540,7 @@ pub fn run(cx: proc.ProcCtx, out: *std.ArrayList(u8), t: []const lex.Token) diag
         .lsmeans, .slice => if (cx.graphsOn() and (o.plots == null or o.plots.? != .none)) {
             const message = "PROC PLM: LSMEANS / SLICE graphics under ODS GRAPHICS ON are not implemented; specify ODS GRAPHICS OFF";
             if (o.plots != null) return proc.failGap(cx.diags, o.line, message, .{});
-            try proc.missingDefaultGraph(cx.diags, o.line, message, .{});
+            try proc.missingDefaultGraph(cx, o.line, message, .{});
             break;
         },
         else => {},

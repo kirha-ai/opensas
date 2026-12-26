@@ -1,0 +1,1 @@
+ERROR(L9): PROC SQL: Syntax error at total — a select item needs AS before its alias (SAS 9.4: ERROR 22-322, the rest of the step is not executed)

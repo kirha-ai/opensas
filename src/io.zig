@@ -556,12 +556,19 @@ pub fn checkOldLine(pdv: *Pdv, items: []const ast.InputItem, cur: usize, target:
     return error.ExecError;
 }
 
-fn listCharValue(pdv: *Pdv, slot: usize, informat: ?[]const u8, tok: []const u8) []const u8 {
+fn listCharValue(pdv: *Pdv, slot: usize, item: ast.InputItem, tok: []const u8, line: usize) diag.Error![]const u8 {
+    const informat = item.informat;
     const vr = &pdv.vars.items[slot];
+    // A `$` INVALUE informat looks the WHOLE token up (SAS 9.4: `u : $kk.`
+    // with DEFAULT 7 reads an 8-byte token as no match, then keeps 7 bytes).
+    if (format.userInformatTyped(informat orelse "", true)) |ui| {
+        if (vr.len == 0) vr.len = format.informatWidth(informat.?, true);
+        return userCharRead(pdv, ui, item, tok, vr.len, line);
+    }
     // BUG-charinformatloud: a list/delim char read with an unknown $-informat
     // fails loud instead of copying the token verbatim (D-002).
     format.checkCharInformat(informatName(informat orelse ""));
-    const w = format.parseSpec(informat orelse "").w;
+    const w = format.informatWidth(informat orelse "", true);
     if (vr.len == 0) vr.len = if (w > 0) w else 8; // BUG-inputlistlen default
     // $w. (and a bare `$`) drops the leading blanks, which a delimited field
     // has when quoted or when the delimiter is not a blank; the named
@@ -659,6 +666,14 @@ fn checkInputInformats(pdv: *Pdv, items: []const ast.InputItem) diag.Error!void 
         // names keep their digits — `b8601da8.` is name "b8601da" + w 8, not "b".
         const nm = format.parseSpec(spec).name;
         const known = if (item.type == .char) format.isKnownCharInformat(nm) else format.isKnownInformat(nm);
+        if (format.userInformatTyped(spec, item.type == .char)) |ui| {
+            // SAS ERROR 499-185: a width outside the informat's MIN..MAX
+            if (!ui.widthOk(format.parseSpec(spec).w)) {
+                if (pdv.diags) |d| try d.report(.err, 0, "Width specified for informat {s} is invalid.", .{ui.name});
+                return error.ExecError;
+            }
+            continue;
+        }
         if (!known) {
             // D-009 §5f: a documented-but-unimplemented informat is an opensas
             // gap (rc 2, "file an opensas issue"); a name the 9.4 dictionary
@@ -683,8 +698,13 @@ fn checkInputInformats(pdv: *Pdv, items: []const ast.InputItem) diag.Error!void 
 /// _ERROR_ (item.suppress, GAP-inputstmtqq).
 fn noteInvalidNum(pdv: *Pdv, field: []const u8, suppress: u2, line: usize, colno: usize) diag.Error!void {
     const t = std.mem.trim(u8, field, " \t");
-    if (t.len == 0) return; // a blank field is a legitimate, silent missing
-    if (std.mem.eql(u8, t, ".") or Value.parseSpecialMissing(t) != null) return; // coded missing
+    // An INVALUE informat says itself whether the field was invalid: its
+    // `other=.` missing is a result, and its `_ERROR_` holds for a blank too.
+    if (user_read == .ok) return;
+    if (user_read == .none) {
+        if (t.len == 0) return; // a blank field is a legitimate, silent missing
+        if (std.mem.eql(u8, t, ".") or Value.parseSpecialMissing(t) != null) return; // coded missing
+    }
     // one NOTE per invalid value: readNumeric may already have emitted its own
     // for this exact field (the plain-w.d embedded-blank path, read_noted) —
     // still set _ERROR_, which that path never did.
@@ -862,6 +882,7 @@ pub fn readList(pdv: *Pdv, items: []const ast.InputItem, lines: []const []const 
                 try pdv.set(item.name, .{ .str = if (partial) "" else val });
             } else {
                 _ = try pdv.define(item.name, .num);
+                user_read = .none;
                 const rval = if (partial) Value.missing else parseNum(val);
                 if (!partial and rval.isMissing()) try noteInvalidNum(pdv, val, item.suppress, li + 1, rstart);
                 try pdv.set(item.name, rval);
@@ -873,7 +894,7 @@ pub fn readList(pdv: *Pdv, items: []const ast.InputItem, lines: []const []const 
         // read that many columns (0..w) for THIS var from the cursor, then skip it.
         // BUG-varyinginformat. SAS: len<0 / missing → read no data; w is the max.
         if (item.type == .char and eqi(informatName(item.informat orelse ""), "varying")) {
-            const w = format.parseSpec(item.informat orelse "").w;
+            const w = format.informatWidth(item.informat orelse "", item.type == .char);
             // length-variable value → column count, clamped to 0..w.
             const raw_len: usize = blk: {
                 if (idx + 1 >= items.len) break :blk 0; // ponytail: absent operand → 0 (no diags handle to fail loud here)
@@ -902,7 +923,7 @@ pub fn readList(pdv: *Pdv, items: []const ast.InputItem, lines: []const []const 
         // (`fields.index`), then the read scans to the next delimiter (list mode
         // below), truncating to `w`. Only NON-colon items take the fixed-width grab.
         if (colmode and !item.list_mod) {
-            const w = format.parseSpec(item.informat orelse "").w;
+            const w = format.informatWidth(item.informat orelse "", item.type == .char);
             if (w > 0) {
                 var line = if (li < lines.len) lines[li] else "";
                 var s = col - 1;
@@ -936,10 +957,14 @@ pub fn readList(pdv: *Pdv, items: []const ast.InputItem, lines: []const []const 
                     _ = try pdv.define(item.name, .char);
                     // BUG-charinformatloud: an unknown $-informat fails loud on
                     // the column read too (this path skips charInformat).
-                    format.checkCharInformat(informatName(item.informat orelse ""));
-                    // BUG-charwleadblank: leading blanks follow the informat —
-                    // $CHARw. KEEPS them, plain $w. strips (left-aligns).
-                    try pdv.set(item.name, .{ .str = if (partial) "" else charField(item.informat, seg, " ") });
+                    if (try userCharColumns(pdv, item, if (partial) "" else seg, li + 1)) |uv| {
+                        try pdv.set(item.name, .{ .str = uv });
+                    } else {
+                        format.checkCharInformat(informatName(item.informat orelse ""));
+                        // BUG-charwleadblank: leading blanks follow the informat —
+                        // $CHARw. KEEPS them, plain $w. strips (left-aligns).
+                        try pdv.set(item.name, .{ .str = if (partial) "" else charField(item.informat, seg, " ") });
+                    }
                 } else {
                     _ = try pdv.define(item.name, .num);
                     // BUG-bzstmtcolumn: BZ reads field blanks as zeros, so it must
@@ -959,7 +984,7 @@ pub fn readList(pdv: *Pdv, items: []const ast.InputItem, lines: []const []const 
         // Shares the tokenizer's byte cursor so it composes with prior list reads:
         // after `input a $ b $12.`, `b` reads 12 cols from just past `a`'s token.
         if (item.type == .char and !item.list_mod) {
-            const w = format.parseSpec(item.informat orelse "").w;
+            const w = format.informatWidth(item.informat orelse "", item.type == .char);
             if (w > 0) {
                 var line = if (li < lines.len) lines[li] else "";
                 var s = @min(fields.index, line.len);
@@ -991,6 +1016,10 @@ pub fn readList(pdv: *Pdv, items: []const ast.InputItem, lines: []const []const 
                 }
                 // BUG-charwleadblank: $CHARw. keeps leading blanks (trim end
                 // only); plain $w. left-aligns. Mirror of the INPUT() fn path.
+                if (try userCharColumns(pdv, item, seg, li + 1)) |uv| {
+                    try pdv.set(item.name, .{ .str = uv });
+                    continue;
+                }
                 const trimmed = charField(item.informat, seg, " \t");
                 // Named `$` informats post-process (BUG-upcaseinformat /
                 // BUG-quoteinformat): $UPCASE/$LOWCASE case-fold, $QUOTE strips
@@ -1028,7 +1057,7 @@ pub fn readList(pdv: *Pdv, items: []const ast.InputItem, lines: []const []const 
         const datecol = eqi(numnm, "date") or eqi(numnm, "mmddyy") or
             eqi(numnm, "ddmmyy") or eqi(numnm, "yymmdd");
         if (item.type == .num and !item.list_mod) {
-            const w = format.parseSpec(item.informat orelse "").w;
+            const w = format.informatWidth(item.informat orelse "", item.type == .char);
             if (w > 0) {
                 var line = if (li < lines.len) lines[li] else "";
                 var s = @min(fields.index, line.len);
@@ -1091,7 +1120,7 @@ pub fn readList(pdv: *Pdv, items: []const ast.InputItem, lines: []const []const 
         col = fields.index + 1; // BUG-inputrelcol: a following +n/@n reads from just past this token
         if (listReadsChar(pdv, item)) {
             const slot = try pdv.define(item.name, .char);
-            const val = listCharValue(pdv, slot, item.informat, tok orelse ""); // BUG-inputlistlen / BUG-coloninformatwidth
+            const val = try listCharValue(pdv, slot, item, tok orelse "", li + 1); // BUG-inputlistlen / BUG-coloninformatwidth
             try pdv.setAt(slot, .{ .str = val });
         } else {
             _ = try pdv.define(item.name, .num);
@@ -1260,6 +1289,7 @@ fn readDelim(pdv: *Pdv, items: []const ast.InputItem, lines: []const []const u8,
                 try pdv.set(item.name, .{ .str = val });
             } else {
                 _ = try pdv.define(item.name, .num);
+                user_read = .none;
                 const cv = parseNum(val);
                 if (cv.isMissing() and val.len > 0) try noteInvalidNum(pdv, val, item.suppress, li + 1, fpos + 1);
                 try pdv.set(item.name, cv);
@@ -1267,7 +1297,7 @@ fn readDelim(pdv: *Pdv, items: []const ast.InputItem, lines: []const []const u8,
             continue;
         };
         if (item.informat) |inf| if (!item.list_mod and inf.len > 0 and inf[0] != '@') {
-            const w = format.parseSpec(inf).w;
+            const w = format.informatWidth(inf, item.type == .char);
             if (w > 0) {
                 // FLOWOVER (real SAS 9.4): a field STARTING past the
                 // record end flows, DATALINES included (`1,2` / `3,4,ABCDE` →
@@ -1316,9 +1346,13 @@ fn readDelim(pdv: *Pdv, items: []const ast.InputItem, lines: []const []const u8,
                 }
                 if (item.type == .char) {
                     _ = try pdv.define(item.name, .char);
-                    format.checkCharInformat(informatName(inf));
-                    const out = try format.charInformat(pdv.arena, informatName(inf), charField(item.informat, seg, " \t"));
-                    try pdv.set(item.name, .{ .str = out });
+                    if (try userCharColumns(pdv, item, seg, li + 1)) |uv| {
+                        try pdv.set(item.name, .{ .str = uv });
+                    } else {
+                        format.checkCharInformat(informatName(inf));
+                        const out = try format.charInformat(pdv.arena, informatName(inf), charField(item.informat, seg, " \t"));
+                        try pdv.set(item.name, .{ .str = out });
+                    }
                 } else {
                     _ = try pdv.define(item.name, .num);
                     const numf = if (eqi(informatName(inf), "bz")) seg else std.mem.trim(u8, seg, " ");
@@ -1338,7 +1372,7 @@ fn readDelim(pdv: *Pdv, items: []const ast.InputItem, lines: []const []const u8,
         const field = try nextDelimField(pdv.arena, line, &fpos, d, dsd);
         if (listReadsChar(pdv, item)) {
             const slot = try pdv.define(item.name, .char);
-            const val = listCharValue(pdv, slot, item.informat, field); // BUG-inputlistlen / BUG-coloninformatwidth
+            const val = try listCharValue(pdv, slot, item, field, li + 1); // BUG-inputlistlen / BUG-coloninformatwidth
             try pdv.setAt(slot, .{ .str = val });
         } else {
             _ = try pdv.define(item.name, .num);
@@ -1365,16 +1399,17 @@ fn nextDelimField(a: std.mem.Allocator, line: []const u8, pos: *usize, d: []cons
     // blank is itself a delimiter).
     const blanks = if (std.mem.indexOfScalar(u8, d, ' ') == null) " " else "";
     const open = if (std.mem.indexOfNonePos(u8, line, start, blanks)) |q| q else line.len;
-    if (dsd and open < line.len and line[open] == '"') {
+    if (dsd and open < line.len and (line[open] == '"' or line[open] == '\'') and csvCloseQuote(line, open, d) != null) {
+        const qc = line[open];
         start = open;
         var i = start + 1;
         var esc = false; // saw a "" escape — the value needs unescaping below
         while (i < line.len) {
-            if (line[i] != '"') {
+            if (line[i] != qc) {
                 i += 1;
                 continue;
             }
-            if (i + 1 < line.len and line[i + 1] == '"') { // "" = one escaped quote
+            if (i + 1 < line.len and line[i + 1] == qc) { // "" = one escaped quote
                 esc = true;
                 i += 2;
                 continue;
@@ -1389,7 +1424,7 @@ fn nextDelimField(a: std.mem.Allocator, line: []const u8, pos: *usize, d: []cons
             while (j < field.len) {
                 buf[n] = field[j];
                 n += 1;
-                j += if (field[j] == '"') 2 else 1;
+                j += if (field[j] == qc) 2 else 1;
             }
             field = buf[0..n];
         }
@@ -1418,8 +1453,52 @@ fn nextDelimField(a: std.mem.Allocator, line: []const u8, pos: *usize, d: []cons
 /// Convert one numeric field, honouring a `:informat.` if present. DATE reads
 /// `ddMMMyyyy`; everything else parses plainly. A `.` or unparseable text
 /// lands as missing.
+/// One character field under a `$` INVALUE informat (PROC FORMAT): the
+/// informat's result, cut to `max_len` bytes when that is known (the
+/// variable's length, else the width read — SAS 9.4: `input @6 c $c1.;`
+/// stores 'a' for the result 'alpha'). An `_ERROR_` result is invalid data:
+/// a NOTE unless `?`, and _ERROR_=1 unless `??`.
+fn userCharRead(pdv: *Pdv, ui: *const format.UserInformat, item: ast.InputItem, field: []const u8, max_len: usize, line: usize) diag.Error![]const u8 {
+    const r = try format.readUserInformat(pdv.arena, ui, field, 0);
+    if (r.invalid) {
+        if (item.suppress < 1) if (pdv.diags) |d|
+            try d.note(0, "Invalid data for {s}, '{s}', at line {d}.", .{ item.name, std.mem.trim(u8, field, " \t"), line });
+        if (item.suppress < 2) try pdv.set("_error_", .{ .num = 1 });
+    }
+    const out = r.value.str;
+    return if (max_len > 0 and out.len > max_len) out[0..max_len] else out;
+}
+
+/// A formatted (w columns) character read under a `$` INVALUE informat, or
+/// null when `item` names none. `seg` is the columns read.
+fn userCharColumns(pdv: *Pdv, item: ast.InputItem, seg: []const u8, line: usize) diag.Error!?[]const u8 {
+    const ui = format.userInformatTyped(item.informat orelse "", true) orelse return null;
+    const declared = if (pdv.indexOf(item.name)) |vi| pdv.vars.items[vi].len else 0;
+    return try userCharRead(pdv, ui, item, seg, if (declared > 0) declared else format.informatWidth(item.informat.?, true), line);
+}
+
+/// What the last readNum's INVALUE informat (if it used one) made of its
+/// field — read by noteInvalidNum right after; single-threaded, per field.
+var user_read: enum { none, ok, invalid } = .none;
+
 fn readNum(informat: ?[]const u8, field: []const u8) Value {
     format.read_noted = false; // per-field: NOTE-inputinvalidnote dedupe (format.zig)
+    user_read = .none;
+    // An INVALUE informat (PROC FORMAT). Its result needs no allocation: a
+    // numeric informat's (UPCASE) copy is the only one, into a stack buffer.
+    if (format.userInformatOf(informat orelse "")) |ui| {
+        var buf: [256]u8 = undefined;
+        var fba = std.heap.FixedBufferAllocator.init(&buf);
+        const r = format.readUserInformat(fba.allocator(), ui, field, format.parseSpec(informat.?).d) catch {
+            user_read = .invalid; // a field too long to uppercase matches no key
+            return Value.missing;
+        };
+        // a `[informat]` result: that informat reads the field, and the
+        // standard invalid-data rule applies to it (user_read stays .none)
+        if (r.nested) |nsp| return readNum(nsp, field);
+        user_read = if (r.invalid) .invalid else .ok;
+        return r.value;
+    }
     const name = informatName(informat orelse "");
     if (eqi(name, "date")) return parseDate(field);
     // Date/time informats on the INPUT statement (BUG-inputdatestmt): these read
@@ -1757,7 +1836,7 @@ pub fn deleteMemberFiles(a: std.mem.Allocator, dir_path: []const u8, stem: []con
 /// through readCsv and matches every real-SAS golden (BUG-csvregress). The data CSV
 /// stays CLEAN (header + rows); labels persist in a `.labels` sidecar.
 pub fn writeCsv(a: std.mem.Allocator, ds: *const Dataset) diag.Error![]const u8 {
-    return writeCsvImpl(a, ds, .internal);
+    return writeCsvImpl(a, ds, .internal, .{});
 }
 
 /// PROC EXPORT (dbms=csv) differs from the internal writer in three policies, never
@@ -1770,7 +1849,26 @@ pub fn writeCsv(a: std.mem.Allocator, ds: *const Dataset) diag.Error![]const u8 
 /// code path — the libname TARGET engine keeps the internal rendering (D-001:
 /// scope to the caller, never the shared writer).
 pub fn writeCsvExport(a: std.mem.Allocator, ds: *const Dataset) diag.Error![]const u8 {
-    return writeCsvImpl(a, ds, .exporting);
+    return writeCsvImpl(a, ds, .exporting, .{ .trim = true });
+}
+
+/// How PROC EXPORT shapes a delimited file beyond the CSV defaults
+/// (GAP-emptyoutputmore; every rule is a SAS 9.4M9 run):
+/// - `delim`: DBMS=TAB writes a tab, DBMS=DLM a blank, and the DELIMITER=
+///   statement overrides either (and the comma of DBMS=CSV). A value is quoted
+///   when it holds the delimiter or a double quote (`"a b"` under a blank,
+///   `x,y` bare under a tab).
+/// - `label`: the LABEL option writes each variable's label (its name when it
+///   has none) in the header record, always in double quotes.
+/// - `trim`: SAS writes a character value without its leading blanks
+///   (` lead` -> `lead`). On for TAB/DLM; DBMS=CSV keeps its own long-standing
+///   rule (a value with a leading blank is quoted, blank kept), not re-ruled here.
+pub const ExportShape = struct { delim: u8 = ',', label: bool = false, trim: bool = false };
+
+/// PROC EXPORT's delimited writer for any single-character delimiter; with
+/// the default shape it is `writeCsvExport` byte for byte.
+pub fn writeDlmExport(a: std.mem.Allocator, ds: *const Dataset, shape: ExportShape) diag.Error![]const u8 {
+    return writeCsvImpl(a, ds, .exporting, shape);
 }
 
 /// Which caller is serializing. The impl below forks on this for exactly the three
@@ -1797,7 +1895,7 @@ fn loudUnsup(comptime fmt: []const u8, args: anytype) void {
     }
 }
 
-fn writeCsvImpl(a: std.mem.Allocator, ds: *const Dataset, variant: CsvVariant) diag.Error![]const u8 {
+fn writeCsvImpl(a: std.mem.Allocator, ds: *const Dataset, variant: CsvVariant, shape: ExportShape) diag.Error![]const u8 {
     const missing_empty = variant == .exporting;
     // BUG-csvzerocolphantom. CSV CANNOT EXPRESS A 0-VARIABLE DATA SET, on two
     // independent grounds, so writing one produces a file that is a lie:
@@ -1846,13 +1944,20 @@ fn writeCsvImpl(a: std.mem.Allocator, ds: *const Dataset, variant: CsvVariant) d
     }
     var buf: std.ArrayList(u8) = .empty;
     for (ds.columns.items, 0..) |c, i| {
-        if (i > 0) try buf.append(a, ',');
-        try appendCsvField(a, &buf, c.name);
+        if (i > 0) try buf.append(a, shape.delim);
+        if (shape.label) {
+            try buf.append(a, '"');
+            for (c.label orelse c.name) |ch| {
+                if (ch == '"') try buf.append(a, '"');
+                try buf.append(a, ch);
+            }
+            try buf.append(a, '"');
+        } else try appendDlmField(a, &buf, c.name, shape);
     }
     try buf.append(a, '\n');
     for (ds.rows.items) |row| {
         for (row, 0..) |v, i| {
-            if (i > 0) try buf.append(a, ',');
+            if (i > 0) try buf.append(a, shape.delim);
             // GH#25 (EXPORT ONLY — D-001): live SAS 9.4 EFI PRESERVES an attached
             // format; the in-tree NOTE-exportformatraw ruling over-generalized the
             // doc's SASHELP.CLASS example (whose numerics carry NO formats, so its
@@ -1872,12 +1977,10 @@ fn writeCsvImpl(a: std.mem.Allocator, ds: *const Dataset, variant: CsvVariant) d
                 // readCsv round trip). GH#112 (EXPORT ONLY — D-001): EFI writes a
                 // char value through list `put`, which drops its LEADING and
                 // TRAILING blanks — live SAS 9.4 exports '  ab' as `ab`, ' a b '
-                // as `a b`, and a value stored with trailing blanks (the result of
-                // `r = substr(r, 5)`) as its text, unquoted.
-                .str => |s| {
-                    const t = std.mem.trim(u8, s, " ");
-                    if (t.len != 0) try appendCsvField(a, &buf, if (variant == .exporting) t else s);
-                },
+                // as `a b`, and 'cd  ' as `cd` (oracle 9.4M9, DBMS=CSV and =TAB
+                // alike). The trim rides in `shape.trim`, which every PROC EXPORT
+                // caller sets; `appendDlmField` applies it.
+                .str => |s| if (std.mem.trim(u8, s, " ").len != 0) try appendDlmField(a, &buf, s, shape),
                 .num => |x| if (!std.math.isNan(x)) {
                     if (fmt) |f| {
                         // Render exactly as `put v f;` does (the same format.apply
@@ -1890,13 +1993,13 @@ fn writeCsvImpl(a: std.mem.Allocator, ds: *const Dataset, variant: CsvVariant) d
                         // appendCsvField quotes per DSD because a rendered value
                         // can contain the delimiter or a quote just like a char
                         // field can (`"$8,765.40"`).
-                        try appendCsvField(a, &buf, std.mem.trimStart(u8, try format.apply(a, v, f), " "));
+                        try appendDlmField(a, &buf, std.mem.trimStart(u8, try format.apply(a, v, f), " "), shape);
                     } else try buf.appendSlice(a, try fmtCsvNum(a, x));
                 } else if (!missing_empty)
                     try buf.append(a, '.') // internal libname: missing → "."
                 else if (Value.missingChar(x) != '.') {
                     // NOTE-exportspecialmiss: EXPORT keeps the special-missing
-                    // letter (.A–.Z, ._) — an empty field erased the "missing
+                    // letter (A–Z, _; no leading dot, BUG-missingrender) — an empty field erased the "missing
                     // because A" vs "just missing" distinction. Plain missing
                     // stays empty (BUG-exportmissing). The internal path above
                     // keeps ".": readDelimited can't round-trip a letter back.
@@ -1904,7 +2007,7 @@ fn writeCsvImpl(a: std.mem.Allocator, ds: *const Dataset, variant: CsvVariant) d
                     // renders "         ." via put, but EFI's missing handling
                     // wins — the field stays empty / lettered (BUG-exportmissing
                     // + NOTE-exportspecialmiss keep their verdicts under GH#25).
-                    try buf.appendSlice(a, &[2]u8{ '.', Value.missingChar(x) });
+                    try buf.append(a, Value.missingChar(x)); // BUG-missingrender: SAS writes `A`, not `.A` (real SAS 9.4)
                 },
             }
         }
@@ -1964,7 +2067,7 @@ pub fn applyLabelSidecar(a: std.mem.Allocator, ds: *Dataset, bytes: []const u8) 
     while (lines.next()) |raw| {
         const line = std.mem.trimEnd(u8, raw, "\r");
         if (line.len == 0) continue;
-        const f = try parseCsvLine(a, line, ',');
+        const f = try parseCsvLineEx(a, line, ',', false);
         if (f.items.len < 2) continue;
         if (std.mem.eql(u8, f.items[0], "*")) { // F8: dataset-level label record
             if (f.items[1].len > 0) ds.label = f.items[1];
@@ -2015,8 +2118,10 @@ pub fn buildVtable(a: std.mem.Allocator, names: []const []const u8, datasets: []
         try ds.appendRow(&.{
             .{ .str = try upperDup(a, libn) },
             .{ .str = try upperDup(a, memn) },
-            .{ .str = "DATA" },
-            .{ .num = @floatFromInt(d.rowCount()) },
+            // GAP-viewsandouts: a PROC SQL view is MEMTYPE VIEW with a missing
+            // NOBS (SAS 9.4 DICTIONARY.TABLES)
+            .{ .str = if (d.is_view) "VIEW" else "DATA" },
+            if (d.is_view) Value.missing else Value{ .num = @floatFromInt(d.rowCount()) },
             .{ .num = @floatFromInt(d.columns.items.len) },
         });
     }
@@ -2128,18 +2233,17 @@ pub fn readDelimited(a: std.mem.Allocator, text: []const u8, name: []const u8, d
     // just past the delimiter), matching parseCsvLine, and "" is one escaped
     // quote. An embedded break keeps its raw bytes inside the field value.
     var all: std.ArrayList([]const u8) = .empty;
-    var in_q = false;
     var field_start = true;
     var rec_start: usize = 0;
     var p: usize = 0;
     while (p < text.len) : (p += 1) {
         const c = text[p];
-        if (in_q) {
-            if (c == '"') {
-                if (p + 1 < text.len and text[p + 1] == '"') p += 1 else in_q = false;
-            }
-        } else if (c == '"' and field_start) {
-            in_q = true;
+        if (c == ' ' and field_start and delim != ' ') {
+            // blanks before a quote are not part of the field (BUG-dsdquotes)
+        } else if ((c == '"' or c == '\'') and field_start) {
+            // A quote opens a quoted field only when a proper closing quote
+            // exists; otherwise it is literal data and cannot swallow records.
+            if (csvCloseQuote(text, p, &[_]u8{delim})) |close| p = close;
             field_start = false;
         } else if (c == '\n') {
             try all.append(a, std.mem.trimEnd(u8, text[rec_start..p], "\r"));
@@ -2382,6 +2486,22 @@ pub const NameSet = struct {
     }
 };
 
+/// One field of a delimited export record. The comma shape is `appendCsvField`
+/// unchanged; any other shape quotes on its own delimiter (see `ExportShape`).
+fn appendDlmField(a: std.mem.Allocator, buf: *std.ArrayList(u8), raw: []const u8, shape: ExportShape) !void {
+    if (shape.delim == ',' and !shape.trim) return appendCsvField(a, buf, raw);
+    const s = if (shape.trim) std.mem.trim(u8, raw, " ") else raw;
+    const quote = std.mem.indexOfScalar(u8, s, shape.delim) != null or std.mem.indexOfAny(u8, s, "\"\n") != null or
+        (!shape.trim and s.len > 0 and (s[0] == ' ' or s[s.len - 1] == ' '));
+    if (!quote) return buf.appendSlice(a, s);
+    try buf.append(a, '"');
+    for (s) |c| {
+        if (c == '"') try buf.append(a, '"');
+        try buf.append(a, c);
+    }
+    try buf.append(a, '"');
+}
+
 fn appendCsvField(a: std.mem.Allocator, buf: *std.ArrayList(u8), s: []const u8) !void {
     const quote = s.len > 0 and (s[0] == ' ' or s[s.len - 1] == ' ' or
         std.mem.indexOfAny(u8, s, ",\"\n") != null);
@@ -2394,24 +2514,57 @@ fn appendCsvField(a: std.mem.Allocator, buf: *std.ArrayList(u8), s: []const u8) 
     try buf.append(a, '"');
 }
 
-/// Split one CSV line into fields, honouring `"…"` quoting (with `""` escapes).
+/// Index of the CLOSING quote of the quoted field whose opening quote is at
+/// `open` (`"` or `'`; a doubled quote is an escaped one), or null when the
+/// field is not a proper quoted value: SAS DSD accepts the closing quote only
+/// when blanks and then a delimiter / end of record follow it, so `"ab" x`
+/// and an unterminated `"ab` are plain data with the quotes kept
+/// (BUG-dsdquotes, real SAS: `"ab" x,c` -> `"ab" x`; `"un,c` -> `"un`).
+fn csvCloseQuote(text: []const u8, open: usize, d: []const u8) ?usize {
+    const blank_ok = std.mem.indexOfScalar(u8, d, ' ') == null;
+    const q = text[open];
+    var i = open + 1;
+    while (i < text.len) : (i += 1) {
+        if (text[i] != q) continue;
+        if (i + 1 < text.len and text[i + 1] == q) {
+            i += 1;
+            continue;
+        }
+        var j = i + 1;
+        while (j < text.len and text[j] == ' ' and blank_ok) j += 1;
+        if (j >= text.len or std.mem.indexOfScalar(u8, d, text[j]) != null or text[j] == '\n' or text[j] == '\r') return i;
+        return null;
+    }
+    return null;
+}
+
+/// Split one CSV line into fields, honouring `"…"` / `'…'` quoting (with
+/// doubled-quote escapes). Blanks before a field are dropped (SAS reads
+/// `  lead` as `lead`); quote handling per `csvCloseQuote`.
 fn parseCsvLine(a: std.mem.Allocator, line: []const u8, delim: u8) !std.ArrayList([]const u8) {
+    return parseCsvLineEx(a, line, delim, true);
+}
+
+fn parseCsvLineEx(a: std.mem.Allocator, line: []const u8, delim: u8, lead_trim: bool) !std.ArrayList([]const u8) {
     var fields: std.ArrayList([]const u8) = .empty;
     var i: usize = 0;
     while (true) {
         var cell: std.ArrayList(u8) = .empty;
-        if (i < line.len and line[i] == '"') {
-            i += 1;
-            while (i < line.len) : (i += 1) {
-                if (line[i] == '"') {
-                    if (i + 1 < line.len and line[i + 1] == '"') {
-                        try cell.append(a, '"');
-                        i += 1;
-                    } else {
-                        i += 1;
-                        break;
-                    }
-                } else try cell.append(a, line[i]);
+        if (lead_trim and delim != ' ') while (i < line.len and line[i] == ' ') : (i += 1) {};
+        if (i < line.len and (line[i] == '"' or line[i] == '\'')) {
+            if (csvCloseQuote(line, i, &[_]u8{delim})) |close| {
+                const q = line[i];
+                var k = i + 1;
+                while (k < close) : (k += 1) {
+                    try cell.append(a, line[k]);
+                    if (line[k] == q) k += 1;
+                }
+                i = close + 1;
+                while (i < line.len and line[i] == ' ' and delim != ' ') i += 1;
+            } else {
+                const start = i;
+                while (i < line.len and line[i] != delim) i += 1;
+                try cell.appendSlice(a, line[start..i]);
             }
         } else {
             const start = i;
@@ -2549,6 +2702,8 @@ pub fn applyDatasetOptionsObs(a: std.mem.Allocator, ds: *Dataset, opt_toks: []co
     var rn_old: std.ArrayList([]const u8) = .empty;
     var rn_new: std.ArrayList([]const u8) = .empty;
 
+    var sortedby: ?[]const lex.Token = null; // SORTEDBY= value tokens, applied last
+
     var i: usize = 0;
     while (i < opt_toks.len) {
         // KEEP/DROP lists and nested expressions are consumed below. A
@@ -2622,13 +2777,26 @@ pub fn applyDatasetOptionsObs(a: std.mem.Allocator, ds: *Dataset, opt_toks: []co
                         opt_toks[i].text
                     else
                         "";
-                    try diags.report(.err, 0, "Invalid value {s} for the {s} option.", .{ bad, if (eqiTok(key, "firstobs")) "FIRSTOBS" else "OBS" });
+                    // SAS 9.4M9 runs (DATA step SET, PROC PRINT/SORT/APPEND
+                    // DATA= alike): `ERROR 23-7: Invalid value for the OBS
+                    // option.` — the value is not echoed — and a value that is
+                    // not a number at all (`obs=abc`) first draws `ERROR:
+                    // Invalid number conversion on ABC.`
+                    if (i < opt_toks.len and opt_toks[i].tag == .name)
+                        try diags.report(.err, 0, "Invalid number conversion on {s}.", .{try std.ascii.allocUpperString(a, bad)});
+                    try diags.report(.err, 0, "Invalid value for the {s} option.", .{if (eqiTok(key, "firstobs")) "FIRSTOBS" else "OBS"});
                     ds.rows = .empty;
                     if (obs_out) |t| t.* = &.{};
                     return;
                 }
                 i += pv.?.consumed;
             } else if (i < opt_toks.len) i += 1;
+        } else if (eqiTok(key, "sortedby")) {
+            // `sortedby=[descending] var … | _null_`: the value runs to the next
+            // `key =` or the end of the list; applied below, after rename=/keep=/drop=.
+            const from = i;
+            while (i < opt_toks.len and (opt_toks[i].tag == .name or opt_toks[i].tag == .slash) and !(i + 1 < opt_toks.len and opt_toks[i + 1].tag == .eq)) i += 1;
+            sortedby = opt_toks[from..i];
         } else if (eqiTok(key, "in")) {
             // Single-token value, consumed by exec.inVarOf.
             if (i < opt_toks.len) i += 1;
@@ -2698,7 +2866,8 @@ pub fn applyDatasetOptionsObs(a: std.mem.Allocator, ds: *Dataset, opt_toks: []co
             if (documentedDsoptGap(key)) {
                 try diags.report(.err, 0, "dataset option {s}= is not supported", .{key});
             } else {
-                try diags.report(.err, 0, "Unrecognized dataset option {s}=", .{key});
+                // SAS 9.4M9 run: `ERROR 22-7: Invalid option name ZZZ.`
+                try diags.report(.err, 0, "Invalid option name {s}.", .{try std.ascii.allocUpperString(a, key)});
             }
             if (input) {
                 ds.rows = .empty;
@@ -2738,7 +2907,7 @@ pub fn applyDatasetOptionsObs(a: std.mem.Allocator, ds: *Dataset, opt_toks: []co
         if (try reportUnreferenced(ds, name, diags, input)) {
             dkr_err = dkr_err or lvl == .err;
         } else if (step_out and !isPrefixPattern(name) and nameIn(drop.items, name) and lvl != .nowarn) {
-            try diags.report(if (lvl == .err) .err else .warning, 0, "The variable {s} in the DROP, KEEP, or RENAME list has never been referenced", .{name});
+            try diags.report(if (lvl == .err) .err else .warning, 0, "The variable {s} in the DROP, KEEP, or RENAME list has never been referenced.", .{name});
             dkr_err = dkr_err or lvl == .err;
         }
     }
@@ -2754,11 +2923,12 @@ pub fn applyDatasetOptionsObs(a: std.mem.Allocator, ds: *Dataset, opt_toks: []co
         if (!removed or lvl == .nowarn) continue;
         if (input) {
             const sev: diag.Severity = if (lvl == .err) .err else .warning;
-            try diags.report(sev, 0, "Variable {s} is not on file {s}", .{ name, ds.name });
+            var lb: [256]u8 = undefined;
+            try diags.report(sev, 0, "Variable {s} is not on file {s}.", .{ name, fileLabel(&lb, ds.name) });
             if (lvl == .err) {
-                try diags.report(.err, 0, "Invalid DROP, KEEP, or RENAME option on file {s}", .{ds.name});
+                try diags.report(.err, 0, "Invalid DROP, KEEP, or RENAME option on file {s}.", .{fileLabel(&lb, ds.name)});
             } else {
-                try diags.report(.warning, 0, "The variable {s} in the DROP, KEEP, or RENAME list has never been referenced", .{name});
+                try diags.report(.warning, 0, "The variable {s} in the DROP, KEEP, or RENAME list has never been referenced.", .{name});
             }
             if (lvl == .err) {
                 ds.rows = .empty;
@@ -2766,7 +2936,7 @@ pub fn applyDatasetOptionsObs(a: std.mem.Allocator, ds: *Dataset, opt_toks: []co
                 return;
             }
         } else {
-            try diags.report(if (lvl == .err) .err else .warning, 0, "The variable {s} in the DROP, KEEP, or RENAME list has never been referenced", .{name});
+            try diags.report(if (lvl == .err) .err else .warning, 0, "The variable {s} in the DROP, KEEP, or RENAME list has never been referenced.", .{name});
             dkr_err = dkr_err or lvl == .err;
         }
     }
@@ -2809,8 +2979,95 @@ pub fn applyDatasetOptionsObs(a: std.mem.Allocator, ds: *Dataset, opt_toks: []co
         // for `Oxygen=OXYGEN` (SAS 9.4 runs) — while an INPUT `rename=` (and
         // PROC DATASETS RENAME, proc.zig) stores the new spelling.
         if (!input and std.ascii.eqlIgnoreCase(o, n)) continue;
-        ds.columns.items[ci].name = try a.dupe(u8, n);
+        const new_name = try a.dupe(u8, n);
+        // The recorded sort order (PROC SORT OUT=(rename=)) follows the column
+        // (SAS 9.4 run: `Sortedby a2` after rename=(age=a2)).
+        if (ds.sorted_by) |sk| {
+            const nsk = try a.dupe(@TypeOf(sk[0]), sk);
+            for (nsk) |*k| if (std.ascii.eqlIgnoreCase(k.name, ds.columns.items[ci].name)) {
+                k.name = new_name;
+            };
+            ds.sorted_by = nsk;
+        }
+        ds.columns.items[ci].name = new_name;
     }
+    // A sort key that keep=/drop= removed leaves no usable record.
+    if (ds.sorted_by) |sk| for (sk) |k| if (ds.indexOf(k.name) == null) {
+        ds.sorted_by = null;
+        break;
+    };
+    if (sortedby) |sb| try applySortedby(a, ds, sb, diags, input);
+}
+
+/// The SORTEDBY= data set option (GAP-sortedbyopt; SAS 9.4M9 runs): it puts a
+/// sort record on the data set WITHOUT looking at the rows — CONTENTS shows
+/// Sortedby with Validated NO, OUT= SORTED is 0 — and replaces the record a
+/// procedure just made (`proc sort out=o(sortedby=x); by g;` is Sortedby x).
+/// The names are the data set's own after RENAME=/KEEP=/DROP= (`sortedby=g2
+/// rename=(g=g2)` works, `sortedby=g rename=(g=g2)` and `sortedby=g drop=g`
+/// are the ERROR pair below); `_NULL_` removes the record. On an input data
+/// set the record sits on the step's copy only: PROC SORT trusts it, a BY
+/// statement still checks the rows.
+pub fn applySortedby(a: std.mem.Allocator, ds: *Dataset, toks: []const lex.Token, diags: *diag.Diagnostics, input: bool) diag.Error!void {
+    const fail = struct {
+        fn f(d: *Dataset, in: bool) void {
+            if (in) d.rows = .empty;
+        }
+    }.f;
+    if (toks.len == 1 and toks[0].tag == .name and eqiTok(toks[0].text, "_null_")) {
+        ds.sorted_by = null;
+        ds.sorted_nodupkey = false;
+        ds.sorted_noduprec = false;
+        ds.sorted_validated = true;
+        ds.sorted_collate = null;
+        return;
+    }
+    var keys: std.ArrayList(@import("dataset.zig").SortedKey) = .empty;
+    var desc = false;
+    // `by-clause / word`: SAS 9.4 M9 accepts NODUPKEY, NODUPREC or a collating
+    // sequence name there and CONTENTS lists the word under "Collating
+    // Sequence" (NODUPKEY too). Measured: NODUPKEY, NODUPREC, ASCII.
+    // ponytail: other collating names (EBCDIC, DANISH, …) are not measured — loud.
+    var collate: ?[]const u8 = null;
+    var by_toks = toks;
+    for (toks, 0..) |t, ti| if (t.tag == .slash) {
+        const word: []const u8 = if (ti + 2 == toks.len and toks[ti + 1].tag == .name) toks[ti + 1].text else "";
+        collate = for ([_][]const u8{ "NODUPKEY", "NODUPREC", "ASCII" }) |w| {
+            if (eqiTok(word, w)) break w;
+        } else {
+            diag.markGap();
+            try diags.report(.err, 0, "dataset option sortedby= with '/ {s}' is not supported (only / NODUPKEY, / NODUPREC or / ASCII after the variable list)", .{word});
+            return fail(ds, input);
+        };
+        by_toks = toks[0..ti];
+        break;
+    };
+    for (by_toks) |t| {
+        if (t.tag != .name) {
+            try diags.report(.err, 0, "Invalid value for the SORTEDBY option.", .{});
+            return fail(ds, input);
+        }
+        if (eqiTok(t.text, "descending") and ds.indexOf(t.text) == null) {
+            desc = true;
+            continue;
+        }
+        const ci = ds.indexOf(t.text) orelse {
+            try diags.report(.err, 0, "Variable {s} not found.", .{t.text});
+            try diags.report(.err, 0, "Invalid value for the SORTEDBY option.", .{});
+            return fail(ds, input);
+        };
+        try keys.append(a, .{ .name = ds.columns.items[ci].name, .desc = desc });
+        desc = false;
+    }
+    if (keys.items.len == 0 or desc) {
+        try diags.report(.err, 0, "Invalid value for the SORTEDBY option.", .{});
+        return fail(ds, input);
+    }
+    ds.sorted_by = keys.items;
+    ds.sorted_nodupkey = false;
+    ds.sorted_noduprec = false;
+    ds.sorted_validated = false;
+    ds.sorted_collate = collate;
 }
 
 /// Report every `names` entry that resolves to no column of `ds` — the "never
@@ -2829,7 +3086,13 @@ fn reportUnreferenced(ds: *const Dataset, name: []const u8, diags: *diag.Diagnos
     // STAT-KEEPDROP-001: no PDV exemption. SAS 9.4 warns for an output-option
     // name the step held but did not write (end=/in= temp, statement-dropped).
     // SAS 9.4 prints the name as written (`zz`, `e`, `i` in the runs).
-    try diags.report(if (lvl == .err) .err else .warning, 0, "The variable {s} in the DROP, KEEP, or RENAME list has never been referenced", .{name});
+    try diags.report(if (lvl == .err) .err else .warning, 0, "The variable {s} in the DROP, KEEP, or RENAME list has never been referenced.", .{name});
+    // GAP-appendmsgs: on an INPUT data set at DKRICOND=ERROR SAS follows with a
+    // second ERROR naming the file (real SAS: `proc append ... data=d(keep=zz)`).
+    if (input and lvl == .err) {
+        var lb: [256]u8 = undefined;
+        try diags.report(.err, 0, "Invalid DROP, KEEP, or RENAME option on file {s}.", .{fileLabel(&lb, ds.name)});
+    }
     return true;
 }
 
@@ -2902,6 +3165,17 @@ fn applyWhere(a: std.mem.Allocator, ds: *Dataset, opt_toks: []const lex.Token, r
     if (obs_out) |t| t.* = kept_obs.items;
 }
 
+/// SAS names a data set in these messages as LIBREF.NAME in upper case
+/// (`on file WORK.D.`), never the bare name (GAP-appendmsgs, real SAS run).
+/// Formats into the caller's buffer; falls back to the bare name if it does not fit.
+pub fn fileLabel(buf: []u8, name: []const u8) []const u8 {
+    const q = if (std.mem.indexOfScalar(u8, name, '.') == null) "WORK." else "";
+    if (q.len + name.len > buf.len) return name;
+    @memcpy(buf[0..q.len], q);
+    for (name, 0..) |c, i| buf[q.len + i] = std.ascii.toUpper(c);
+    return buf[0 .. q.len + name.len];
+}
+
 /// Every variable a where=(…) predicate references must be a column of `ds` (or a
 /// rename= NEW name, which applyWhere exposes to the PDV). Mirrors
 /// exec.checkWhereVars for the dataset-OPTION path (BUG-whereoptunknownvar):
@@ -2911,7 +3185,8 @@ fn whereVarOnDataset(e: *const ast.Expr, ds: *const Dataset, rn_new: []const []c
         .variable => |name| {
             for (ds.columns.items) |c| if (eqiTok(c.name, name)) return true;
             for (rn_new) |n| if (eqiTok(n, name)) return true;
-            diags.report(.err, 0, "Variable {s} is not on file {s}", .{ name, ds.name }) catch {};
+            var lb: [256]u8 = undefined;
+            diags.report(.err, 0, "Variable {s} is not on file {s}.", .{ name, fileLabel(&lb, ds.name) }) catch {};
             return false;
         },
         .unary => |u| whereVarOnDataset(u.operand, ds, rn_new, diags),
@@ -3016,12 +3291,12 @@ fn nameIn(list: []const []const u8, name: []const u8) bool {
 /// (where/keep/drop/rename/firstobs/obs/in). The unknown-option arm uses it to
 /// tell a real opensas gap ("is not supported") from a user typo
 /// ("Unrecognized") — NOTE-typoarmgapwording, macro.zig's STORE/STROE split.
-fn documentedDsoptGap(name: []const u8) bool {
+pub fn documentedDsoptGap(name: []const u8) bool {
     const words = [_][]const u8{
         "alter",   "bufno",      "bufsize",          "cntllev",   "compress", "dldmgaction",
         "extendobscounter", "fileclose", "genmax",   "gennum",
         "idxname", "idxwhere",   "obsbuf",    "outrep",   "pw",
-        "pwreq",   "read",       "repempty",          "replace",   "reuse",    "sortedby",
+        "pwreq",   "read",       "repempty",          "replace",   "reuse",
         "sortseq", "spill",      "tobsno",            "type",      "whereup",  "write",
     };
     for (words) |w| if (eqiTok(name, w)) return true;
@@ -3040,13 +3315,15 @@ test "CSV round-trip: header, quoting, char/num missing" {
     var ds = Dataset.init(a, "d");
     _ = try ds.addColumn("name", .char);
     _ = try ds.addColumn("age", .num);
+    // GAP-pdvpadmore: an observation drops TRAILING blanks (padding of a
+    // fixed-width SAS value, never data); the leading one stays and still quotes.
     try ds.appendRow(&.{ .{ .str = " A " }, .{ .num = 40 } }); // padded → quoted
     try ds.appendRow(&.{ .{ .str = "" }, Value.missing }); // both missings → empty fields
 
     // INTERNAL libname CSV: a missing numeric writes "." (BUG-csvregress) so the
     // real-SAS goldens and readCsv round-trip hold; PROC EXPORT writes empty.
     const text = try writeCsv(a, &ds);
-    try std.testing.expectEqualStrings("name,age\n\" A \",40\n,.\n", text); // missing num → "."
+    try std.testing.expectEqualStrings("name,age\n\" A\",40\n,.\n", text); // missing num → "."
     const exp = try writeCsvExport(a, &ds);
     // EXPORT → empty (,,); GH#112: EXPORT drops leading/trailing blanks, so the
     // field is bare `A` while the internal writer above keeps `" A "`.
@@ -3059,7 +3336,7 @@ test "CSV round-trip: header, quoting, char/num missing" {
     try std.testing.expect(back.columns.items[0].type == .char); // "A"/"" → character
     try std.testing.expect(back.columns.items[1].type == .num); // 40/. → numeric
     try std.testing.expectEqual(@as(usize, 2), back.rowCount());
-    try std.testing.expectEqualStrings(" A ", back.row(0)[0].str); // padding preserved
+    try std.testing.expectEqualStrings(" A", back.row(0)[0].str); // leading blank preserved
     try std.testing.expectEqual(@as(f64, 40), back.row(0)[1].num); // loaded as a number
     try std.testing.expectEqualStrings("", back.row(1)[0].str); // char missing empty
     try std.testing.expect(back.row(1)[1].isMissing()); // numeric missing (.)
@@ -3521,7 +3798,7 @@ fn expectOptErr(diags: *const diag.Diagnostics, opt: []const u8, kind: []const u
     var hit = false;
     for (diags.list.items) |d| {
         if (d.severity == .err and std.mem.indexOf(u8, d.message, kind) != null and
-            std.mem.indexOf(u8, d.message, opt) != null) hit = true;
+            std.ascii.indexOfIgnoreCase(d.message, opt) != null) hit = true; // SAS names the option in upper case
     }
     try std.testing.expect(hit);
 }
@@ -3542,7 +3819,7 @@ test "BUG-wheredsoptswallow: unknown dataset option fails LOUD naming it; suppor
     };
     var diags = diag.Diagnostics.init(a);
     try applyDatasetOptions(a, &ds, &typo, &diags, true);
-    try expectOptErr(&diags, "wehre", "Unrecognized"); // a typo is the user's own SAS (rc 1), never gap vocabulary
+    try expectOptErr(&diags, "wehre", "Invalid option name WEHRE."); // a typo is the user's own SAS (rc 1), never gap vocabulary
     try std.testing.expectEqual(@as(usize, 0), ds.rowCount()); // INPUT: 0 rows, never the unfiltered superset
 
     // ── negative: whereup= is REAL SAS (Language Reference: Concepts p.215) but unimplemented — loud, not inert
@@ -3618,8 +3895,12 @@ test "BUG-dsobsvaluenovalidate: garbage obs=/firstobs= VALUES fail LOUD naming o
         var d = try mk(a);
         var diags = diag.Diagnostics.init(a);
         try applyDatasetOptions(a, &d, c.toks, &diags, true);
+        // SAS 9.4M9: "Invalid value for the OBS option." — the value is not
+        // echoed; a non-number first draws "Invalid number conversion on ABC."
         try expectObsValErr(&diags, c.opt);
-        try expectObsValErr(&diags, c.val);
+        if (std.mem.eql(u8, c.val, "abc")) {
+            try std.testing.expectEqualStrings("Invalid number conversion on ABC.", diags.list.items[0].message);
+        } else try std.testing.expectEqual(@as(usize, 1), diags.list.items.len);
         try std.testing.expectEqual(@as(usize, 0), d.rowCount()); // 0 rows, never the superset
     }
 
@@ -4296,7 +4577,7 @@ test "NOTE-exportspecialmiss: EXPORT writes the special-missing letter; plain mi
     try ds.appendRow(&.{.{ .num = 5 }});
 
     const exp = try writeCsvExport(a, &ds);
-    try std.testing.expectEqualStrings("n\n.A\n.Z\n._\n\n5\n", exp);
+    try std.testing.expectEqualStrings("n\nA\nZ\n_\n\n5\n", exp);
     // internal libname CSV unchanged: every missing is "." (round-trip path).
     const internal = try writeCsv(a, &ds);
     try std.testing.expectEqualStrings("n\n.\n.\n.\n.\n5\n", internal);

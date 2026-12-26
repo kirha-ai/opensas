@@ -6,17 +6,16 @@
    ends 29JUL1912, Taisho 1 begins 30JUL1912), pre-Meiji → asterisks (doc
    silent), missing → left-justified dot (Alignment: Left).
    EUROw.d/EUROXw.d (pp.215/218): NOT locale-driven — the DOLLAR/DOLLARX
-   twins with a leading E; the w=6 default-length log's fit ladder drops the
-   SYMBOL before the grouping (55,555 not E55555), BESTw separators NOT
-   swapped under EUROX (7.78E6).
+   twins with a leading E; on SAS 9.4 M9 the w=6 fit ladder drops the GROUPING
+   before the symbol (E55555, not the manual's 55,555; GAP-fmtdecimalsmore),
+   BESTw separators NOT swapped under EUROX (7.78E6).
    NLPCTIw.d (p.417) / NLPCTNw.d (p.418): the two locale-INVARIANT percent
    formats — NLPCTI's comma/period separators are pinned by the Comparisons
    paragraph and shown identical under en_US and German_Germany in the NLPCT
    entry's own example; NLPCTN has no separators and a documented trailing
    blank (p.418 Tip).
    STILL LOUD (parked): NLPCT (p.415) and NLPCTP (p.419) have locale-specific
-   separators; NLMNYI's (p.410) international-code position is locale-dependent;
-   every NLMNI<ccy> entry says "The output value depends on the locale" —
+   separators; every NLMNI<ccy> entry says "The output value depends on the locale" —
    opensas has no LOCALE= option, so any rendering would be a guessed symbol.
    YEN does not exist in the 9.4 reference at all (D-015).
    GAP-gapsexitingone §5f (D-009): the parked names are DOCUMENTED SAS 9.4
@@ -64,6 +63,5 @@ data _null_;
   x = 0.5;
   put x nlpct10.2;  /* parked: ERROR to stderr, raw fallback on stdout */
   put x nlpctp10.2;
-  put x nlmnyi12.2;
   put x yen8.;
 run;

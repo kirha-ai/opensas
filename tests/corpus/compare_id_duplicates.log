@@ -1,0 +1,71 @@
+==C1 dup in both, numeric id
+WARNING: The data set WORK.A contains a duplicate observation at observation number 3.
+NOTE: At observation 3 the current and previous ID values are:
+      id=2.
+NOTE: Further warnings for duplicate observations in this data set will not be printed.
+WARNING: The data set WORK.B contains a duplicate observation at observation number 4.
+NOTE: At observation 4 the current and previous ID values are:
+      id=3.
+NOTE: Further warnings for duplicate observations in this data set will not be printed.
+sysinfo=4288
+==C2 dup char+num id
+WARNING: The data set WORK.A contains a duplicate observation at observation number 3.
+NOTE: At observation 3 the current and previous ID values are:
+      g=a id=2.
+NOTE: Further warnings for duplicate observations in this data set will not be printed.
+WARNING: The data set WORK.B contains a duplicate observation at observation number 4.
+NOTE: At observation 4 the current and previous ID values are:
+      g=b id=3.
+NOTE: Further warnings for duplicate observations in this data set will not be printed.
+sysinfo=4288
+==C3 formatted id dup both sides
+WARNING: The data set WORK.C contains a duplicate observation at observation number 2.
+NOTE: At observation 2 the current and previous ID values are:
+      id=1 d=01JAN2020.
+NOTE: Further warnings for duplicate observations in this data set will not be printed.
+WARNING: The data set WORK.C contains a duplicate observation at observation number 2.
+NOTE: At observation 2 the current and previous ID values are:
+      id=1 d=01JAN2020.
+NOTE: Further warnings for duplicate observations in this data set will not be printed.
+sysinfo=0
+==C4 dup only in compare
+WARNING: The data set WORK.B contains a duplicate observation at observation number 4.
+NOTE: At observation 4 the current and previous ID values are:
+      id=3.
+NOTE: Further warnings for duplicate observations in this data set will not be printed.
+sysinfo=4224
+==C5 dup with by
+WARNING: The data set WORK.A contains a duplicate observation at observation number 3.
+NOTE: At observation 3 the current and previous ID values are:
+      id=2.
+NOTE: Further warnings for duplicate observations in this data set will not be printed.
+NOTE: The above message was for the following BY group:
+      g=a
+WARNING: The data set WORK.B contains a duplicate observation at observation number 4.
+NOTE: At observation 4 the current and previous ID values are:
+      id=3.
+NOTE: Further warnings for duplicate observations in this data set will not be printed.
+NOTE: The above message was for the following BY group:
+      g=b
+sysinfo=4288
+==C6 noprint dup
+WARNING: The data set WORK.A contains a duplicate observation at observation number 3.
+NOTE: At observation 3 the current and previous ID values are:
+      id=2.
+NOTE: Further warnings for duplicate observations in this data set will not be printed.
+WARNING: The data set WORK.B contains a duplicate observation at observation number 4.
+NOTE: At observation 4 the current and previous ID values are:
+      id=3.
+NOTE: Further warnings for duplicate observations in this data set will not be printed.
+sysinfo=4288
+==C8 one of two ids missing
+WARNING(expanded L3): The following 1 ID variables are not in WORK.B3: g.
+WARNING: The data set WORK.A contains a duplicate observation at observation number 3.
+NOTE: At observation 3 the current and previous ID values are:
+      g=a id=2.
+NOTE: Further warnings for duplicate observations in this data set will not be printed.
+WARNING: The data set WORK.B3 contains a duplicate observation at observation number 4.
+NOTE: At observation 4 the current and previous ID values are:
+      g= id=3.
+NOTE: Further warnings for duplicate observations in this data set will not be printed.
+sysinfo=5312

@@ -1,0 +1,63 @@
+                                  First Title
+                         A second and longer title line
+                   g                 k          x          y
+                   a                 1         10        1.5
+                                     2         20        2.5
+                   b                 1         30        3.5
+                                     3         40        4.5
+                                  First Title
+                         A second and longer title line
+                                         Total of
+                              g                 X
+                              -------------------
+                              a                30
+                              b                70
+                                            First Title
+                                   A second and longer title line
+                          g                   k            x            y
+                          a                   1           10          1.5
+                          a                   2           20          2.5
+                          b                   1           30          3.5
+                          b                   3           40          4.5
+First Title
+A second and longer title line
+  g                 k          x          y
+  a                 1         10        1.5
+  a                 2         20        2.5
+  b                 1         30        3.5
+  b                 3         40        4.5
+                                  First Title
+                         A second and longer title line
+                        g                             k
+                        a                             1
+                        a                             2
+                        b                             1
+                        b                             3
+                                   A footnote
+                          First Title
+                 A second and longer title line
+g                                       k          x          y
+a                                       1         10        1.5
+                                        2         20        2.5
+b                                       1         30        3.5
+                                        3         40        4.5
+                                        7        100         12
+                            the end
+                           the end.
+  ptr
+                                  First Title
+                         A second and longer title line
+                         g                 k          x
+                         a                 1         10
+                                           2         20
+                         b                 1         30
+                                           3         40
+                                           7        100
+                                    the end
+                                    the end.
+                                Span
+                         g                 k          x
+                         a                 1         10
+                         a                 2         20
+                         b                 1         30
+                         b                 3         40

@@ -1,0 +1,1366 @@
+Q1 p=-12 r1=11 r2=1 r3=11 r4=9 r5=2 r6=0 r7=3 r8=0
+Q1 p=-11 r1=11 r2=1 r3=11 r4=9 r5=2 r6=0 r7=3 r8=0
+Q1 p=-10 r1=0 r2=0 r3=0 r4=9 r5=1 r6=0 r7=3 r8=0
+Q1 p=-9 r1=0 r2=0 r3=0 r4=9 r5=1 r6=0 r7=3 r8=0
+Q1 p=-8 r1=0 r2=0 r3=0 r4=0 r5=0 r6=0 r7=3 r8=0
+Q1 p=-7 r1=0 r2=0 r3=0 r4=0 r5=0 r6=0 r7=3 r8=0
+Q1 p=-6 r1=0 r2=0 r3=0 r4=0 r5=0 r6=0 r7=0 r8=0
+Q1 p=-5 r1=0 r2=0 r3=0 r4=0 r5=0 r6=0 r7=0 r8=0
+Q1 p=-4 r1=0 r2=0 r3=0 r4=0 r5=0 r6=0 r7=0 r8=0
+Q1 p=-3 r1=0 r2=0 r3=0 r4=0 r5=0 r6=0 r7=0 r8=0
+Q1 p=-2 r1=0 r2=0 r3=0 r4=0 r5=0 r6=0 r7=0 r8=0
+Q1 p=-1 r1=0 r2=0 r3=0 r4=0 r5=0 r6=0 r7=0 r8=0
+Q1 p=0 r1=11 r2=4 r3=11 r4=9 r5=3 r6=0 r7=3 r8=0
+Q1 p=1 r1=11 r2=4 r3=0 r4=9 r5=3 r6=0 r7=3 r8=0
+Q1 p=2 r1=11 r2=3 r3=0 r4=9 r5=2 r6=0 r7=3 r8=0
+Q1 p=3 r1=11 r2=3 r3=0 r4=9 r5=2 r6=0 r7=3 r8=0
+Q1 p=4 r1=0 r2=0 r3=0 r4=0 r5=0 r6=0 r7=0 r8=0
+Q1 p=5 r1=0 r2=0 r3=0 r4=0 r5=0 r6=0 r7=0 r8=0
+Q1 p=6 r1=0 r2=0 r3=0 r4=0 r5=0 r6=0 r7=0 r8=0
+Q1 p=7 r1=11 r2=2 r3=0 r4=9 r5=1 r6=0 r7=0 r8=0
+Q1 p=8 r1=11 r2=2 r3=0 r4=9 r5=1 r6=0 r7=0 r8=0
+Q1 p=9 r1=11 r2=2 r3=0 r4=9 r5=1 r6=0 r7=0 r8=0
+Q1 p=10 r1=11 r2=1 r3=0 r4=0 r5=0 r6=0 r7=0 r8=0
+Q1 p=11 r1=11 r2=1 r3=11 r4=0 r5=0 r6=0 r7=0 r8=0
+Q1 p=12 r1=0 r2=0 r3=0 r4=0 r5=0 r6=0 r7=0 r8=0
+WARNING: In a call to the COUNTC function or routine, the modifier "K" not valid.
+T3 M=kit r1=1 r3=1 r6=1 r7=0 r8=0 [                    ]
+T3c [c                   ]
+WARNING: In a call to the COUNTC function or routine, the modifier "K" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "B" not valid.
+T3 M=kib r1=18 r3=1 r6=3 r7=0 r8=0 [,                   ]
+WARNING: In a call to the COMPRESS function or routine, the modifier "B" not valid.
+T3c [c                   ]
+WARNING: In a call to the FINDC function or routine, the modifier "M" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "K" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "M" not valid.
+T3 M=kim r1=1 r3=1 r6=16 r7=0 r8=0 [                    ]
+WARNING: In a call to the COMPRESS function or routine, the modifier "M" not valid.
+T3c [c                   ]
+WARNING: In a call to the FINDC function or routine, the modifier "Q" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "K" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "Q" not valid.
+T3 M=kiq r1=1 r3=1 r6=3 r7=0 r8=0 [,                   ]
+WARNING: In a call to the COMPRESS function or routine, the modifier "Q" not valid.
+T3c [c                   ]
+WARNING: In a call to the FINDC function or routine, the modifier "R" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "K" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "R" not valid.
+WARNING: In a call to the COUNTW function or routine, the modifier "R" not valid.
+T3 M=kir r1=1 r3=1 r6=3 r7=0 r8=0 [,                   ]
+WARNING: In a call to the COMPRESS function or routine, the modifier "R" not valid.
+T3c [c                   ]
+WARNING: In a call to the FINDC function or routine, the modifier "E" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "K" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "E" not valid.
+WARNING: In a call to the SCAN function or routine, the modifier "E" not valid.
+WARNING: In a call to the COUNTW function or routine, the modifier "E" not valid.
+T3 M=kie r1=1 r3=1 r6=3 r7=0 r8=0 [,                   ]
+WARNING: In a call to the COMPRESS function or routine, the modifier "E" not valid.
+T3c [c                   ]
+WARNING: In a call to the COUNTC function or routine, the modifier "K" not valid.
+T3 M=kid r1=1 r3=4 r6=4 r7=0 r8=0 [,                   ]
+T3c [c1 2 3              ]
+WARNING: In a call to the COUNTC function or routine, the modifier "K" not valid.
+T3 M=kis r1=1 r3=4 r6=4 r7=0 r8=0 [,                   ]
+T3c [c 	                 ]
+WARNING: In a call to the COUNTC function or routine, the modifier "K" not valid.
+T3 M=kip r1=1 r3=5 r6=6 r7=0 r8=0 [                    ]
+T3c [_c ,.;              ]
+WARNING: In a call to the COUNTC function or routine, the modifier "K" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "B" not valid.
+T3 M=ktb r1=18 r3=1 r6=1 r7=0 r8=0 [                    ]
+WARNING: In a call to the COMPRESS function or routine, the modifier "B" not valid.
+T3c [c                   ]
+WARNING: In a call to the FINDC function or routine, the modifier "M" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "K" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "M" not valid.
+T3 M=ktm r1=1 r3=1 r6=18 r7=0 r8=0 [                    ]
+WARNING: In a call to the COMPRESS function or routine, the modifier "M" not valid.
+T3c [c                   ]
+WARNING: In a call to the FINDC function or routine, the modifier "Q" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "K" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "Q" not valid.
+T3 M=ktq r1=1 r3=1 r6=1 r7=0 r8=0 [                    ]
+WARNING: In a call to the COMPRESS function or routine, the modifier "Q" not valid.
+T3c [c                   ]
+WARNING: In a call to the FINDC function or routine, the modifier "R" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "K" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "R" not valid.
+WARNING: In a call to the COUNTW function or routine, the modifier "R" not valid.
+T3 M=ktr r1=1 r3=1 r6=1 r7=0 r8=0 [                    ]
+WARNING: In a call to the COMPRESS function or routine, the modifier "R" not valid.
+T3c [c                   ]
+WARNING: In a call to the FINDC function or routine, the modifier "E" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "K" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "E" not valid.
+WARNING: In a call to the SCAN function or routine, the modifier "E" not valid.
+WARNING: In a call to the COUNTW function or routine, the modifier "E" not valid.
+T3 M=kte r1=1 r3=1 r6=1 r7=0 r8=0 [                    ]
+WARNING: In a call to the COMPRESS function or routine, the modifier "E" not valid.
+T3c [c                   ]
+WARNING: In a call to the COUNTC function or routine, the modifier "K" not valid.
+T3 M=ktd r1=1 r3=4 r6=4 r7=0 r8=0 [,                   ]
+T3c [c123                ]
+WARNING: In a call to the COUNTC function or routine, the modifier "K" not valid.
+T3 M=kts r1=1 r3=4 r6=4 r7=0 r8=0 [,                   ]
+T3c [c 	                 ]
+WARNING: In a call to the COUNTC function or routine, the modifier "K" not valid.
+T3 M=ktp r1=1 r3=5 r6=4 r7=0 r8=0 [,                   ]
+T3c [_c,.;               ]
+WARNING: In a call to the FINDC function or routine, the modifier "Q" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "K" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "B" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "Q" not valid.
+T3 M=kbq r1=18 r3=1 r6=3 r7=0 r8=0 [,                   ]
+WARNING: In a call to the COMPRESS function or routine, the modifier "B" not valid.
+WARNING: In a call to the COMPRESS function or routine, the modifier "Q" not valid.
+T3c [c                   ]
+WARNING: In a call to the FINDC function or routine, the modifier "R" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "K" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "B" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "R" not valid.
+WARNING: In a call to the COUNTW function or routine, the modifier "R" not valid.
+T3 M=kbr r1=18 r3=1 r6=3 r7=0 r8=0 [,                   ]
+WARNING: In a call to the COMPRESS function or routine, the modifier "B" not valid.
+WARNING: In a call to the COMPRESS function or routine, the modifier "R" not valid.
+T3c [c                   ]
+WARNING: In a call to the FINDC function or routine, the modifier "E" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "K" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "B" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "E" not valid.
+WARNING: In a call to the SCAN function or routine, the modifier "E" not valid.
+WARNING: In a call to the COUNTW function or routine, the modifier "E" not valid.
+T3 M=kbe r1=18 r3=1 r6=3 r7=0 r8=0 [,                   ]
+WARNING: In a call to the COMPRESS function or routine, the modifier "B" not valid.
+WARNING: In a call to the COMPRESS function or routine, the modifier "E" not valid.
+T3c [c                   ]
+WARNING: In a call to the COUNTC function or routine, the modifier "K" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "B" not valid.
+T3 M=kbd r1=17 r3=4 r6=4 r7=0 r8=0 [2                   ]
+WARNING: In a call to the COMPRESS function or routine, the modifier "B" not valid.
+T3c [c1 2 3              ]
+WARNING: In a call to the COUNTC function or routine, the modifier "K" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "B" not valid.
+T3 M=kbs r1=18 r3=4 r6=4 r7=0 r8=0 [	                   ]
+WARNING: In a call to the COMPRESS function or routine, the modifier "B" not valid.
+T3c [c 	                 ]
+WARNING: In a call to the COUNTC function or routine, the modifier "K" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "B" not valid.
+T3 M=kbp r1=18 r3=5 r6=6 r7=0 r8=0 [;                   ]
+WARNING: In a call to the COMPRESS function or routine, the modifier "B" not valid.
+T3c [_c ,.;              ]
+WARNING: In a call to the FINDC function or routine, the modifier "M" not valid.
+WARNING: In a call to the FINDC function or routine, the modifier "Q" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "K" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "M" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "Q" not valid.
+T3 M=kmq r1=1 r3=1 r6=16 r7=0 r8=0 [                    ]
+WARNING: In a call to the COMPRESS function or routine, the modifier "M" not valid.
+WARNING: In a call to the COMPRESS function or routine, the modifier "Q" not valid.
+T3c [c                   ]
+WARNING: In a call to the FINDC function or routine, the modifier "M" not valid.
+WARNING: In a call to the FINDC function or routine, the modifier "R" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "K" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "M" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "R" not valid.
+WARNING: In a call to the COUNTW function or routine, the modifier "R" not valid.
+T3 M=kmr r1=1 r3=1 r6=16 r7=1 r8=4 [                    ]
+WARNING: In a call to the COMPRESS function or routine, the modifier "M" not valid.
+WARNING: In a call to the COMPRESS function or routine, the modifier "R" not valid.
+T3c [c                   ]
+WARNING: In a call to the FINDC function or routine, the modifier "M" not valid.
+WARNING: In a call to the FINDC function or routine, the modifier "E" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "K" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "M" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "E" not valid.
+WARNING: In a call to the SCAN function or routine, the modifier "E" not valid.
+WARNING: In a call to the COUNTW function or routine, the modifier "E" not valid.
+T3 M=kme r1=1 r3=1 r6=16 r7=0 r8=0 [                    ]
+WARNING: In a call to the COMPRESS function or routine, the modifier "M" not valid.
+WARNING: In a call to the COMPRESS function or routine, the modifier "E" not valid.
+T3c [c                   ]
+WARNING: In a call to the FINDC function or routine, the modifier "M" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "K" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "M" not valid.
+T3 M=kmd r1=1 r3=4 r6=13 r7=0 r8=0 [                    ]
+WARNING: In a call to the COMPRESS function or routine, the modifier "M" not valid.
+T3c [c1 2 3              ]
+WARNING: In a call to the FINDC function or routine, the modifier "M" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "K" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "M" not valid.
+T3 M=kms r1=1 r3=4 r6=15 r7=0 r8=0 [                    ]
+WARNING: In a call to the COMPRESS function or routine, the modifier "M" not valid.
+T3c [c 	                 ]
+WARNING: In a call to the FINDC function or routine, the modifier "M" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "K" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "M" not valid.
+T3 M=kmp r1=1 r3=5 r6=13 r7=0 r8=0 [                    ]
+WARNING: In a call to the COMPRESS function or routine, the modifier "M" not valid.
+T3c [_c ,.;              ]
+WARNING: In a call to the FINDC function or routine, the modifier "Q" not valid.
+WARNING: In a call to the FINDC function or routine, the modifier "R" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "K" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "Q" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "R" not valid.
+WARNING: In a call to the COUNTW function or routine, the modifier "R" not valid.
+T3 M=kqr r1=1 r3=1 r6=3 r7=0 r8=0 [,                   ]
+WARNING: In a call to the COMPRESS function or routine, the modifier "Q" not valid.
+WARNING: In a call to the COMPRESS function or routine, the modifier "R" not valid.
+T3c [c                   ]
+WARNING: In a call to the FINDC function or routine, the modifier "Q" not valid.
+WARNING: In a call to the FINDC function or routine, the modifier "E" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "K" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "Q" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "E" not valid.
+WARNING: In a call to the SCAN function or routine, the modifier "E" not valid.
+WARNING: In a call to the COUNTW function or routine, the modifier "E" not valid.
+T3 M=kqe r1=1 r3=1 r6=3 r7=0 r8=0 [,                   ]
+WARNING: In a call to the COMPRESS function or routine, the modifier "Q" not valid.
+WARNING: In a call to the COMPRESS function or routine, the modifier "E" not valid.
+T3c [c                   ]
+WARNING: In a call to the FINDC function or routine, the modifier "Q" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "K" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "Q" not valid.
+T3 M=kqd r1=1 r3=4 r6=4 r7=0 r8=0 [,                   ]
+WARNING: In a call to the COMPRESS function or routine, the modifier "Q" not valid.
+T3c [c1 2 3              ]
+WARNING: In a call to the FINDC function or routine, the modifier "Q" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "K" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "Q" not valid.
+T3 M=kqs r1=1 r3=4 r6=4 r7=0 r8=0 [,                   ]
+WARNING: In a call to the COMPRESS function or routine, the modifier "Q" not valid.
+T3c [c 	                 ]
+WARNING: In a call to the FINDC function or routine, the modifier "Q" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "K" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "Q" not valid.
+T3 M=kqp r1=1 r3=5 r6=6 r7=0 r8=0 [                    ]
+WARNING: In a call to the COMPRESS function or routine, the modifier "Q" not valid.
+T3c [_c ,.;              ]
+WARNING: In a call to the FINDC function or routine, the modifier "R" not valid.
+WARNING: In a call to the FINDC function or routine, the modifier "E" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "K" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "R" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "E" not valid.
+WARNING: In a call to the SCAN function or routine, the modifier "E" not valid.
+WARNING: In a call to the COUNTW function or routine, the modifier "R" not valid.
+WARNING: In a call to the COUNTW function or routine, the modifier "E" not valid.
+T3 M=kre r1=1 r3=1 r6=3 r7=0 r8=0 [,                   ]
+WARNING: In a call to the COMPRESS function or routine, the modifier "R" not valid.
+WARNING: In a call to the COMPRESS function or routine, the modifier "E" not valid.
+T3c [c                   ]
+WARNING: In a call to the FINDC function or routine, the modifier "R" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "K" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "R" not valid.
+WARNING: In a call to the COUNTW function or routine, the modifier "R" not valid.
+T3 M=krd r1=1 r3=4 r6=4 r7=0 r8=10 [,                   ]
+WARNING: In a call to the COMPRESS function or routine, the modifier "R" not valid.
+T3c [c1 2 3              ]
+WARNING: In a call to the FINDC function or routine, the modifier "R" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "K" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "R" not valid.
+WARNING: In a call to the COUNTW function or routine, the modifier "R" not valid.
+T3 M=krs r1=1 r3=4 r6=4 r7=0 r8=0 [,                   ]
+WARNING: In a call to the COMPRESS function or routine, the modifier "R" not valid.
+T3c [c 	                 ]
+WARNING: In a call to the FINDC function or routine, the modifier "R" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "K" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "R" not valid.
+WARNING: In a call to the COUNTW function or routine, the modifier "R" not valid.
+T3 M=krp r1=1 r3=5 r6=6 r7=0 r8=0 [                    ]
+WARNING: In a call to the COMPRESS function or routine, the modifier "R" not valid.
+T3c [_c ,.;              ]
+WARNING: In a call to the FINDC function or routine, the modifier "E" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "K" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "E" not valid.
+WARNING: In a call to the SCAN function or routine, the modifier "E" not valid.
+WARNING: In a call to the COUNTW function or routine, the modifier "E" not valid.
+T3 M=ked r1=1 r3=4 r6=4 r7=0 r8=0 [,                   ]
+WARNING: In a call to the COMPRESS function or routine, the modifier "E" not valid.
+T3c [c1 2 3              ]
+WARNING: In a call to the FINDC function or routine, the modifier "E" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "K" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "E" not valid.
+WARNING: In a call to the SCAN function or routine, the modifier "E" not valid.
+WARNING: In a call to the COUNTW function or routine, the modifier "E" not valid.
+T3 M=kes r1=1 r3=4 r6=4 r7=0 r8=0 [,                   ]
+WARNING: In a call to the COMPRESS function or routine, the modifier "E" not valid.
+T3c [c 	                 ]
+WARNING: In a call to the FINDC function or routine, the modifier "E" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "K" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "E" not valid.
+WARNING: In a call to the SCAN function or routine, the modifier "E" not valid.
+WARNING: In a call to the COUNTW function or routine, the modifier "E" not valid.
+T3 M=kep r1=1 r3=5 r6=6 r7=0 r8=0 [                    ]
+WARNING: In a call to the COMPRESS function or routine, the modifier "E" not valid.
+T3c [_c ,.;              ]
+WARNING: In a call to the COUNTC function or routine, the modifier "K" not valid.
+T3 M=kds r1=1 r3=7 r6=4 r7=0 r8=0 [,                   ]
+T3c [c1 2	 3             ]
+WARNING: In a call to the COUNTC function or routine, the modifier "K" not valid.
+T3 M=kdp r1=1 r3=8 r6=7 r7=0 r8=0 [1                   ]
+T3c [_c1 ,2.; 3          ]
+WARNING: In a call to the COUNTC function or routine, the modifier "K" not valid.
+T3 M=ksp r1=1 r3=8 r6=7 r7=0 r8=0 [                    ]
+T3c [_c ,	.;             ]
+WARNING: In a call to the COUNTC function or routine, the modifier "B" not valid.
+T3 M=itb r1=4 r3=1 r6=2 r7=0 r8=0 [Ab_c1 d             ]
+WARNING: In a call to the COMPRESS function or routine, the modifier "B" not valid.
+T3c [Ab_1 d,E2	f.G;h 3   ]
+WARNING: In a call to the FINDC function or routine, the modifier "M" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "M" not valid.
+T3 M=itm r1=4 r3=1 r6=2 r7=0 r8=0 [E2	f.G;h 3          ]
+WARNING: In a call to the COMPRESS function or routine, the modifier "M" not valid.
+T3c [Ab_1 d,E2	f.G;h 3   ]
+WARNING: In a call to the FINDC function or routine, the modifier "Q" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "Q" not valid.
+T3 M=itq r1=4 r3=1 r6=2 r7=0 r8=0 [E2	f.G;h 3          ]
+WARNING: In a call to the COMPRESS function or routine, the modifier "Q" not valid.
+T3c [Ab_1 d,E2	f.G;h 3   ]
+WARNING: In a call to the FINDC function or routine, the modifier "R" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "R" not valid.
+WARNING: In a call to the COUNTW function or routine, the modifier "R" not valid.
+T3 M=itr r1=4 r3=1 r6=2 r7=0 r8=0 [E2	f.G;h 3          ]
+WARNING: In a call to the COMPRESS function or routine, the modifier "R" not valid.
+T3c [Ab_1 d,E2	f.G;h 3   ]
+WARNING: In a call to the FINDC function or routine, the modifier "E" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "E" not valid.
+WARNING: In a call to the SCAN function or routine, the modifier "E" not valid.
+WARNING: In a call to the COUNTW function or routine, the modifier "E" not valid.
+T3 M=ite r1=4 r3=1 r6=2 r7=0 r8=0 [E2	f.G;h 3          ]
+WARNING: In a call to the COMPRESS function or routine, the modifier "E" not valid.
+T3c [Ab_1 d,E2	f.G;h 3   ]
+T3 M=itd r1=4 r3=4 r6=4 r7=0 r8=0 [ d                  ]
+T3c [Ab_ d,E	f.G;h       ]
+T3 M=its r1=4 r3=4 r6=5 r7=7 r8=9 [d                   ]
+T3c [Ab_1d,E2f.G;h3      ]
+T3 M=itp r1=3 r3=5 r6=5 r7=0 r8=0 [c1 d                ]
+T3c [Ab1 dE2	fGh 3       ]
+WARNING: In a call to the FINDC function or routine, the modifier "M" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "B" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "M" not valid.
+T3 M=ibm r1=4 r3=1 r6=4 r7=7 r8=0 [E2	f.G;h            ]
+WARNING: In a call to the COMPRESS function or routine, the modifier "B" not valid.
+WARNING: In a call to the COMPRESS function or routine, the modifier "M" not valid.
+T3c [Ab_1d,E2	f.G;h3     ]
+WARNING: In a call to the FINDC function or routine, the modifier "Q" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "B" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "Q" not valid.
+T3 M=ibq r1=4 r3=1 r6=4 r7=7 r8=0 [E2	f.G;h            ]
+WARNING: In a call to the COMPRESS function or routine, the modifier "B" not valid.
+WARNING: In a call to the COMPRESS function or routine, the modifier "Q" not valid.
+T3c [Ab_1d,E2	f.G;h3     ]
+WARNING: In a call to the FINDC function or routine, the modifier "R" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "B" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "R" not valid.
+WARNING: In a call to the COUNTW function or routine, the modifier "R" not valid.
+T3 M=ibr r1=4 r3=1 r6=4 r7=7 r8=0 [E2	f.G;h            ]
+WARNING: In a call to the COMPRESS function or routine, the modifier "B" not valid.
+WARNING: In a call to the COMPRESS function or routine, the modifier "R" not valid.
+T3c [Ab_1d,E2	f.G;h3     ]
+WARNING: In a call to the FINDC function or routine, the modifier "E" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "B" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "E" not valid.
+WARNING: In a call to the SCAN function or routine, the modifier "E" not valid.
+WARNING: In a call to the COUNTW function or routine, the modifier "E" not valid.
+T3 M=ibe r1=4 r3=1 r6=4 r7=3 r8=0 [E2	f.G;h            ]
+WARNING: In a call to the COMPRESS function or routine, the modifier "B" not valid.
+WARNING: In a call to the COMPRESS function or routine, the modifier "E" not valid.
+T3c [Ab_1d,E2	f.G;h3     ]
+WARNING: In a call to the COUNTC function or routine, the modifier "B" not valid.
+T3 M=ibd r1=18 r3=4 r6=4 r7=7 r8=0 [E                   ]
+WARNING: In a call to the COMPRESS function or routine, the modifier "B" not valid.
+T3c [Ab_d,E	f.G;h        ]
+WARNING: In a call to the COUNTC function or routine, the modifier "B" not valid.
+T3 M=ibs r1=17 r3=4 r6=5 r7=7 r8=0 [f.G;h               ]
+WARNING: In a call to the COMPRESS function or routine, the modifier "B" not valid.
+T3c [Ab_1d,E2f.G;h3      ]
+WARNING: In a call to the COUNTC function or routine, the modifier "B" not valid.
+T3 M=ibp r1=15 r3=5 r6=7 r7=7 r8=0 [h                   ]
+WARNING: In a call to the COMPRESS function or routine, the modifier "B" not valid.
+T3c [Ab1dE2	fGh3         ]
+WARNING: In a call to the FINDC function or routine, the modifier "M" not valid.
+WARNING: In a call to the FINDC function or routine, the modifier "Q" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "M" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "Q" not valid.
+T3 M=imq r1=4 r3=1 r6=4 r7=7 r8=0 [d                   ]
+WARNING: In a call to the COMPRESS function or routine, the modifier "M" not valid.
+WARNING: In a call to the COMPRESS function or routine, the modifier "Q" not valid.
+T3c [Ab_1d,E2	f.G;h3     ]
+WARNING: In a call to the FINDC function or routine, the modifier "M" not valid.
+WARNING: In a call to the FINDC function or routine, the modifier "R" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "M" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "R" not valid.
+WARNING: In a call to the COUNTW function or routine, the modifier "R" not valid.
+T3 M=imr r1=4 r3=1 r6=4 r7=7 r8=0 [d                   ]
+WARNING: In a call to the COMPRESS function or routine, the modifier "M" not valid.
+WARNING: In a call to the COMPRESS function or routine, the modifier "R" not valid.
+T3c [Ab_1d,E2	f.G;h3     ]
+WARNING: In a call to the FINDC function or routine, the modifier "M" not valid.
+WARNING: In a call to the FINDC function or routine, the modifier "E" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "M" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "E" not valid.
+WARNING: In a call to the SCAN function or routine, the modifier "E" not valid.
+WARNING: In a call to the COUNTW function or routine, the modifier "E" not valid.
+T3 M=ime r1=4 r3=1 r6=4 r7=2 r8=0 [d                   ]
+WARNING: In a call to the COMPRESS function or routine, the modifier "M" not valid.
+WARNING: In a call to the COMPRESS function or routine, the modifier "E" not valid.
+T3c [Ab_1d,E2	f.G;h3     ]
+WARNING: In a call to the FINDC function or routine, the modifier "M" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "M" not valid.
+T3 M=imd r1=4 r3=4 r6=7 r7=7 r8=0 [                    ]
+WARNING: In a call to the COMPRESS function or routine, the modifier "M" not valid.
+T3c [Ab_d,E	f.G;h        ]
+WARNING: In a call to the FINDC function or routine, the modifier "M" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "M" not valid.
+T3 M=ims r1=4 r3=4 r6=5 r7=7 r8=9 [d                   ]
+WARNING: In a call to the COMPRESS function or routine, the modifier "M" not valid.
+T3c [Ab_1d,E2f.G;h3      ]
+WARNING: In a call to the FINDC function or routine, the modifier "M" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "M" not valid.
+T3 M=imp r1=3 r3=5 r6=7 r7=7 r8=0 [c1                  ]
+WARNING: In a call to the COMPRESS function or routine, the modifier "M" not valid.
+T3c [Ab1dE2	fGh3         ]
+WARNING: In a call to the FINDC function or routine, the modifier "Q" not valid.
+WARNING: In a call to the FINDC function or routine, the modifier "R" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "Q" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "R" not valid.
+WARNING: In a call to the COUNTW function or routine, the modifier "R" not valid.
+T3 M=iqr r1=4 r3=1 r6=4 r7=7 r8=0 [d                   ]
+WARNING: In a call to the COMPRESS function or routine, the modifier "Q" not valid.
+WARNING: In a call to the COMPRESS function or routine, the modifier "R" not valid.
+T3c [Ab_1d,E2	f.G;h3     ]
+WARNING: In a call to the FINDC function or routine, the modifier "Q" not valid.
+WARNING: In a call to the FINDC function or routine, the modifier "E" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "Q" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "E" not valid.
+WARNING: In a call to the SCAN function or routine, the modifier "E" not valid.
+WARNING: In a call to the COUNTW function or routine, the modifier "E" not valid.
+T3 M=iqe r1=4 r3=1 r6=4 r7=2 r8=0 [d                   ]
+WARNING: In a call to the COMPRESS function or routine, the modifier "Q" not valid.
+WARNING: In a call to the COMPRESS function or routine, the modifier "E" not valid.
+T3c [Ab_1d,E2	f.G;h3     ]
+WARNING: In a call to the FINDC function or routine, the modifier "Q" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "Q" not valid.
+T3 M=iqd r1=4 r3=4 r6=4 r7=7 r8=0 [d                   ]
+WARNING: In a call to the COMPRESS function or routine, the modifier "Q" not valid.
+T3c [Ab_d,E	f.G;h        ]
+WARNING: In a call to the FINDC function or routine, the modifier "Q" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "Q" not valid.
+T3 M=iqs r1=4 r3=4 r6=5 r7=7 r8=9 [d                   ]
+WARNING: In a call to the COMPRESS function or routine, the modifier "Q" not valid.
+T3c [Ab_1d,E2f.G;h3      ]
+WARNING: In a call to the FINDC function or routine, the modifier "Q" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "Q" not valid.
+T3 M=iqp r1=3 r3=5 r6=7 r7=7 r8=0 [c1                  ]
+WARNING: In a call to the COMPRESS function or routine, the modifier "Q" not valid.
+T3c [Ab1dE2	fGh3         ]
+WARNING: In a call to the FINDC function or routine, the modifier "R" not valid.
+WARNING: In a call to the FINDC function or routine, the modifier "E" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "R" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "E" not valid.
+WARNING: In a call to the SCAN function or routine, the modifier "E" not valid.
+WARNING: In a call to the COUNTW function or routine, the modifier "R" not valid.
+WARNING: In a call to the COUNTW function or routine, the modifier "E" not valid.
+T3 M=ire r1=4 r3=1 r6=4 r7=2 r8=0 [d                   ]
+WARNING: In a call to the COMPRESS function or routine, the modifier "R" not valid.
+WARNING: In a call to the COMPRESS function or routine, the modifier "E" not valid.
+T3c [Ab_1d,E2	f.G;h3     ]
+WARNING: In a call to the FINDC function or routine, the modifier "R" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "R" not valid.
+WARNING: In a call to the COUNTW function or routine, the modifier "R" not valid.
+T3 M=ird r1=4 r3=4 r6=4 r7=7 r8=9 [d                   ]
+WARNING: In a call to the COMPRESS function or routine, the modifier "R" not valid.
+T3c [Ab_d,E	f.G;h        ]
+WARNING: In a call to the FINDC function or routine, the modifier "R" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "R" not valid.
+WARNING: In a call to the COUNTW function or routine, the modifier "R" not valid.
+T3 M=irs r1=4 r3=4 r6=5 r7=7 r8=9 [d                   ]
+WARNING: In a call to the COMPRESS function or routine, the modifier "R" not valid.
+T3c [Ab_1d,E2f.G;h3      ]
+WARNING: In a call to the FINDC function or routine, the modifier "R" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "R" not valid.
+WARNING: In a call to the COUNTW function or routine, the modifier "R" not valid.
+T3 M=irp r1=3 r3=5 r6=7 r7=7 r8=0 [c1                  ]
+WARNING: In a call to the COMPRESS function or routine, the modifier "R" not valid.
+T3c [Ab1dE2	fGh3         ]
+WARNING: In a call to the FINDC function or routine, the modifier "E" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "E" not valid.
+WARNING: In a call to the SCAN function or routine, the modifier "E" not valid.
+WARNING: In a call to the COUNTW function or routine, the modifier "E" not valid.
+T3 M=ied r1=4 r3=4 r6=4 r7=2 r8=0 [d                   ]
+WARNING: In a call to the COMPRESS function or routine, the modifier "E" not valid.
+T3c [Ab_d,E	f.G;h        ]
+WARNING: In a call to the FINDC function or routine, the modifier "E" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "E" not valid.
+WARNING: In a call to the SCAN function or routine, the modifier "E" not valid.
+WARNING: In a call to the COUNTW function or routine, the modifier "E" not valid.
+T3 M=ies r1=4 r3=4 r6=5 r7=2 r8=2 [d                   ]
+WARNING: In a call to the COMPRESS function or routine, the modifier "E" not valid.
+T3c [Ab_1d,E2f.G;h3      ]
+WARNING: In a call to the FINDC function or routine, the modifier "E" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "E" not valid.
+WARNING: In a call to the SCAN function or routine, the modifier "E" not valid.
+WARNING: In a call to the COUNTW function or routine, the modifier "E" not valid.
+T3 M=iep r1=3 r3=5 r6=7 r7=3 r8=0 [c1                  ]
+WARNING: In a call to the COMPRESS function or routine, the modifier "E" not valid.
+T3c [Ab1dE2	fGh3         ]
+T3 M=ids r1=4 r3=7 r6=4 r7=7 r8=9 [d                   ]
+T3c [Ab_d,Ef.G;h         ]
+T3 M=idp r1=3 r3=8 r6=7 r7=7 r8=0 [c                   ]
+T3c [AbdE	fGh            ]
+T3 M=isp r1=3 r3=8 r6=8 r7=7 r8=9 [c1                  ]
+T3c [Ab1dE2fGh3          ]
+WARNING: In a call to the FINDC function or routine, the modifier "M" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "B" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "M" not valid.
+T3 M=tbm r1=4 r3=1 r6=2 r7=0 r8=0 [Ab_c1 d             ]
+WARNING: In a call to the COMPRESS function or routine, the modifier "B" not valid.
+WARNING: In a call to the COMPRESS function or routine, the modifier "M" not valid.
+T3c [Ab_1 d,E2	f.G;h 3   ]
+WARNING: In a call to the FINDC function or routine, the modifier "Q" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "B" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "Q" not valid.
+T3 M=tbq r1=4 r3=1 r6=2 r7=0 r8=0 [Ab_c1 d             ]
+WARNING: In a call to the COMPRESS function or routine, the modifier "B" not valid.
+WARNING: In a call to the COMPRESS function or routine, the modifier "Q" not valid.
+T3c [Ab_1 d,E2	f.G;h 3   ]
+WARNING: In a call to the FINDC function or routine, the modifier "R" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "B" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "R" not valid.
+WARNING: In a call to the COUNTW function or routine, the modifier "R" not valid.
+T3 M=tbr r1=4 r3=1 r6=2 r7=0 r8=0 [Ab_c1 d             ]
+WARNING: In a call to the COMPRESS function or routine, the modifier "B" not valid.
+WARNING: In a call to the COMPRESS function or routine, the modifier "R" not valid.
+T3c [Ab_1 d,E2	f.G;h 3   ]
+WARNING: In a call to the FINDC function or routine, the modifier "E" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "B" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "E" not valid.
+WARNING: In a call to the SCAN function or routine, the modifier "E" not valid.
+WARNING: In a call to the COUNTW function or routine, the modifier "E" not valid.
+T3 M=tbe r1=4 r3=1 r6=2 r7=0 r8=0 [Ab_c1 d             ]
+WARNING: In a call to the COMPRESS function or routine, the modifier "B" not valid.
+WARNING: In a call to the COMPRESS function or routine, the modifier "E" not valid.
+T3c [Ab_1 d,E2	f.G;h 3   ]
+WARNING: In a call to the COUNTC function or routine, the modifier "B" not valid.
+T3 M=tbd r1=18 r3=4 r6=4 r7=0 r8=0 [E                   ]
+WARNING: In a call to the COMPRESS function or routine, the modifier "B" not valid.
+T3c [Ab_ d,E	f.G;h       ]
+WARNING: In a call to the COUNTC function or routine, the modifier "B" not valid.
+T3 M=tbs r1=17 r3=4 r6=5 r7=7 r8=0 [f.G;h               ]
+WARNING: In a call to the COMPRESS function or routine, the modifier "B" not valid.
+T3c [Ab_1d,E2f.G;h3      ]
+WARNING: In a call to the COUNTC function or routine, the modifier "B" not valid.
+T3 M=tbp r1=15 r3=5 r6=5 r7=0 r8=0 [G                   ]
+WARNING: In a call to the COMPRESS function or routine, the modifier "B" not valid.
+T3c [Ab1 dE2	fGh 3       ]
+WARNING: In a call to the FINDC function or routine, the modifier "M" not valid.
+WARNING: In a call to the FINDC function or routine, the modifier "Q" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "M" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "Q" not valid.
+T3 M=tmq r1=4 r3=1 r6=2 r7=0 r8=0 [E2	f.G;h 3          ]
+WARNING: In a call to the COMPRESS function or routine, the modifier "M" not valid.
+WARNING: In a call to the COMPRESS function or routine, the modifier "Q" not valid.
+T3c [Ab_1 d,E2	f.G;h 3   ]
+WARNING: In a call to the FINDC function or routine, the modifier "M" not valid.
+WARNING: In a call to the FINDC function or routine, the modifier "R" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "M" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "R" not valid.
+WARNING: In a call to the COUNTW function or routine, the modifier "R" not valid.
+T3 M=tmr r1=4 r3=1 r6=2 r7=0 r8=0 [E2	f.G;h 3          ]
+WARNING: In a call to the COMPRESS function or routine, the modifier "M" not valid.
+WARNING: In a call to the COMPRESS function or routine, the modifier "R" not valid.
+T3c [Ab_1 d,E2	f.G;h 3   ]
+WARNING: In a call to the FINDC function or routine, the modifier "M" not valid.
+WARNING: In a call to the FINDC function or routine, the modifier "E" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "M" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "E" not valid.
+WARNING: In a call to the SCAN function or routine, the modifier "E" not valid.
+WARNING: In a call to the COUNTW function or routine, the modifier "E" not valid.
+T3 M=tme r1=4 r3=1 r6=2 r7=0 r8=0 [E2	f.G;h 3          ]
+WARNING: In a call to the COMPRESS function or routine, the modifier "M" not valid.
+WARNING: In a call to the COMPRESS function or routine, the modifier "E" not valid.
+T3c [Ab_1 d,E2	f.G;h 3   ]
+WARNING: In a call to the FINDC function or routine, the modifier "M" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "M" not valid.
+T3 M=tmd r1=4 r3=4 r6=5 r7=0 r8=0 [ d                  ]
+WARNING: In a call to the COMPRESS function or routine, the modifier "M" not valid.
+T3c [Ab_ d,E	f.G;h       ]
+WARNING: In a call to the FINDC function or routine, the modifier "M" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "M" not valid.
+T3 M=tms r1=4 r3=4 r6=5 r7=7 r8=9 [d                   ]
+WARNING: In a call to the COMPRESS function or routine, the modifier "M" not valid.
+T3c [Ab_1d,E2f.G;h3      ]
+WARNING: In a call to the FINDC function or routine, the modifier "M" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "M" not valid.
+T3 M=tmp r1=3 r3=5 r6=5 r7=0 r8=0 [c1 d                ]
+WARNING: In a call to the COMPRESS function or routine, the modifier "M" not valid.
+T3c [Ab1 dE2	fGh 3       ]
+WARNING: In a call to the FINDC function or routine, the modifier "Q" not valid.
+WARNING: In a call to the FINDC function or routine, the modifier "R" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "Q" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "R" not valid.
+WARNING: In a call to the COUNTW function or routine, the modifier "R" not valid.
+T3 M=tqr r1=4 r3=1 r6=2 r7=0 r8=0 [E2	f.G;h 3          ]
+WARNING: In a call to the COMPRESS function or routine, the modifier "Q" not valid.
+WARNING: In a call to the COMPRESS function or routine, the modifier "R" not valid.
+T3c [Ab_1 d,E2	f.G;h 3   ]
+WARNING: In a call to the FINDC function or routine, the modifier "Q" not valid.
+WARNING: In a call to the FINDC function or routine, the modifier "E" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "Q" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "E" not valid.
+WARNING: In a call to the SCAN function or routine, the modifier "E" not valid.
+WARNING: In a call to the COUNTW function or routine, the modifier "E" not valid.
+T3 M=tqe r1=4 r3=1 r6=2 r7=0 r8=0 [E2	f.G;h 3          ]
+WARNING: In a call to the COMPRESS function or routine, the modifier "Q" not valid.
+WARNING: In a call to the COMPRESS function or routine, the modifier "E" not valid.
+T3c [Ab_1 d,E2	f.G;h 3   ]
+WARNING: In a call to the FINDC function or routine, the modifier "Q" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "Q" not valid.
+T3 M=tqd r1=4 r3=4 r6=4 r7=0 r8=0 [ d                  ]
+WARNING: In a call to the COMPRESS function or routine, the modifier "Q" not valid.
+T3c [Ab_ d,E	f.G;h       ]
+WARNING: In a call to the FINDC function or routine, the modifier "Q" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "Q" not valid.
+T3 M=tqs r1=4 r3=4 r6=5 r7=7 r8=9 [d                   ]
+WARNING: In a call to the COMPRESS function or routine, the modifier "Q" not valid.
+T3c [Ab_1d,E2f.G;h3      ]
+WARNING: In a call to the FINDC function or routine, the modifier "Q" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "Q" not valid.
+T3 M=tqp r1=3 r3=5 r6=5 r7=0 r8=0 [c1 d                ]
+WARNING: In a call to the COMPRESS function or routine, the modifier "Q" not valid.
+T3c [Ab1 dE2	fGh 3       ]
+WARNING: In a call to the FINDC function or routine, the modifier "R" not valid.
+WARNING: In a call to the FINDC function or routine, the modifier "E" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "R" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "E" not valid.
+WARNING: In a call to the SCAN function or routine, the modifier "E" not valid.
+WARNING: In a call to the COUNTW function or routine, the modifier "R" not valid.
+WARNING: In a call to the COUNTW function or routine, the modifier "E" not valid.
+T3 M=tre r1=4 r3=1 r6=2 r7=0 r8=0 [E2	f.G;h 3          ]
+WARNING: In a call to the COMPRESS function or routine, the modifier "R" not valid.
+WARNING: In a call to the COMPRESS function or routine, the modifier "E" not valid.
+T3c [Ab_1 d,E2	f.G;h 3   ]
+WARNING: In a call to the FINDC function or routine, the modifier "R" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "R" not valid.
+WARNING: In a call to the COUNTW function or routine, the modifier "R" not valid.
+T3 M=trd r1=4 r3=4 r6=4 r7=0 r8=9 [d                   ]
+WARNING: In a call to the COMPRESS function or routine, the modifier "R" not valid.
+T3c [Ab_ d,E	f.G;h       ]
+WARNING: In a call to the FINDC function or routine, the modifier "R" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "R" not valid.
+WARNING: In a call to the COUNTW function or routine, the modifier "R" not valid.
+T3 M=trs r1=4 r3=4 r6=5 r7=7 r8=9 [d                   ]
+WARNING: In a call to the COMPRESS function or routine, the modifier "R" not valid.
+T3c [Ab_1d,E2f.G;h3      ]
+WARNING: In a call to the FINDC function or routine, the modifier "R" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "R" not valid.
+WARNING: In a call to the COUNTW function or routine, the modifier "R" not valid.
+T3 M=trp r1=3 r3=5 r6=5 r7=0 r8=0 [c1 d                ]
+WARNING: In a call to the COMPRESS function or routine, the modifier "R" not valid.
+T3c [Ab1 dE2	fGh 3       ]
+WARNING: In a call to the FINDC function or routine, the modifier "E" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "E" not valid.
+WARNING: In a call to the SCAN function or routine, the modifier "E" not valid.
+WARNING: In a call to the COUNTW function or routine, the modifier "E" not valid.
+T3 M=ted r1=4 r3=4 r6=4 r7=0 r8=0 [ d                  ]
+WARNING: In a call to the COMPRESS function or routine, the modifier "E" not valid.
+T3c [Ab_ d,E	f.G;h       ]
+WARNING: In a call to the FINDC function or routine, the modifier "E" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "E" not valid.
+WARNING: In a call to the SCAN function or routine, the modifier "E" not valid.
+WARNING: In a call to the COUNTW function or routine, the modifier "E" not valid.
+T3 M=tes r1=4 r3=4 r6=5 r7=2 r8=2 [d                   ]
+WARNING: In a call to the COMPRESS function or routine, the modifier "E" not valid.
+T3c [Ab_1d,E2f.G;h3      ]
+WARNING: In a call to the FINDC function or routine, the modifier "E" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "E" not valid.
+WARNING: In a call to the SCAN function or routine, the modifier "E" not valid.
+WARNING: In a call to the COUNTW function or routine, the modifier "E" not valid.
+T3 M=tep r1=3 r3=5 r6=5 r7=0 r8=0 [c1 d                ]
+WARNING: In a call to the COMPRESS function or routine, the modifier "E" not valid.
+T3c [Ab1 dE2	fGh 3       ]
+T3 M=tds r1=4 r3=7 r6=4 r7=7 r8=9 [d                   ]
+T3c [Ab_d,Ef.G;h         ]
+T3 M=tdp r1=3 r3=8 r6=7 r7=0 r8=0 [c                   ]
+T3c [Ab dE	fGh           ]
+T3 M=tsp r1=3 r3=8 r6=8 r7=7 r8=9 [c1                  ]
+T3c [Ab1dE2fGh3          ]
+WARNING: In a call to the FINDC function or routine, the modifier "M" not valid.
+WARNING: In a call to the FINDC function or routine, the modifier "Q" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "B" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "M" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "Q" not valid.
+T3 M=bmq r1=4 r3=1 r6=4 r7=7 r8=0 [E2	f.G;h            ]
+WARNING: In a call to the COMPRESS function or routine, the modifier "B" not valid.
+WARNING: In a call to the COMPRESS function or routine, the modifier "M" not valid.
+WARNING: In a call to the COMPRESS function or routine, the modifier "Q" not valid.
+T3c [Ab_1d,E2	f.G;h3     ]
+WARNING: In a call to the FINDC function or routine, the modifier "M" not valid.
+WARNING: In a call to the FINDC function or routine, the modifier "R" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "B" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "M" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "R" not valid.
+WARNING: In a call to the COUNTW function or routine, the modifier "R" not valid.
+T3 M=bmr r1=4 r3=1 r6=4 r7=7 r8=0 [E2	f.G;h            ]
+WARNING: In a call to the COMPRESS function or routine, the modifier "B" not valid.
+WARNING: In a call to the COMPRESS function or routine, the modifier "M" not valid.
+WARNING: In a call to the COMPRESS function or routine, the modifier "R" not valid.
+T3c [Ab_1d,E2	f.G;h3     ]
+WARNING: In a call to the FINDC function or routine, the modifier "M" not valid.
+WARNING: In a call to the FINDC function or routine, the modifier "E" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "B" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "M" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "E" not valid.
+WARNING: In a call to the SCAN function or routine, the modifier "E" not valid.
+WARNING: In a call to the COUNTW function or routine, the modifier "E" not valid.
+T3 M=bme r1=4 r3=1 r6=4 r7=3 r8=0 [E2	f.G;h            ]
+WARNING: In a call to the COMPRESS function or routine, the modifier "B" not valid.
+WARNING: In a call to the COMPRESS function or routine, the modifier "M" not valid.
+WARNING: In a call to the COMPRESS function or routine, the modifier "E" not valid.
+T3c [Ab_1d,E2	f.G;h3     ]
+WARNING: In a call to the FINDC function or routine, the modifier "M" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "B" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "M" not valid.
+T3 M=bmd r1=18 r3=4 r6=7 r7=7 r8=0 [                    ]
+WARNING: In a call to the COMPRESS function or routine, the modifier "B" not valid.
+WARNING: In a call to the COMPRESS function or routine, the modifier "M" not valid.
+T3c [Ab_d,E	f.G;h        ]
+WARNING: In a call to the FINDC function or routine, the modifier "M" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "B" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "M" not valid.
+T3 M=bms r1=17 r3=4 r6=5 r7=7 r8=0 [f.G;h               ]
+WARNING: In a call to the COMPRESS function or routine, the modifier "B" not valid.
+WARNING: In a call to the COMPRESS function or routine, the modifier "M" not valid.
+T3c [Ab_1d,E2f.G;h3      ]
+WARNING: In a call to the FINDC function or routine, the modifier "M" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "B" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "M" not valid.
+T3 M=bmp r1=15 r3=5 r6=7 r7=7 r8=0 [h                   ]
+WARNING: In a call to the COMPRESS function or routine, the modifier "B" not valid.
+WARNING: In a call to the COMPRESS function or routine, the modifier "M" not valid.
+T3c [Ab1dE2	fGh3         ]
+WARNING: In a call to the FINDC function or routine, the modifier "Q" not valid.
+WARNING: In a call to the FINDC function or routine, the modifier "R" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "B" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "Q" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "R" not valid.
+WARNING: In a call to the COUNTW function or routine, the modifier "R" not valid.
+T3 M=bqr r1=4 r3=1 r6=4 r7=7 r8=0 [E2	f.G;h            ]
+WARNING: In a call to the COMPRESS function or routine, the modifier "B" not valid.
+WARNING: In a call to the COMPRESS function or routine, the modifier "Q" not valid.
+WARNING: In a call to the COMPRESS function or routine, the modifier "R" not valid.
+T3c [Ab_1d,E2	f.G;h3     ]
+WARNING: In a call to the FINDC function or routine, the modifier "Q" not valid.
+WARNING: In a call to the FINDC function or routine, the modifier "E" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "B" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "Q" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "E" not valid.
+WARNING: In a call to the SCAN function or routine, the modifier "E" not valid.
+WARNING: In a call to the COUNTW function or routine, the modifier "E" not valid.
+T3 M=bqe r1=4 r3=1 r6=4 r7=3 r8=0 [E2	f.G;h            ]
+WARNING: In a call to the COMPRESS function or routine, the modifier "B" not valid.
+WARNING: In a call to the COMPRESS function or routine, the modifier "Q" not valid.
+WARNING: In a call to the COMPRESS function or routine, the modifier "E" not valid.
+T3c [Ab_1d,E2	f.G;h3     ]
+WARNING: In a call to the FINDC function or routine, the modifier "Q" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "B" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "Q" not valid.
+T3 M=bqd r1=18 r3=4 r6=4 r7=7 r8=0 [E                   ]
+WARNING: In a call to the COMPRESS function or routine, the modifier "B" not valid.
+WARNING: In a call to the COMPRESS function or routine, the modifier "Q" not valid.
+T3c [Ab_d,E	f.G;h        ]
+WARNING: In a call to the FINDC function or routine, the modifier "Q" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "B" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "Q" not valid.
+T3 M=bqs r1=17 r3=4 r6=5 r7=7 r8=0 [f.G;h               ]
+WARNING: In a call to the COMPRESS function or routine, the modifier "B" not valid.
+WARNING: In a call to the COMPRESS function or routine, the modifier "Q" not valid.
+T3c [Ab_1d,E2f.G;h3      ]
+WARNING: In a call to the FINDC function or routine, the modifier "Q" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "B" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "Q" not valid.
+T3 M=bqp r1=15 r3=5 r6=7 r7=7 r8=0 [h                   ]
+WARNING: In a call to the COMPRESS function or routine, the modifier "B" not valid.
+WARNING: In a call to the COMPRESS function or routine, the modifier "Q" not valid.
+T3c [Ab1dE2	fGh3         ]
+WARNING: In a call to the FINDC function or routine, the modifier "R" not valid.
+WARNING: In a call to the FINDC function or routine, the modifier "E" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "B" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "R" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "E" not valid.
+WARNING: In a call to the SCAN function or routine, the modifier "E" not valid.
+WARNING: In a call to the COUNTW function or routine, the modifier "R" not valid.
+WARNING: In a call to the COUNTW function or routine, the modifier "E" not valid.
+T3 M=bre r1=4 r3=1 r6=4 r7=3 r8=0 [E2	f.G;h            ]
+WARNING: In a call to the COMPRESS function or routine, the modifier "B" not valid.
+WARNING: In a call to the COMPRESS function or routine, the modifier "R" not valid.
+WARNING: In a call to the COMPRESS function or routine, the modifier "E" not valid.
+T3c [Ab_1d,E2	f.G;h3     ]
+WARNING: In a call to the FINDC function or routine, the modifier "R" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "B" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "R" not valid.
+WARNING: In a call to the COUNTW function or routine, the modifier "R" not valid.
+T3 M=brd r1=18 r3=4 r6=4 r7=7 r8=0 [E                   ]
+WARNING: In a call to the COMPRESS function or routine, the modifier "B" not valid.
+WARNING: In a call to the COMPRESS function or routine, the modifier "R" not valid.
+T3c [Ab_d,E	f.G;h        ]
+WARNING: In a call to the FINDC function or routine, the modifier "R" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "B" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "R" not valid.
+WARNING: In a call to the COUNTW function or routine, the modifier "R" not valid.
+T3 M=brs r1=17 r3=4 r6=5 r7=7 r8=0 [f.G;h               ]
+WARNING: In a call to the COMPRESS function or routine, the modifier "B" not valid.
+WARNING: In a call to the COMPRESS function or routine, the modifier "R" not valid.
+T3c [Ab_1d,E2f.G;h3      ]
+WARNING: In a call to the FINDC function or routine, the modifier "R" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "B" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "R" not valid.
+WARNING: In a call to the COUNTW function or routine, the modifier "R" not valid.
+T3 M=brp r1=15 r3=5 r6=7 r7=7 r8=0 [h                   ]
+WARNING: In a call to the COMPRESS function or routine, the modifier "B" not valid.
+WARNING: In a call to the COMPRESS function or routine, the modifier "R" not valid.
+T3c [Ab1dE2	fGh3         ]
+WARNING: In a call to the FINDC function or routine, the modifier "E" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "B" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "E" not valid.
+WARNING: In a call to the SCAN function or routine, the modifier "E" not valid.
+WARNING: In a call to the COUNTW function or routine, the modifier "E" not valid.
+T3 M=bed r1=18 r3=4 r6=4 r7=3 r8=0 [E                   ]
+WARNING: In a call to the COMPRESS function or routine, the modifier "B" not valid.
+WARNING: In a call to the COMPRESS function or routine, the modifier "E" not valid.
+T3c [Ab_d,E	f.G;h        ]
+WARNING: In a call to the FINDC function or routine, the modifier "E" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "B" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "E" not valid.
+WARNING: In a call to the SCAN function or routine, the modifier "E" not valid.
+WARNING: In a call to the COUNTW function or routine, the modifier "E" not valid.
+T3 M=bes r1=17 r3=4 r6=5 r7=4 r8=0 [f.G;h               ]
+WARNING: In a call to the COMPRESS function or routine, the modifier "B" not valid.
+WARNING: In a call to the COMPRESS function or routine, the modifier "E" not valid.
+T3c [Ab_1d,E2f.G;h3      ]
+WARNING: In a call to the FINDC function or routine, the modifier "E" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "B" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "E" not valid.
+WARNING: In a call to the SCAN function or routine, the modifier "E" not valid.
+WARNING: In a call to the COUNTW function or routine, the modifier "E" not valid.
+T3 M=bep r1=15 r3=5 r6=7 r7=5 r8=0 [h                   ]
+WARNING: In a call to the COMPRESS function or routine, the modifier "B" not valid.
+WARNING: In a call to the COMPRESS function or routine, the modifier "E" not valid.
+T3c [Ab1dE2	fGh3         ]
+WARNING: In a call to the COUNTC function or routine, the modifier "B" not valid.
+T3 M=bds r1=18 r3=7 r6=4 r7=7 r8=0 [E                   ]
+WARNING: In a call to the COMPRESS function or routine, the modifier "B" not valid.
+T3c [Ab_d,Ef.G;h         ]
+WARNING: In a call to the COUNTC function or routine, the modifier "B" not valid.
+T3 M=bdp r1=18 r3=8 r6=7 r7=7 r8=0 [G                   ]
+WARNING: In a call to the COMPRESS function or routine, the modifier "B" not valid.
+T3c [AbdE	fGh            ]
+WARNING: In a call to the COUNTC function or routine, the modifier "B" not valid.
+T3 M=bsp r1=17 r3=8 r6=8 r7=7 r8=0 [h                   ]
+WARNING: In a call to the COMPRESS function or routine, the modifier "B" not valid.
+T3c [Ab1dE2fGh3          ]
+WARNING: In a call to the FINDC function or routine, the modifier "M" not valid.
+WARNING: In a call to the FINDC function or routine, the modifier "Q" not valid.
+WARNING: In a call to the FINDC function or routine, the modifier "R" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "M" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "Q" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "R" not valid.
+WARNING: In a call to the COUNTW function or routine, the modifier "R" not valid.
+T3 M=mqr r1=4 r3=1 r6=4 r7=7 r8=0 [d                   ]
+WARNING: In a call to the COMPRESS function or routine, the modifier "M" not valid.
+WARNING: In a call to the COMPRESS function or routine, the modifier "Q" not valid.
+WARNING: In a call to the COMPRESS function or routine, the modifier "R" not valid.
+T3c [Ab_1d,E2	f.G;h3     ]
+WARNING: In a call to the FINDC function or routine, the modifier "M" not valid.
+WARNING: In a call to the FINDC function or routine, the modifier "Q" not valid.
+WARNING: In a call to the FINDC function or routine, the modifier "E" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "M" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "Q" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "E" not valid.
+WARNING: In a call to the SCAN function or routine, the modifier "E" not valid.
+WARNING: In a call to the COUNTW function or routine, the modifier "E" not valid.
+T3 M=mqe r1=4 r3=1 r6=4 r7=2 r8=0 [d                   ]
+WARNING: In a call to the COMPRESS function or routine, the modifier "M" not valid.
+WARNING: In a call to the COMPRESS function or routine, the modifier "Q" not valid.
+WARNING: In a call to the COMPRESS function or routine, the modifier "E" not valid.
+T3c [Ab_1d,E2	f.G;h3     ]
+WARNING: In a call to the FINDC function or routine, the modifier "M" not valid.
+WARNING: In a call to the FINDC function or routine, the modifier "Q" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "M" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "Q" not valid.
+T3 M=mqd r1=4 r3=4 r6=7 r7=7 r8=0 [                    ]
+WARNING: In a call to the COMPRESS function or routine, the modifier "M" not valid.
+WARNING: In a call to the COMPRESS function or routine, the modifier "Q" not valid.
+T3c [Ab_d,E	f.G;h        ]
+WARNING: In a call to the FINDC function or routine, the modifier "M" not valid.
+WARNING: In a call to the FINDC function or routine, the modifier "Q" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "M" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "Q" not valid.
+T3 M=mqs r1=4 r3=4 r6=5 r7=7 r8=9 [d                   ]
+WARNING: In a call to the COMPRESS function or routine, the modifier "M" not valid.
+WARNING: In a call to the COMPRESS function or routine, the modifier "Q" not valid.
+T3c [Ab_1d,E2f.G;h3      ]
+WARNING: In a call to the FINDC function or routine, the modifier "M" not valid.
+WARNING: In a call to the FINDC function or routine, the modifier "Q" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "M" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "Q" not valid.
+T3 M=mqp r1=3 r3=5 r6=7 r7=7 r8=0 [c1                  ]
+WARNING: In a call to the COMPRESS function or routine, the modifier "M" not valid.
+WARNING: In a call to the COMPRESS function or routine, the modifier "Q" not valid.
+T3c [Ab1dE2	fGh3         ]
+WARNING: In a call to the FINDC function or routine, the modifier "M" not valid.
+WARNING: In a call to the FINDC function or routine, the modifier "R" not valid.
+WARNING: In a call to the FINDC function or routine, the modifier "E" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "M" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "R" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "E" not valid.
+WARNING: In a call to the SCAN function or routine, the modifier "E" not valid.
+WARNING: In a call to the COUNTW function or routine, the modifier "R" not valid.
+WARNING: In a call to the COUNTW function or routine, the modifier "E" not valid.
+T3 M=mre r1=4 r3=1 r6=4 r7=2 r8=0 [d                   ]
+WARNING: In a call to the COMPRESS function or routine, the modifier "M" not valid.
+WARNING: In a call to the COMPRESS function or routine, the modifier "R" not valid.
+WARNING: In a call to the COMPRESS function or routine, the modifier "E" not valid.
+T3c [Ab_1d,E2	f.G;h3     ]
+WARNING: In a call to the FINDC function or routine, the modifier "M" not valid.
+WARNING: In a call to the FINDC function or routine, the modifier "R" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "M" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "R" not valid.
+WARNING: In a call to the COUNTW function or routine, the modifier "R" not valid.
+T3 M=mrd r1=4 r3=4 r6=7 r7=7 r8=9 [                    ]
+WARNING: In a call to the COMPRESS function or routine, the modifier "M" not valid.
+WARNING: In a call to the COMPRESS function or routine, the modifier "R" not valid.
+T3c [Ab_d,E	f.G;h        ]
+WARNING: In a call to the FINDC function or routine, the modifier "M" not valid.
+WARNING: In a call to the FINDC function or routine, the modifier "R" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "M" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "R" not valid.
+WARNING: In a call to the COUNTW function or routine, the modifier "R" not valid.
+T3 M=mrs r1=4 r3=4 r6=5 r7=7 r8=9 [d                   ]
+WARNING: In a call to the COMPRESS function or routine, the modifier "M" not valid.
+WARNING: In a call to the COMPRESS function or routine, the modifier "R" not valid.
+T3c [Ab_1d,E2f.G;h3      ]
+WARNING: In a call to the FINDC function or routine, the modifier "M" not valid.
+WARNING: In a call to the FINDC function or routine, the modifier "R" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "M" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "R" not valid.
+WARNING: In a call to the COUNTW function or routine, the modifier "R" not valid.
+T3 M=mrp r1=3 r3=5 r6=7 r7=7 r8=0 [c1                  ]
+WARNING: In a call to the COMPRESS function or routine, the modifier "M" not valid.
+WARNING: In a call to the COMPRESS function or routine, the modifier "R" not valid.
+T3c [Ab1dE2	fGh3         ]
+WARNING: In a call to the FINDC function or routine, the modifier "M" not valid.
+WARNING: In a call to the FINDC function or routine, the modifier "E" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "M" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "E" not valid.
+WARNING: In a call to the SCAN function or routine, the modifier "E" not valid.
+WARNING: In a call to the COUNTW function or routine, the modifier "E" not valid.
+T3 M=med r1=4 r3=4 r6=7 r7=3 r8=0 [                    ]
+WARNING: In a call to the COMPRESS function or routine, the modifier "M" not valid.
+WARNING: In a call to the COMPRESS function or routine, the modifier "E" not valid.
+T3c [Ab_d,E	f.G;h        ]
+WARNING: In a call to the FINDC function or routine, the modifier "M" not valid.
+WARNING: In a call to the FINDC function or routine, the modifier "E" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "M" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "E" not valid.
+WARNING: In a call to the SCAN function or routine, the modifier "E" not valid.
+WARNING: In a call to the COUNTW function or routine, the modifier "E" not valid.
+T3 M=mes r1=4 r3=4 r6=5 r7=2 r8=2 [d                   ]
+WARNING: In a call to the COMPRESS function or routine, the modifier "M" not valid.
+WARNING: In a call to the COMPRESS function or routine, the modifier "E" not valid.
+T3c [Ab_1d,E2f.G;h3      ]
+WARNING: In a call to the FINDC function or routine, the modifier "M" not valid.
+WARNING: In a call to the FINDC function or routine, the modifier "E" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "M" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "E" not valid.
+WARNING: In a call to the SCAN function or routine, the modifier "E" not valid.
+WARNING: In a call to the COUNTW function or routine, the modifier "E" not valid.
+T3 M=mep r1=3 r3=5 r6=7 r7=3 r8=0 [c1                  ]
+WARNING: In a call to the COMPRESS function or routine, the modifier "M" not valid.
+WARNING: In a call to the COMPRESS function or routine, the modifier "E" not valid.
+T3c [Ab1dE2	fGh3         ]
+WARNING: In a call to the FINDC function or routine, the modifier "M" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "M" not valid.
+T3 M=mds r1=4 r3=7 r6=8 r7=7 r8=9 [                    ]
+WARNING: In a call to the COMPRESS function or routine, the modifier "M" not valid.
+T3c [Ab_d,Ef.G;h         ]
+WARNING: In a call to the FINDC function or routine, the modifier "M" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "M" not valid.
+T3 M=mdp r1=3 r3=8 r6=10 r7=7 r8=0 [c                   ]
+WARNING: In a call to the COMPRESS function or routine, the modifier "M" not valid.
+T3c [AbdE	fGh            ]
+WARNING: In a call to the FINDC function or routine, the modifier "M" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "M" not valid.
+T3 M=msp r1=3 r3=8 r6=8 r7=7 r8=9 [c1                  ]
+WARNING: In a call to the COMPRESS function or routine, the modifier "M" not valid.
+T3c [Ab1dE2fGh3          ]
+WARNING: In a call to the FINDC function or routine, the modifier "Q" not valid.
+WARNING: In a call to the FINDC function or routine, the modifier "R" not valid.
+WARNING: In a call to the FINDC function or routine, the modifier "E" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "Q" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "R" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "E" not valid.
+WARNING: In a call to the SCAN function or routine, the modifier "E" not valid.
+WARNING: In a call to the COUNTW function or routine, the modifier "R" not valid.
+WARNING: In a call to the COUNTW function or routine, the modifier "E" not valid.
+T3 M=qre r1=4 r3=1 r6=4 r7=2 r8=0 [d                   ]
+WARNING: In a call to the COMPRESS function or routine, the modifier "Q" not valid.
+WARNING: In a call to the COMPRESS function or routine, the modifier "R" not valid.
+WARNING: In a call to the COMPRESS function or routine, the modifier "E" not valid.
+T3c [Ab_1d,E2	f.G;h3     ]
+WARNING: In a call to the FINDC function or routine, the modifier "Q" not valid.
+WARNING: In a call to the FINDC function or routine, the modifier "R" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "Q" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "R" not valid.
+WARNING: In a call to the COUNTW function or routine, the modifier "R" not valid.
+T3 M=qrd r1=4 r3=4 r6=4 r7=7 r8=9 [d                   ]
+WARNING: In a call to the COMPRESS function or routine, the modifier "Q" not valid.
+WARNING: In a call to the COMPRESS function or routine, the modifier "R" not valid.
+T3c [Ab_d,E	f.G;h        ]
+WARNING: In a call to the FINDC function or routine, the modifier "Q" not valid.
+WARNING: In a call to the FINDC function or routine, the modifier "R" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "Q" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "R" not valid.
+WARNING: In a call to the COUNTW function or routine, the modifier "R" not valid.
+T3 M=qrs r1=4 r3=4 r6=5 r7=7 r8=9 [d                   ]
+WARNING: In a call to the COMPRESS function or routine, the modifier "Q" not valid.
+WARNING: In a call to the COMPRESS function or routine, the modifier "R" not valid.
+T3c [Ab_1d,E2f.G;h3      ]
+WARNING: In a call to the FINDC function or routine, the modifier "Q" not valid.
+WARNING: In a call to the FINDC function or routine, the modifier "R" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "Q" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "R" not valid.
+WARNING: In a call to the COUNTW function or routine, the modifier "R" not valid.
+T3 M=qrp r1=3 r3=5 r6=7 r7=7 r8=0 [c1                  ]
+WARNING: In a call to the COMPRESS function or routine, the modifier "Q" not valid.
+WARNING: In a call to the COMPRESS function or routine, the modifier "R" not valid.
+T3c [Ab1dE2	fGh3         ]
+WARNING: In a call to the FINDC function or routine, the modifier "Q" not valid.
+WARNING: In a call to the FINDC function or routine, the modifier "E" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "Q" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "E" not valid.
+WARNING: In a call to the SCAN function or routine, the modifier "E" not valid.
+WARNING: In a call to the COUNTW function or routine, the modifier "E" not valid.
+T3 M=qed r1=4 r3=4 r6=4 r7=2 r8=0 [d                   ]
+WARNING: In a call to the COMPRESS function or routine, the modifier "Q" not valid.
+WARNING: In a call to the COMPRESS function or routine, the modifier "E" not valid.
+T3c [Ab_d,E	f.G;h        ]
+WARNING: In a call to the FINDC function or routine, the modifier "Q" not valid.
+WARNING: In a call to the FINDC function or routine, the modifier "E" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "Q" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "E" not valid.
+WARNING: In a call to the SCAN function or routine, the modifier "E" not valid.
+WARNING: In a call to the COUNTW function or routine, the modifier "E" not valid.
+T3 M=qes r1=4 r3=4 r6=5 r7=2 r8=2 [d                   ]
+WARNING: In a call to the COMPRESS function or routine, the modifier "Q" not valid.
+WARNING: In a call to the COMPRESS function or routine, the modifier "E" not valid.
+T3c [Ab_1d,E2f.G;h3      ]
+WARNING: In a call to the FINDC function or routine, the modifier "Q" not valid.
+WARNING: In a call to the FINDC function or routine, the modifier "E" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "Q" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "E" not valid.
+WARNING: In a call to the SCAN function or routine, the modifier "E" not valid.
+WARNING: In a call to the COUNTW function or routine, the modifier "E" not valid.
+T3 M=qep r1=3 r3=5 r6=7 r7=3 r8=0 [c1                  ]
+WARNING: In a call to the COMPRESS function or routine, the modifier "Q" not valid.
+WARNING: In a call to the COMPRESS function or routine, the modifier "E" not valid.
+T3c [Ab1dE2	fGh3         ]
+WARNING: In a call to the FINDC function or routine, the modifier "Q" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "Q" not valid.
+T3 M=qds r1=4 r3=7 r6=4 r7=7 r8=9 [d                   ]
+WARNING: In a call to the COMPRESS function or routine, the modifier "Q" not valid.
+T3c [Ab_d,Ef.G;h         ]
+WARNING: In a call to the FINDC function or routine, the modifier "Q" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "Q" not valid.
+T3 M=qdp r1=3 r3=8 r6=7 r7=7 r8=0 [c                   ]
+WARNING: In a call to the COMPRESS function or routine, the modifier "Q" not valid.
+T3c [AbdE	fGh            ]
+WARNING: In a call to the FINDC function or routine, the modifier "Q" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "Q" not valid.
+T3 M=qsp r1=3 r3=8 r6=8 r7=7 r8=9 [c1                  ]
+WARNING: In a call to the COMPRESS function or routine, the modifier "Q" not valid.
+T3c [Ab1dE2fGh3          ]
+WARNING: In a call to the FINDC function or routine, the modifier "R" not valid.
+WARNING: In a call to the FINDC function or routine, the modifier "E" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "R" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "E" not valid.
+WARNING: In a call to the SCAN function or routine, the modifier "E" not valid.
+WARNING: In a call to the COUNTW function or routine, the modifier "R" not valid.
+WARNING: In a call to the COUNTW function or routine, the modifier "E" not valid.
+T3 M=red r1=4 r3=4 r6=4 r7=2 r8=2 [d                   ]
+WARNING: In a call to the COMPRESS function or routine, the modifier "R" not valid.
+WARNING: In a call to the COMPRESS function or routine, the modifier "E" not valid.
+T3c [Ab_d,E	f.G;h        ]
+WARNING: In a call to the FINDC function or routine, the modifier "R" not valid.
+WARNING: In a call to the FINDC function or routine, the modifier "E" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "R" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "E" not valid.
+WARNING: In a call to the SCAN function or routine, the modifier "E" not valid.
+WARNING: In a call to the COUNTW function or routine, the modifier "R" not valid.
+WARNING: In a call to the COUNTW function or routine, the modifier "E" not valid.
+T3 M=res r1=4 r3=4 r6=5 r7=2 r8=2 [d                   ]
+WARNING: In a call to the COMPRESS function or routine, the modifier "R" not valid.
+WARNING: In a call to the COMPRESS function or routine, the modifier "E" not valid.
+T3c [Ab_1d,E2f.G;h3      ]
+WARNING: In a call to the FINDC function or routine, the modifier "R" not valid.
+WARNING: In a call to the FINDC function or routine, the modifier "E" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "R" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "E" not valid.
+WARNING: In a call to the SCAN function or routine, the modifier "E" not valid.
+WARNING: In a call to the COUNTW function or routine, the modifier "R" not valid.
+WARNING: In a call to the COUNTW function or routine, the modifier "E" not valid.
+T3 M=rep r1=3 r3=5 r6=7 r7=3 r8=0 [c1                  ]
+WARNING: In a call to the COMPRESS function or routine, the modifier "R" not valid.
+WARNING: In a call to the COMPRESS function or routine, the modifier "E" not valid.
+T3c [Ab1dE2	fGh3         ]
+WARNING: In a call to the FINDC function or routine, the modifier "R" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "R" not valid.
+WARNING: In a call to the COUNTW function or routine, the modifier "R" not valid.
+T3 M=rds r1=4 r3=7 r6=4 r7=7 r8=9 [d                   ]
+WARNING: In a call to the COMPRESS function or routine, the modifier "R" not valid.
+T3c [Ab_d,Ef.G;h         ]
+WARNING: In a call to the FINDC function or routine, the modifier "R" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "R" not valid.
+WARNING: In a call to the COUNTW function or routine, the modifier "R" not valid.
+T3 M=rdp r1=3 r3=8 r6=7 r7=7 r8=9 [c                   ]
+WARNING: In a call to the COMPRESS function or routine, the modifier "R" not valid.
+T3c [AbdE	fGh            ]
+WARNING: In a call to the FINDC function or routine, the modifier "R" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "R" not valid.
+WARNING: In a call to the COUNTW function or routine, the modifier "R" not valid.
+T3 M=rsp r1=3 r3=8 r6=8 r7=7 r8=9 [c1                  ]
+WARNING: In a call to the COMPRESS function or routine, the modifier "R" not valid.
+T3c [Ab1dE2fGh3          ]
+WARNING: In a call to the FINDC function or routine, the modifier "E" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "E" not valid.
+WARNING: In a call to the SCAN function or routine, the modifier "E" not valid.
+WARNING: In a call to the COUNTW function or routine, the modifier "E" not valid.
+T3 M=eds r1=4 r3=7 r6=4 r7=2 r8=2 [d                   ]
+WARNING: In a call to the COMPRESS function or routine, the modifier "E" not valid.
+T3c [Ab_d,Ef.G;h         ]
+WARNING: In a call to the FINDC function or routine, the modifier "E" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "E" not valid.
+WARNING: In a call to the SCAN function or routine, the modifier "E" not valid.
+WARNING: In a call to the COUNTW function or routine, the modifier "E" not valid.
+T3 M=edp r1=3 r3=8 r6=7 r7=3 r8=0 [c                   ]
+WARNING: In a call to the COMPRESS function or routine, the modifier "E" not valid.
+T3c [AbdE	fGh            ]
+WARNING: In a call to the FINDC function or routine, the modifier "E" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "E" not valid.
+WARNING: In a call to the SCAN function or routine, the modifier "E" not valid.
+WARNING: In a call to the COUNTW function or routine, the modifier "E" not valid.
+T3 M=esp r1=3 r3=8 r6=8 r7=3 r8=3 [c1                  ]
+WARNING: In a call to the COMPRESS function or routine, the modifier "E" not valid.
+T3c [Ab1dE2fGh3          ]
+T3 M=dsp r1=3 r3=11 r6=7 r7=7 r8=9 [c                   ]
+T3c [AbdEfGh             ]
+WARNING: In a call to the COUNT function or routine, the modifier "K" not valid.
+WARNING: In a call to the COUNT function or routine, the modifier "A" not valid.
+C2 M=ka r1=1 [AbcdEfGh            ]
+WARNING: In a call to the COMPRESS function or routine, the modifier "B" not valid.
+WARNING: In a call to the COUNT function or routine, the modifier "K" not valid.
+WARNING: In a call to the COUNT function or routine, the modifier "B" not valid.
+C2 M=kb r1=1 [c                   ]
+WARNING: In a call to the COUNT function or routine, the modifier "K" not valid.
+WARNING: In a call to the COUNT function or routine, the modifier "C" not valid.
+C2 M=kc r1=1 [c	                  ]
+WARNING: In a call to the COUNT function or routine, the modifier "K" not valid.
+WARNING: In a call to the COUNT function or routine, the modifier "D" not valid.
+C2 M=kd r1=1 [c123                ]
+WARNING: In a call to the COMPRESS function or routine, the modifier "E" not valid.
+WARNING: In a call to the COUNT function or routine, the modifier "K" not valid.
+WARNING: In a call to the COUNT function or routine, the modifier "E" not valid.
+C2 M=ke r1=1 [c                   ]
+WARNING: In a call to the COUNT function or routine, the modifier "K" not valid.
+WARNING: In a call to the COUNT function or routine, the modifier "F" not valid.
+C2 M=kf r1=1 [Ab_cdEfGh           ]
+WARNING: In a call to the COUNT function or routine, the modifier "K" not valid.
+WARNING: In a call to the COUNT function or routine, the modifier "G" not valid.
+C2 M=kg r1=1 [Ab_c1d,E2f.G;h3     ]
+WARNING: In a call to the COUNT function or routine, the modifier "K" not valid.
+WARNING: In a call to the COUNT function or routine, the modifier "H" not valid.
+C2 M=kh r1=1 [c	                  ]
+WARNING: In a call to the COUNT function or routine, the modifier "K" not valid.
+C2 M=ki r1=1 [c                   ]
+WARNING: In a call to the COMPRESS function or routine, the modifier "J" not valid.
+WARNING: In a call to the COUNT function or routine, the modifier "K" not valid.
+WARNING: In a call to the COUNT function or routine, the modifier "J" not valid.
+C2 M=kj r1=1 [c                   ]
+WARNING: In a call to the COUNT function or routine, the modifier "K" not valid.
+WARNING: In a call to the COUNT function or routine, the modifier "K" not valid.
+C2 M=kk r1=1 [c                   ]
+WARNING: In a call to the COUNT function or routine, the modifier "K" not valid.
+WARNING: In a call to the COUNT function or routine, the modifier "L" not valid.
+C2 M=kl r1=1 [bcdfh               ]
+WARNING: In a call to the COMPRESS function or routine, the modifier "M" not valid.
+WARNING: In a call to the COUNT function or routine, the modifier "K" not valid.
+WARNING: In a call to the COUNT function or routine, the modifier "M" not valid.
+C2 M=km r1=1 [c                   ]
+WARNING: In a call to the COUNT function or routine, the modifier "K" not valid.
+WARNING: In a call to the COUNT function or routine, the modifier "N" not valid.
+C2 M=kn r1=1 [Ab_c1dE2fGh3        ]
+WARNING: In a call to the COUNT function or routine, the modifier "K" not valid.
+WARNING: In a call to the COUNT function or routine, the modifier "P" not valid.
+C2 M=kp r1=1 [_c,.;               ]
+WARNING: In a call to the COMPRESS function or routine, the modifier "Q" not valid.
+WARNING: In a call to the COUNT function or routine, the modifier "K" not valid.
+WARNING: In a call to the COUNT function or routine, the modifier "Q" not valid.
+C2 M=kq r1=1 [c                   ]
+WARNING: In a call to the COMPRESS function or routine, the modifier "R" not valid.
+WARNING: In a call to the COUNT function or routine, the modifier "K" not valid.
+WARNING: In a call to the COUNT function or routine, the modifier "R" not valid.
+C2 M=kr r1=1 [c                   ]
+WARNING: In a call to the COUNT function or routine, the modifier "K" not valid.
+WARNING: In a call to the COUNT function or routine, the modifier "S" not valid.
+C2 M=ks r1=1 [c 	                 ]
+WARNING: In a call to the COUNT function or routine, the modifier "K" not valid.
+C2 M=kt r1=1 [c                   ]
+WARNING: In a call to the COUNT function or routine, the modifier "K" not valid.
+WARNING: In a call to the COUNT function or routine, the modifier "U" not valid.
+C2 M=ku r1=1 [AcEG                ]
+WARNING: In a call to the COMPRESS function or routine, the modifier "V" not valid.
+WARNING: In a call to the COUNT function or routine, the modifier "K" not valid.
+WARNING: In a call to the COUNT function or routine, the modifier "V" not valid.
+C2 M=kv r1=1 [c                   ]
+WARNING: In a call to the COUNT function or routine, the modifier "K" not valid.
+WARNING: In a call to the COUNT function or routine, the modifier "W" not valid.
+C2 M=kw r1=1 [Ab_c1 d,E2f.G;h 3   ]
+WARNING: In a call to the COUNT function or routine, the modifier "K" not valid.
+WARNING: In a call to the COUNT function or routine, the modifier "X" not valid.
+C2 M=kx r1=1 [Abc1dE2f3           ]
+WARNING: In a call to the COMPRESS function or routine, the modifier "Y" not valid.
+WARNING: In a call to the COUNT function or routine, the modifier "K" not valid.
+WARNING: In a call to the COUNT function or routine, the modifier "Y" not valid.
+C2 M=ky r1=1 [c                   ]
+WARNING: In a call to the COMPRESS function or routine, the modifier "Z" not valid.
+WARNING: In a call to the COUNT function or routine, the modifier "K" not valid.
+WARNING: In a call to the COUNT function or routine, the modifier "Z" not valid.
+C2 M=kz r1=1 [c                   ]
+WARNING: In a call to the COUNT function or routine, the modifier "A" not valid.
+C2 M=ia r1=1 [_1 ,2	.; 3          ]
+WARNING: In a call to the COMPRESS function or routine, the modifier "B" not valid.
+WARNING: In a call to the COUNT function or routine, the modifier "B" not valid.
+C2 M=ib r1=1 [Ab_1 d,E2	f.G;h 3   ]
+WARNING: In a call to the COUNT function or routine, the modifier "C" not valid.
+C2 M=ic r1=1 [Ab_1 d,E2f.G;h 3    ]
+WARNING: In a call to the COUNT function or routine, the modifier "D" not valid.
+C2 M=id r1=1 [Ab_ d,E	f.G;h       ]
+WARNING: In a call to the COMPRESS function or routine, the modifier "E" not valid.
+WARNING: In a call to the COUNT function or routine, the modifier "E" not valid.
+C2 M=ie r1=1 [Ab_1 d,E2	f.G;h 3   ]
+WARNING: In a call to the COUNT function or routine, the modifier "F" not valid.
+C2 M=if r1=1 [1 ,2	.; 3           ]
+WARNING: In a call to the COUNT function or routine, the modifier "G" not valid.
+C2 M=ig r1=1 [ 	                  ]
+WARNING: In a call to the COUNT function or routine, the modifier "H" not valid.
+C2 M=ih r1=1 [Ab_1 d,E2f.G;h 3    ]
+C2 M=ii r1=1 [Ab_1 d,E2	f.G;h 3   ]
+WARNING: In a call to the COMPRESS function or routine, the modifier "J" not valid.
+WARNING: In a call to the COUNT function or routine, the modifier "J" not valid.
+C2 M=ij r1=1 [Ab_1 d,E2	f.G;h 3   ]
+WARNING: In a call to the COUNT function or routine, the modifier "K" not valid.
+C2 M=ik r1=1 [c                   ]
+WARNING: In a call to the COUNT function or routine, the modifier "L" not valid.
+C2 M=il r1=1 [A_1 ,E2	.G; 3       ]
+WARNING: In a call to the COMPRESS function or routine, the modifier "M" not valid.
+WARNING: In a call to the COUNT function or routine, the modifier "M" not valid.
+C2 M=im r1=1 [Ab_1 d,E2	f.G;h 3   ]
+WARNING: In a call to the COUNT function or routine, the modifier "N" not valid.
+C2 M=in r1=1 [ ,	.;               ]
+WARNING: In a call to the COUNT function or routine, the modifier "P" not valid.
+C2 M=ip r1=1 [Ab1 dE2	fGh 3       ]
+WARNING: In a call to the COMPRESS function or routine, the modifier "Q" not valid.
+WARNING: In a call to the COUNT function or routine, the modifier "Q" not valid.
+C2 M=iq r1=1 [Ab_1 d,E2	f.G;h 3   ]
+WARNING: In a call to the COMPRESS function or routine, the modifier "R" not valid.
+WARNING: In a call to the COUNT function or routine, the modifier "R" not valid.
+C2 M=ir r1=1 [Ab_1 d,E2	f.G;h 3   ]
+WARNING: In a call to the COUNT function or routine, the modifier "S" not valid.
+C2 M=is r1=1 [Ab_1d,E2f.G;h3      ]
+C2 M=it r1=1 [Ab_1 d,E2	f.G;h 3   ]
+WARNING: In a call to the COUNT function or routine, the modifier "U" not valid.
+C2 M=iu r1=1 [b_1 d,2	f.;h 3      ]
+WARNING: In a call to the COMPRESS function or routine, the modifier "V" not valid.
+WARNING: In a call to the COUNT function or routine, the modifier "V" not valid.
+C2 M=iv r1=1 [Ab_1 d,E2	f.G;h 3   ]
+WARNING: In a call to the COUNT function or routine, the modifier "W" not valid.
+C2 M=iw r1=1 [	                   ]
+WARNING: In a call to the COUNT function or routine, the modifier "X" not valid.
+C2 M=ix r1=1 [_ ,	.G;h            ]
+WARNING: In a call to the COMPRESS function or routine, the modifier "Y" not valid.
+WARNING: In a call to the COUNT function or routine, the modifier "Y" not valid.
+C2 M=iy r1=1 [Ab_1 d,E2	f.G;h 3   ]
+WARNING: In a call to the COMPRESS function or routine, the modifier "Z" not valid.
+WARNING: In a call to the COUNT function or routine, the modifier "Z" not valid.
+C2 M=iz r1=1 [Ab_1 d,E2	f.G;h 3   ]
+WARNING: In a call to the COUNT function or routine, the modifier "A" not valid.
+C2 M=ta r1=1 [_1 ,2	.; 3          ]
+WARNING: In a call to the COMPRESS function or routine, the modifier "B" not valid.
+WARNING: In a call to the COUNT function or routine, the modifier "B" not valid.
+C2 M=tb r1=1 [Ab_1 d,E2	f.G;h 3   ]
+WARNING: In a call to the COUNT function or routine, the modifier "C" not valid.
+C2 M=tc r1=1 [Ab_1 d,E2f.G;h 3    ]
+WARNING: In a call to the COUNT function or routine, the modifier "D" not valid.
+C2 M=td r1=1 [Ab_ d,E	f.G;h       ]
+WARNING: In a call to the COMPRESS function or routine, the modifier "E" not valid.
+WARNING: In a call to the COUNT function or routine, the modifier "E" not valid.
+C2 M=te r1=1 [Ab_1 d,E2	f.G;h 3   ]
+WARNING: In a call to the COUNT function or routine, the modifier "F" not valid.
+C2 M=tf r1=1 [1 ,2	.; 3           ]
+WARNING: In a call to the COUNT function or routine, the modifier "G" not valid.
+C2 M=tg r1=1 [ 	                  ]
+WARNING: In a call to the COUNT function or routine, the modifier "H" not valid.
+C2 M=th r1=1 [Ab_1 d,E2f.G;h 3    ]
+C2 M=ti r1=1 [Ab_1 d,E2	f.G;h 3   ]
+WARNING: In a call to the COMPRESS function or routine, the modifier "J" not valid.
+WARNING: In a call to the COUNT function or routine, the modifier "J" not valid.
+C2 M=tj r1=1 [Ab_1 d,E2	f.G;h 3   ]
+WARNING: In a call to the COUNT function or routine, the modifier "K" not valid.
+C2 M=tk r1=1 [c                   ]
+WARNING: In a call to the COUNT function or routine, the modifier "L" not valid.
+C2 M=tl r1=1 [A_1 ,E2	.G; 3       ]
+WARNING: In a call to the COMPRESS function or routine, the modifier "M" not valid.
+WARNING: In a call to the COUNT function or routine, the modifier "M" not valid.
+C2 M=tm r1=1 [Ab_1 d,E2	f.G;h 3   ]
+WARNING: In a call to the COUNT function or routine, the modifier "N" not valid.
+C2 M=tn r1=1 [ ,	.;               ]
+WARNING: In a call to the COUNT function or routine, the modifier "P" not valid.
+C2 M=tp r1=1 [Ab1 dE2	fGh 3       ]
+WARNING: In a call to the COMPRESS function or routine, the modifier "Q" not valid.
+WARNING: In a call to the COUNT function or routine, the modifier "Q" not valid.
+C2 M=tq r1=1 [Ab_1 d,E2	f.G;h 3   ]
+WARNING: In a call to the COMPRESS function or routine, the modifier "R" not valid.
+WARNING: In a call to the COUNT function or routine, the modifier "R" not valid.
+C2 M=tr r1=1 [Ab_1 d,E2	f.G;h 3   ]
+WARNING: In a call to the COUNT function or routine, the modifier "S" not valid.
+C2 M=ts r1=1 [Ab_1d,E2f.G;h3      ]
+C2 M=tt r1=1 [Ab_1 d,E2	f.G;h 3   ]
+WARNING: In a call to the COUNT function or routine, the modifier "U" not valid.
+C2 M=tu r1=1 [b_1 d,2	f.;h 3      ]
+WARNING: In a call to the COMPRESS function or routine, the modifier "V" not valid.
+WARNING: In a call to the COUNT function or routine, the modifier "V" not valid.
+C2 M=tv r1=1 [Ab_1 d,E2	f.G;h 3   ]
+WARNING: In a call to the COUNT function or routine, the modifier "W" not valid.
+C2 M=tw r1=1 [	                   ]
+WARNING: In a call to the COUNT function or routine, the modifier "X" not valid.
+C2 M=tx r1=1 [_ ,	.G;h            ]
+WARNING: In a call to the COMPRESS function or routine, the modifier "Y" not valid.
+WARNING: In a call to the COUNT function or routine, the modifier "Y" not valid.
+C2 M=ty r1=1 [Ab_1 d,E2	f.G;h 3   ]
+WARNING: In a call to the COMPRESS function or routine, the modifier "Z" not valid.
+WARNING: In a call to the COUNT function or routine, the modifier "Z" not valid.
+C2 M=tz r1=1 [Ab_1 d,E2	f.G;h 3   ]
+C3 r1=3 r2=3 r3=2 r4=1
+D1 w=a
+D1 w=b
+D1 w=a b
+D2 r1=4 r2=2 r3=3 r4=0 r5=3 r6=2 r7=4 r8=3
+D3 w=abcd
+D3 w=a bc d
+D3 w=abcd
+D3 w=a
+D4 r1=5 r2=4 r3=1 r4=3 r5=4
+D5 pos=3 len=1
+S7 r1=3 r2=2 r3=5 r4=3 r5=1 r6=3 r7=2 r8=0 r9=0
+S8 r1=3 r2=2 r3=0 r4=5 r5=5 r6=0 r7=3 r8=6 r9=1

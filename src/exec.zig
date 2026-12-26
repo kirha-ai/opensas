@@ -178,6 +178,15 @@ pub const Library = struct {
     readonly_refs: []const []const u8 = &.{},
     /// The run's reporter, so `put` can emit the SAS read-only ERROR. Set by main.
     diags: ?*diag.Diagnostics = null,
+    /// GAP-viewsandouts: runs the stored query of a PROC SQL view (a member
+    /// with `is_view`; the definition is opaque here: sql.zig imports this
+    /// file, not the other way round) and returns the fresh result, or null
+    /// after reporting why it could not. Set by sql.zig at CREATE VIEW.
+    view_hook: ?ViewHook = null,
+    /// Views being evaluated right now; SAS 9.4 stops a view that refers to
+    /// itself at 50 references.
+    view_depth: usize = 0,
+
     /// Encryption requested by a DATA-step output, keyed by the canonical
     /// (WORK-stripped, lowercased) member name. The writer consumes these; the
     /// credentials are wiped when the intent is replaced or the run ends.
@@ -190,6 +199,8 @@ pub const Library = struct {
         tag: [32]u8,
         algorithm: @import("sas7bdat.zig").Encryption,
     };
+
+    pub const ViewHook = *const fn (lib: *Library, name: []const u8, def: *const anyopaque) ?*Dataset;
 
     /// Next DATAn member name (see `datan`).
     pub fn nextDataN(self: *Library) ![]const u8 {
@@ -356,6 +367,15 @@ pub const Library = struct {
     /// INPUTS (legal read access) via `putInput`, which skips the guard.
     pub fn put(self: *Library, name: []const u8, ds: *Dataset) Error!void {
         if (self.readonlyOut(name)) return self.failReadonly(name);
+        // GAP-viewsandouts: a data set cannot replace a view of the same name
+        // (SAS 9.4, DATA step and CREATE TABLE alike).
+        if (self.isView(name)) {
+            if (self.diags) |d| {
+                const q = try qualifiedUpper(self.arena, name);
+                try d.report(.err, 0, "Unable to create {s}.DATA because {s}.VIEW already exists.", .{ q, q });
+            }
+            return error.ExecError;
+        }
         try self.putInput(name, ds);
         // BUG-syslastrefresh: a member was just CREATED or REPLACED — refresh
         // &SYSLAST/&SYSNOBS. This is the one place to do it: every producer
@@ -420,13 +440,89 @@ pub const Library = struct {
 
     pub fn find(self: *Library, name: []const u8) ?*Dataset {
         const s = stripWork(name);
-        if (self.slotOf(s)) |i| return self.sets.items[i];
+        if (self.slotOf(s)) |i| return self.viewRows(i, s);
         // Index miss: genuinely absent, OR an in-place PROC DATASETS rename added a
         // name the index never saw. Fall back to the authoritative scan so a renamed
         // member stays findable (dd_change_delete). SET/JOIN/PROC inputs hit the
         // index, so this scan runs only for the rare absent/renamed lookup.
-        if (self.scanSlot(s)) |i| return self.sets.items[i];
+        if (self.scanSlot(s)) |i| return self.viewRows(i, s);
         return null;
+    }
+
+    /// True when `name` is a PROC SQL view (no query is run).
+    pub fn isView(self: *Library, name: []const u8) bool {
+        const s = stripWork(name);
+        const i = self.slotOf(s) orelse self.scanSlot(s) orelse return false;
+        return self.sets.items[i].is_view;
+    }
+
+    /// GAP-viewsandouts: define (or redefine) the view `name`. A data set of
+    /// that name stays: SAS 9.4 prints the two ERRORs below.
+    pub fn defineView(self: *Library, name: []const u8, def: *const anyopaque) Error!void {
+        const s = stripWork(name);
+        const q = try qualifiedUpper(self.arena, name);
+        if (self.slotOf(s) orelse self.scanSlot(s)) |i| if (!self.sets.items[i].is_view) {
+            if (self.diags) |d| {
+                try d.report(.err, 0, "Unable to create {s}.VIEW because {s}.DATA already exists.", .{ q, q });
+                try d.report(.err, 0, "SQL view was not defined due to errors.", .{});
+            }
+            return error.ExecError;
+        };
+        const ds = try self.arena.create(Dataset);
+        ds.* = Dataset.init(self.arena, try self.arena.dupe(u8, name));
+        ds.is_view = true;
+        ds.view_def = def;
+        try self.putInput(name, ds);
+        try self.setMacroVar("syslast", q);
+    }
+
+    /// Forget the view `name` and its member. False when there is no such view.
+    pub fn dropView(self: *Library, name: []const u8) bool {
+        const s = stripWork(name);
+        const i = self.slotOf(s) orelse self.scanSlot(s) orelse return false;
+        if (!self.sets.items[i].is_view) return false;
+        _ = self.names.orderedRemove(i);
+        _ = self.sets.orderedRemove(i);
+        return true;
+    }
+
+    fn viewLost(self: *Library, q: []const u8) ?*Dataset {
+        if (self.diags) |d| d.report(.err, 0, "SQL View {s} has no stored query to run.", .{q}) catch {};
+        return null;
+    }
+
+    /// The member in slot `i`; a view runs its query first, so the caller reads
+    /// what the query returns NOW (a view over a table that changed shows the
+    /// change, and `select *` picks up a new column). Null when the query
+    /// cannot run: the hook reported why, and the second ERROR is SAS's.
+    fn viewRows(self: *Library, i: usize, s: []const u8) ?*Dataset {
+        const cur = self.sets.items[i];
+        if (!cur.is_view) return cur;
+        const q0 = qualifiedUpper(self.arena, s) catch return null;
+        // a view that cannot be run must not hand back old rows as if current
+        const hook = self.view_hook orelse return self.viewLost(q0);
+        const def = cur.view_def orelse return self.viewLost(q0);
+        const q = q0;
+        if (self.view_depth >= 50) {
+            if (self.diags) |d| d.report(.err, 0, "The current reference to SQL View {s} has exceeded PROC SQL's limit of 50 references to a single view in a SQL statement. Please check to make sure that these references are not part of a recursive situation.", .{q}) catch {};
+            return null;
+        }
+        self.view_depth += 1;
+        const fresh = hook(self, s, def);
+        self.view_depth -= 1;
+        const ds = fresh orelse {
+            if (self.view_depth == 0) if (self.diags) |d|
+                d.report(.err, 0, "SQL View {s} could not be processed because at least one of the data sets, or views, referenced directly (or indirectly) by it could not be located, or opened successfully.", .{q}) catch {};
+            return null;
+        };
+        ds.is_view = true;
+        ds.view_def = def;
+        ds.crdate = cur.crdate;
+        ds.modate = cur.modate;
+        // the query may have moved slots; look the member up again
+        const j = self.slotOf(s) orelse self.scanSlot(s) orelse return ds;
+        if (self.sets.items[j].is_view) self.sets.items[j] = ds;
+        return ds;
     }
 
     /// Verified O(1) index probe against the WORK-stripped name `s`. Reindexes first
@@ -1097,6 +1193,9 @@ pub const Executor = struct {
     file: ?ast.File = null, // the FILE statement in effect in this iteration (PUT destination)
     ext_file: ?ast.File = null, // the external file written at step end (the last one named)
     file_out: std.ArrayList(u8) = .empty, // buffered FILE output, flushed at step end
+    /// FILE LINESIZE= per destination, for the whole step (scan; the last
+    /// FILE statement naming the destination with LINESIZE= wins).
+    file_ls: std.ArrayList(FileLs) = .empty,
 
     pub fn init(arena: std.mem.Allocator, p: *Pdv, d: *diag.Diagnostics, ev: *eval.Evaluator, lib: *Library) Executor {
         p.diags = d; // wire the run's reporter so Pdv.set can NOTE char→num conversions (ISS-charnumassign)
@@ -1484,6 +1583,40 @@ pub const Executor = struct {
         // drops/keeps/retained are complete here (scan, extractSetOptions,
         // expandSpecialVarLists, collectExtraSets, buildDriver and the read-flag
         // registration above all ran) — hash them.
+        // BUG-pointnobsinit: SAS initialises the POINT= variable to 0 (not missing):
+        // `set x point=p nobs=n; put p=;` shows p=0 (and the read is the invalid
+        // obs 0), and it is retained across iterations (verified on SAS). A user
+        // assignment before the SET simply overwrites it.
+        if (self.set_point_var) |pv| {
+            try self.retained.append(self.arena, pv);
+            if (self.pdv.indexOf(pv) == null) _ = try self.pdv.define(pv, .num);
+            if (self.pdv.get(pv)) |cur| if (cur == .num)
+                try self.pdv.set(pv, .{ .num = 0 });
+        }
+
+        // GAP-pointnobsmore: an END= variable is 1 from the start when its
+        // statement has no observation to read (SAS 9.4: `if _n_=1 then put
+        // last=; set e end=last;` on an empty e shows last=1; the same for a
+        // WHERE= or OBS=0 that leaves nothing, a concatenation or MERGE/UPDATE
+        // whose inputs are all empty, and a second or nested SET) — the idiom
+        // `if last then ...; set e end=last;` depends on it.
+        // ponytail: a WHERE statement filters at read time, so a step with
+        // one keeps the 0 start.
+        if (self.where_expr == null) {
+            if (self.set_end_var) |ev| {
+                const empty = switch (driver) {
+                    .sets => |*sd| noRows(sd.dss),
+                    .merge => |*md| noRows(md.dss),
+                    .update => |*ud| ud.master.rowCount() == 0 and ud.trans.rowCount() == 0,
+                    else => false,
+                };
+                if (empty and !self.point_driven) try self.pdv.set(ev, .{ .num = 1 });
+            }
+            for (self.extra_sets.items) |es| if (es.end_var) |ev| {
+                if (noRows(es.dss)) try self.pdv.set(ev, .{ .num = 1 });
+            };
+        }
+
         try self.freezeNameLists();
         // nobs= must be known BEFORE the step's loops run (BUG-setpoint-doloop) —
         // set it to the source row count up front, not at first read.
@@ -1502,6 +1635,12 @@ pub const Executor = struct {
                 };
             }
             try self.pdv.set(nv, .{ .num = @floatFromInt(n) });
+            // BUG-pointnobsinit: the desugared `nv = _setobs_` assignment runs every
+            // iteration; with the read never executed (`if 0 then set x nobs=n
+            // point=p;`, or an invalid POINT= value) `_setobs_` was still missing and
+            // overwrote the compile-time count. SAS sets NOBS= at compile time.
+            _ = try self.pdv.define("_setobs_", .num);
+            try self.pdv.set("_setobs_", .{ .num = @floatFromInt(n) });
         }
 
         // Per-iteration scratch (BUG-datastepoom): eval temporaries (every
@@ -1958,8 +2097,9 @@ pub const Executor = struct {
                     if (inf.end_var) |ev| try self.drops.append(self.arena, ev); // END= var is temporary, like SET end= (FEAT-infileend)
                     if (inf.length_var) |lv| try self.drops.append(self.arena, lv); // LENGTH= var is temporary too
                 },
-                .file => |f| if (!f.print_log) {
-                    self.ext_file = f;
+                .file => |f| {
+                    if (!f.print_log) self.ext_file = f;
+                    try self.scanFileLineSize(f);
                 },
                 .format => |items| for (items) |it| {
                     // A LABEL statement / ATTRIB label= rides the `.format` node with a
@@ -2232,10 +2372,23 @@ pub const Executor = struct {
             // STAT-DATASET-003: INPUT defines its variables at its own position.
             .input => |items| for (items) |it| {
                 if (it.name.len == 0) continue; // pointer controls (BUG-inputptrvar)
-                _ = try self.pdv.define(it.name, it.type);
+                // `informat a $char8.; input a;` — the INFORMAT statement's `$`
+                // makes the bare item a character variable (BUG-dsdquotes).
+                var ty = it.type;
+                if (ty == .num and it.informat == null) for (self.attrs.items) |at| {
+                    if (at.fmt.len > 2 and at.fmt[0] == 1 and at.fmt[1] == '$' and eqi(at.name, it.name)) ty = .char;
+                };
+                _ = try self.pdv.define(it.name, ty);
             },
             .assign => |aa| {
-                if (eqi(aa.target, "_infile_")) try self.useInfileVar() else _ = try self.pdv.declare(aa.target, self.staticType(aa.value));
+                if (eqi(aa.target, "_infile_")) try self.useInfileVar() else {
+                    const existed = self.pdv.indexOf(aa.target) != null;
+                    const id = try self.pdv.declare(aa.target, self.staticType(aa.value));
+                    // GAP-pdvpadrest: a variable CREATED by assigning a number is
+                    // numeric for certain, not a guess (`n=5; a=substr(n,1,2);`
+                    // makes `a` $12 on SAS 9.4, the BEST12. text of n).
+                    if (!existed and certainlyNumeric(aa.value)) self.pdv.vars.items[id].guessed = false;
+                }
                 // STAT-ARRAYLIST-001: SAS 9.4 `a=1; t=nmiss(of _numeric_);` -> 1,
                 // so the target is defined before the list resolves.
                 try self.freezeOfLists(aa.value);
@@ -2270,7 +2423,11 @@ pub const Executor = struct {
             // (no automatics). A special list under a format list is a gap.
             .put => |items| for (items) |it| switch (it) {
                 .variable => |v| if (specialVarList(v.name)) |kind| {
-                    if (v.fmt != null) {
+                    if (v.fmt != null and std.mem.eql(u8, v.fmt.?, ":")) {
+                        // GAP-putcolonlist: `put (_all_)(:);` lists the members at this
+                        // statement as list output (real SAS: values only, stored formats).
+                        try self.special_snaps.put(self.arena, @intFromPtr(v.name.ptr), try self.specialSnapshot(kind));
+                    } else if (v.fmt != null) {
                         diag.markGap();
                         self.diags.report(.err, 0, "PUT ({s}) with a format list is not supported by opensas.", .{v.name}) catch {};
                     } else if (kind != .all) {
@@ -2696,6 +2853,10 @@ pub const Executor = struct {
     const TextualWalk = struct {
         assigned: std.ArrayList([]const u8) = .empty, // assignment targets seen so far
         mentioned: std.ArrayList([]const u8) = .empty, // vars a statement already created
+        // GAP-pdvpadmore: `mentioned` minus the statements that name a variable
+        // without giving it a type or length (a RETAIN without initial value, a
+        // LABEL): what stops a later computed assignment from setting the length.
+        defined: std.ArrayList([]const u8) = .empty,
         // char FORMAT/INFORMAT statements that CREATE their variable (no earlier
         // mention), name → spec width: `format q $5.; y=q;` → y $5 (SAS 9.4 run).
         fmt_created: std.ArrayList(struct { name: []const u8, w: usize }) = .empty,
@@ -2720,7 +2881,16 @@ pub const Executor = struct {
             self.update_names != null or self.modify_names != null;
         for (items) |it| {
             if (!has_src and !TextualWalk.has(w.mentioned.items, it.name) and w.fmtWidth(it.name) == null) {
-                const ps = format.parseSpec(it.fmt);
+                var ps = format.parseSpec(it.fmt);
+                // GAP-pdvpadrest: a width-less $UPCASE. / $CHAR. / $QUOTE. creates
+                // a $8 variable and $HEX. a $1 one (SAS 9.4: `format f $upcase.;
+                // f=upcase(w);` has vlength 8 whatever w's length).
+                if (ps.is_char and ps.w == 0 and it.fmt.len > 0 and it.fmt[0] == '$') {
+                    if (eqi(ps.name, "upcase") or eqi(ps.name, "char") or eqi(ps.name, "quote")) ps.w = 8;
+                    if (eqi(ps.name, "hex")) ps.w = 1;
+                } else if (ps.is_char and eqi(ps.name, "hex")) {
+                    ps.w = @max(ps.w / 2, 1); // `format k $hex8.;` creates a $4 variable
+                }
                 if (ps.is_char and ps.w > 0) {
                     try w.fmt_created.append(self.arena, .{ .name = it.name, .w = ps.w });
                     // the created var's own storage length too: `format q $5.;
@@ -2732,6 +2902,8 @@ pub const Executor = struct {
                 }
             }
             try w.mentioned.append(self.arena, it.name);
+            // a label (NUL-prefixed item) defines nothing
+            if (!(it.fmt.len > 0 and it.fmt[0] == 0)) try w.defined.append(self.arena, it.name);
         }
     }
 
@@ -2749,22 +2921,74 @@ pub const Executor = struct {
     fn exprDescLen(self: *Executor, e: *const ast.Expr) ?usize {
         switch (e.*) {
             .str => |lit| return if (lit.len > 0) lit.len else null,
+            // GAP-pdvpadmore: a numeric operand converts through BEST12., so it
+            // counts 12 (`n||'x'` is $13, `substr(n,1,2)` / `scan(n,1)` /
+            // `strip(n)` are $12, `(x>1)||'a'` and `x*2||'ab'` $13 and $14).
+            .num => return 12,
+            .unary => return 12,
             .variable => |nm| {
                 const vr = self.pdv.vars.items[self.pdv.indexOf(nm) orelse return null];
-                if (vr.type != .char) return null;
-                return if (vr.len > 0) vr.len else self.inputItemLen(nm);
+                // a compile-time type GUESS is not proof the variable is numeric
+                if (vr.type != .char) return if (!vr.guessed) 12 else null;
+                if (vr.len > 0) return vr.len;
+                // BUG-pdvpadlen: a computed variable's own inferred length carries on
+                // (`m = a;` with `a = substr(v,2,5)` is $8 like a).
+                if (vr.desc_len > 0) return vr.desc_len;
+                return self.inputItemLen(nm);
             },
             .binary => |b| {
-                if (b.op != .concat) return null;
+                switch (b.op) {
+                    .concat => {},
+                    .add, .sub, .mul, .div, .pow, .eq, .ne, .lt, .le, .gt, .ge, .@"and", .@"or" => return 12,
+                    .min, .max => return null, // may be character
+                }
                 const l = self.exprDescLen(b.lhs) orelse return null;
                 const r = self.exprDescLen(b.rhs) orelse return null;
                 return if (l + r <= pdv_mod.max_char_len) l + r else null;
             },
             .call => |c| {
-                inline for (.{ "substr", "substrn", "ksubstr", "ksubstrb", "upcase", "lowcase", "strip", "trim", "left", "compress", "translate", "propcase", "reverse", "compbl", "scan", "scanq" }) |f|
+                // GAP-pdvpadmore adds (SAS 9.4 runs, `length w $10`): TRIMN / RIGHT /
+                // DEQUOTE / SOUNDEX / URLDECODE / PUTC / LAGn and the K twins take
+                // the first argument's length (10); CHOOSEC / TRANSTRN / PRXCHANGE /
+                // SUBPAD / CATQ / NLITERAL / the V* name functions / SYMGET / SYSGET /
+                // GETOPTION / RESOLVE / INPUTC / PUTN / MD5 / SHA256 / HASHING /
+                // UUIDGEN / HTMLENCODE / URLENCODE / COLLATE are 200; STNAME /
+                // FIPNAME / ZIPSTATE are 20.
+                // GAP-pdvpadrest: SUBSTRN of a numeric VARIABLE is $32767 on SAS 9.4
+                // (SUBSTR of one is $12).
+                if (eqi(c.name, "substrn") and c.args.len > 0) {
+                    if (c.args[0] == .num) return 8; // a numeric constant: $8
+                    const numeric_arg = switch (c.args[0]) {
+                        .variable => |nm| if (self.pdv.indexOf(nm)) |vi| self.pdv.vars.items[vi].type != .char and !self.pdv.vars.items[vi].guessed else false,
+                        else => false,
+                    };
+                    if (numeric_arg) return pdv_mod.max_char_len;
+                }
+                inline for (.{
+                    "substr",  "substrn",   "ksubstr",  "ksubstrb", "upcase",  "lowcase",   "strip",  "trim",
+                    "left",    "compress",  "translate", "propcase", "reverse", "compbl",    "scan",   "scanq",
+                    "trimn",   "right",     "dequote",  "soundex",  "kstrip",  "kleft",     "ktrim",  "kupcase",
+                    "klowcase", "kreverse", "kscan",    "kcompress", "urldecode", "putc",
+                }) |f|
                     if (eqi(c.name, f)) return if (c.args.len > 0) self.exprDescLen(&c.args[0]) else null;
-                inline for (.{ "cat", "cats", "catt", "catx", "tranwrd", "repeat", "ifc", "coalescec", "quote", "vvalue", "vvaluex" }) |f|
+                if (c.name.len >= 3 and eqi(c.name[0..3], "lag") and c.args.len == 1) {
+                    var digits = true;
+                    for (c.name[3..]) |ch| if (!std.ascii.isDigit(ch)) {
+                        digits = false;
+                    };
+                    // LAG of a numeric expression is numeric, not a 12-byte string
+                    if (digits) return if (isCharExpr(self, &c.args[0])) self.exprDescLen(&c.args[0]) else null;
+                }
+                inline for (.{
+                    "cat",      "cats",     "catt",       "catx",      "tranwrd",    "repeat",     "ifc",      "coalescec",
+                    "quote",    "vvalue",   "vvaluex",    "choosec",   "transtrn",   "prxchange",  "subpad",   "catq",
+                    "nliteral", "vname",    "vnamex",     "vlabel",    "vlabelx",    "vformat",    "vformatx", "vinformat",
+                    "vinformatx", "symget", "sysget",     "getoption", "resolve",    "inputc",     "putn",     "md5",
+                    "sha256",   "sha256hex", "hashing",   "uuidgen",   "htmlencode", "urlencode",  "collate",  "ktranslate",
+                }) |f|
                     if (eqi(c.name, f)) return 200;
+                inline for (.{ "stname", "fipname", "zipstate" }) |f|
+                    if (eqi(c.name, f)) return 20;
                 inline for (.{ "byte", "char", "first" }) |f|
                     if (eqi(c.name, f)) return 1;
                 // INPUT with a character informat of explicit width (SAS 9.4
@@ -2792,17 +3016,41 @@ pub const Executor = struct {
         }
     }
 
+    /// Whether `e` is certainly a character expression, for the callers that
+    /// must not mistake a numeric argument for a 12-byte string.
+    fn isCharExpr(self: *Executor, e: *const ast.Expr) bool {
+        return switch (e.*) {
+            .str => true,
+            .variable => |nm| if (self.pdv.indexOf(nm)) |i| self.pdv.vars.items[i].type == .char else false,
+            .binary => |b| b.op == .concat,
+            .array_ref => |a| self.arrayDescLen(a) != null,
+            .call => self.exprDescLen(e) != null,
+            else => false,
+        };
+    }
+
     /// GAP-charlenunknown: `a{i}` (any subscript, `_temporary_` or not) has the
     /// length of the LONGEST member (members $3 $12 $5 give 12,
-    /// also for `a{1}`; `array t{3} $5 _temporary_` 5, without `$w` 8). Null
-    /// when a member's length is unknown, and for `_character_`-style lists.
+    /// also for `a{1}`; `array t{3} $5 _temporary_` 5, without `$w` 8). A
+    /// special list (`_character_`, `_all_`, `a--b`) is the same over the
+    /// members the ARRAY statement froze (SAS 9.4 M9: `length a $3 b $12 c $5;
+    /// array ch{*} _character_; y=ch{i};` gives y $12, a character variable
+    /// created after the statement does not count). Null when a member's
+    /// length is unknown, and for a special list no walk has frozen.
     fn arrayDescLen(self: *Executor, a: ast.ArrayRef) ?usize {
-        if (a.special != null) return null;
+        var elements = a.elements;
+        if (a.special != null) {
+            var buf: [64]u8 = undefined;
+            if (a.name.len > buf.len) return null;
+            elements = self.pdv.frozen_arrays.get(std.ascii.lowerString(&buf, a.name)) orelse return null;
+        }
         var best: usize = 0;
-        for (a.elements) |e| {
+        for (elements) |e| {
             const vr = self.pdv.vars.items[self.pdv.indexOf(e) orelse return null];
-            if (vr.type != .char or vr.len == 0) return null;
-            best = @max(best, vr.len);
+            if (vr.type != .char) return null;
+            const len = if (vr.len > 0) vr.len else vr.desc_len;
+            if (len == 0) return null;
+            best = @max(best, len);
         }
         return if (best > 0) best else null;
     }
@@ -2823,7 +3071,7 @@ pub const Executor = struct {
                 const en = std.fmt.parseInt(usize, inf[dash + 1 ..], 10) catch return null;
                 return if (st > 0 and en >= st) en - st + 1 else null;
             }
-            const w = format.parseSpec(inf).w;
+            const w = format.informatWidth(inf, true);
             return if (w > 0) w else null;
         }
         return null;
@@ -2864,29 +3112,69 @@ pub const Executor = struct {
                     // textual assignment counts (SAS's first-reference rule): a
                     // computed earlier RHS keeps its own (unmodelled) width.
                     const src = a.value.variable;
-                    if (!self.pdv.stampCopyLen(a.target, src, w.fmtWidth(src)))
+                    if (!self.pdv.stampCopyLen(a.target, src, w.fmtWidth(src))) {
+                        // BUG-pdvpadlen: a copy of a COMPUTED char variable (`a =
+                        // substr(v,2,5); m = a;`) inherits its inferred descriptor length.
+                        if (self.pdv.indexOf(src)) |si| {
+                            const sv = self.pdv.vars.items[si];
+                            if (sv.type == .char and sv.len == 0 and sv.desc_len > 0 and
+                                !TextualWalk.has(w.defined.items, a.target))
+                            {
+                                try self.desc_lens.append(self.arena, .{ .name = a.target, .len = sv.desc_len });
+                                self.pdv.stampDescLen(a.target, sv.desc_len);
+                            }
+                        }
                         try self.copy_firsts.append(self.arena, .{ .old = a.target, .new = src });
+                    }
                 } else if (a.value.* == .array_ref and !eqi(a.target, "_infile_") and
-                    !TextualWalk.has(w.assigned.items, a.target) and !TextualWalk.has(w.mentioned.items, a.target))
+                    !TextualWalk.has(w.assigned.items, a.target) and !TextualWalk.has(w.defined.items, a.target))
                 {
                     // `y=t{i};` is a copy: later stores truncate too (for example:
                     // `y=t{i}; y='abcdefghijklmnop';` with t $5 → 'abcde')
-                    if (self.arrayDescLen(a.value.array_ref)) |L| self.pdv.stampLen(a.target, L);
+                    if (self.arrayDescLen(a.value.array_ref)) |L| {
+                        self.pdv.stampLen(a.target, L);
+                        // the target of a special-list element is typed only
+                        // when the step runs: its length rides as a descriptor
+                        if (a.value.array_ref.special != null) {
+                            try self.desc_lens.append(self.arena, .{ .name = a.target, .len = L });
+                            self.pdv.stampDescLen(a.target, L);
+                        }
+                    }
                 } else if ((a.value.* == .call or a.value.* == .binary) and !eqi(a.target, "_infile_") and
-                    !TextualWalk.has(w.assigned.items, a.target) and !TextualWalk.has(w.mentioned.items, a.target))
+                    !TextualWalk.has(w.assigned.items, a.target) and !TextualWalk.has(w.defined.items, a.target))
                 {
-                    if (self.exprDescLen(a.value)) |L| {
+                    // GAP-pdvpadmore: `defined`, not `mentioned`: a bare RETAIN or a
+                    // LABEL names the variable without giving it a length, so the
+                    // assignment after it still decides (`retain r; r =
+                    // substr(w,1,3);` and `label b='q'; b = upcase(w);` are $10).
+                    // A numeric result (`x = a + b;`, `n = (a > b);`) has no
+                    // character length to record.
+                    const numeric = a.value.* == .binary and a.value.binary.op != .concat;
+                    if (!numeric) if (self.exprDescLen(a.value)) |L| {
                         try self.desc_lens.append(self.arena, .{ .name = a.target, .len = L });
                         self.pdv.stampDescLen(a.target, L);
-                    }
+                    };
+                }
+                // GAP-pdvpadmore: first textual assignment and not a literal: the
+                // length is this expression's, whether modelled or not, so no
+                // later literal may set it (stampLiteralLen's guard).
+                if (a.value.* != .str and !TextualWalk.has(w.assigned.items, a.target) and !eqi(a.target, "_infile_")) {
+                    if (self.pdv.indexOf(a.target)) |ti| self.pdv.vars.items[ti].computed_first = true;
                 }
                 try w.assigned.append(self.arena, a.target);
                 try w.mentioned.append(self.arena, a.target);
+                try w.defined.append(self.arena, a.target);
             },
             .format => |items| try self.walkFmtItems(items, w),
             .informat => |items| try self.walkFmtItems(items, w),
-            .input => |items| for (items) |it| if (it.name.len > 0) try w.mentioned.append(self.arena, it.name),
-            .array => |ad| try w.mentioned.appendSlice(self.arena, ad.elements),
+            .input => |items| for (items) |it| if (it.name.len > 0) {
+                try w.mentioned.append(self.arena, it.name);
+                try w.defined.append(self.arena, it.name);
+            },
+            .array => |ad| {
+                try w.mentioned.appendSlice(self.arena, ad.elements);
+                try w.defined.appendSlice(self.arena, ad.elements);
+            },
             // A char-literal RETAIN init stamps at its SOURCE position: ahead
             // of any assignment written before the statement (GH#31's p7),
             // behind any written after it (p5) — first textual occurrence
@@ -2898,6 +3186,7 @@ pub const Executor = struct {
                 if (it.init) |e| if (e.* == .str and specialVarList(it.name) == null)
                     self.pdv.stampLiteralLen(it.name, e.str);
                 try w.mentioned.append(self.arena, it.name);
+                if (it.init != null) try w.defined.append(self.arena, it.name);
             },
             // then before else — the order the source spells them
             .if_ => |f| {
@@ -2948,7 +3237,14 @@ pub const Executor = struct {
 
     fn uninitScanStmt(self: *Executor, s: *const ast.Stmt, noted: *std.ArrayList([]const u8)) Error!void {
         switch (s.*) {
-            .assign => |aa| try self.uninitScanExpr(aa.value, noted),
+            .assign => |aa| {
+                try self.uninitScanExpr(aa.value, noted);
+                // BUG-numtocharassign: after the NOTE, a never-seen bare variable
+                // on the RHS takes the target's type (real SAS: `length x $8;
+                // x = zz;` makes zz CHARACTER, so x is blank, not the text of a
+                // numeric missing). Operands of `||` stay numeric (SAS: aa||bb).
+                if (self.pdv.indexOf(aa.target)) |ti| try self.declareUnseenAs(aa.value, self.pdv.vars.items[ti].type);
+            },
             // array element write: the subscript is a read; the target element is
             // an ARRAY-declared member (in the PDV), so only the index counts.
             .array_assign => |aa| {
@@ -3153,11 +3449,36 @@ pub const Executor = struct {
         self.diags.note(0, "Variable {s} is uninitialized.", .{name}) catch {};
     }
 
+    /// Declare a bare, never-seen variable as `ty`.
+    fn declareUnseenAs(self: *Executor, e: *const ast.Expr, ty: pdv_mod.VarType) Error!void {
+        switch (e.*) {
+            .variable => |nm| if (self.pdv.indexOf(nm) == null and !eqi(nm, "_n_") and !eqi(nm, "_error_") and specialVarList(nm) == null and !isByFlag(nm)) {
+                _ = try self.pdv.define(nm, ty);
+            },
+            // `length x $8; x = zz;` arrives wrapped by the parser as __assignc(rhs, n)
+            .call => |c| if (eqi(c.name, "__assignc") and c.args.len > 0) try self.declareUnseenAs(&c.args[0], .char),
+            else => {},
+        }
+    }
+
     /// Best-effort COMPILE-time type of an expression, for `pdv.declare`. Wrong
     /// guesses on an executed path are self-healing (the first write corrects a
     /// guessed var); a never-executed path keeps the guess, so only its
     /// missing-flavor / column type ride on it. ponytail: `input(x, $…)` and
     /// exotic char functions type as num until a real program cares.
+    /// A value that is numeric whatever the variables hold: a number, a missing
+    /// value, a prefix operator, arithmetic or a comparison.
+    fn certainlyNumeric(e: *const ast.Expr) bool {
+        return switch (e.*) {
+            .num, .missing, .unary => true,
+            .binary => |b| switch (b.op) {
+                .add, .sub, .mul, .div, .pow, .eq, .ne, .lt, .le, .gt, .ge => true,
+                else => false,
+            },
+            else => false,
+        };
+    }
+
     fn staticType(self: *const Executor, e: *const ast.Expr) pdv_mod.VarType {
         return switch (e.*) {
             .str => .char,
@@ -3373,6 +3694,28 @@ pub const Executor = struct {
     /// gates) or a POINT= read (buildDriver's direct-access path) — is promoted
     /// to set_names when no top-level source exists, so both paths see it.
     /// Anything else is stashed in extra_src_names for collectExtraSetsStmt.
+    /// True when a SET name list (sentinels included) names exactly the
+    /// step's POINT= source: the same POINT= variable, the same data sets in
+    /// the same order, and no END=.
+    fn samePointSource(self: *const Executor, names: []const []const u8) bool {
+        const driver = self.set_names orelse return false;
+        const pv = self.set_point_var orelse return false;
+        var k: usize = 0;
+        for (names) |nm| {
+            if (std.mem.startsWith(u8, nm, "\x00point=")) {
+                if (!eqi(nm["\x00point=".len..], pv)) return false;
+            } else if (std.mem.startsWith(u8, nm, "\x00nobs=")) {
+                continue;
+            } else if (nm.len > 0 and nm[0] == 0) {
+                return false;
+            } else {
+                if (k >= driver.len or !eqi(nm, driver[k])) return false;
+                k += 1;
+            }
+        }
+        return k == driver.len;
+    }
+
     fn extractNestedSetOpts(self: *Executor, s: *const ast.Stmt, seen_driver: *bool, nested: bool, in_dow: bool) Error!void {
         switch (s.*) {
             .set => |names| {
@@ -3385,10 +3728,17 @@ pub const Executor = struct {
                 // source, so a SECOND POINT= source stays loud.
                 var has_point = false;
                 for (expanded) |nm| has_point = has_point or std.mem.startsWith(u8, nm, "\x00point=");
-                if (has_point and self.set_point_var != null)
-                    // Two POINT= SET sources in one step is valid SAS — our
+                if (has_point and self.set_point_var != null) {
+                    // GAP-pointnobsmore: another `set x point=p;` on the SAME
+                    // data sets and POINT= variable as the step's direct-access
+                    // source is the same source read again (SAS 9.4: `p=2; set x
+                    // point=p; p=9; set x point=p; ...` runs); runStmt reads at
+                    // every such node.
+                    if (self.set_point_node == null and self.samePointSource(expanded)) return;
+                    // Two DIFFERENT POINT= SET sources in one step is valid SAS — our
                     // one-direct-access-source limit, so rc 2 (D-009).
                     return failGap(self.diags, "POINT= is not supported on a second or nested SET source", .{});
+                }
                 // GAP-secondsetstmt — Statements ref p.341 Example 6, verbatim:
                 //   data south; set revenue; if region=4; set expense point=_n_; run;
                 // ONE sequential driver + a SECOND SET that is a direct-access
@@ -3488,6 +3838,7 @@ pub const Executor = struct {
                     // 2 rows lost the 2nd). Char tokens ignore the width (dynamic
                     // strings); numeric informats (date/comma) apply as before.
                     patched.?[idx].list_mod = true;
+                    if (a.fmt.len > 2 and a.fmt[1] == '$') patched.?[idx].type = .char; // `informat a $char8.;` (BUG-dsdquotes)
                     break;
                 }
             }
@@ -4148,13 +4499,32 @@ pub const Executor = struct {
             if (j == i + 1) continue;
             var nodes: std.ArrayList(*const ast.Stmt) = .empty;
             try collectSourceNodes(self.arena, &program[i], &nodes);
-            if (nodes.items.len != 1)
-                return failGap(self.diags, "NOBS= on a statement block holding {d} SET/MERGE/UPDATE statements is not supported yet", .{nodes.items.len});
-            const n = try self.stmtNobs(nodes.items[0]);
-            for (program[i + 1 .. j]) |st| {
-                try self.pdv.set(st.assign.target, .{ .num = @floatFromInt(n) });
-                try self.dropSetControlTemp(st.assign.target);
-                mapped += 1;
+            if (nodes.items.len == 1) {
+                const n = try self.stmtNobs(nodes.items[0]);
+                for (program[i + 1 .. j]) |st| {
+                    try self.pdv.set(st.assign.target, .{ .num = @floatFromInt(n) });
+                    try self.dropSetControlTemp(st.assign.target);
+                    mapped += 1;
+                }
+            } else {
+                // GAP-pointnobsmore: several sources in one block (`if 0 then
+                // do; set x nobs=nx; set y nobs=ny; end;`, SAS 9.4: nx=3 ny=5
+                // before any read). Each SET node still carries its own
+                // `\x00nobs=v` sentinel, so the variable names its statement;
+                // an assignment no node claims stays loud.
+                for (program[i + 1 .. j]) |st| {
+                    var claimed = false;
+                    for (nodes.items) |node| if (node.* == .set) for (node.set) |nm| {
+                        if (std.mem.startsWith(u8, nm, "\x00nobs=") and eqi(nm["\x00nobs=".len..], st.assign.target)) {
+                            try self.pdv.set(st.assign.target, .{ .num = @floatFromInt(try self.stmtNobs(node)) });
+                            claimed = true; // textual order: the last statement's count stays
+                        }
+                    };
+                    if (!claimed)
+                        return failGap(self.diags, "NOBS= on a statement block holding {d} SET/MERGE/UPDATE statements is not supported yet", .{nodes.items.len});
+                    try self.dropSetControlTemp(st.assign.target);
+                    mapped += 1;
+                }
             }
             i = j - 1;
         }
@@ -4759,6 +5129,11 @@ pub const Executor = struct {
 
     /// True if the SET sources still hold an observation past the current cursor —
     /// end= is 1 exactly when the row just read was the last one (BUG-setend).
+    fn noRows(dss: []const *Dataset) bool {
+        for (dss) |ds| if (ds.rowCount() != 0) return false;
+        return true;
+    }
+
     fn setsHasMore(sd: *const SetState) bool {
         if (sd.by_cols != null) {
             for (sd.dss, 0..) |ds, d| if (sd.cursors[d] < ds.rowCount()) return true;
@@ -5577,7 +5952,8 @@ pub const Executor = struct {
         switch (e.*) {
             .variable => |name| {
                 for (src.columns.items) |c| if (std.ascii.eqlIgnoreCase(c.name, name)) return true;
-                self.diags.report(.err, 0, "Variable {s} is not on file {s}", .{ name, src.name }) catch {};
+                var lb: [256]u8 = undefined;
+                self.diags.report(.err, 0, "Variable {s} is not on file {s}.", .{ name, io.fileLabel(&lb, src.name) }) catch {};
                 return false;
             },
             .unary => |u| return self.checkWhereVars(u.operand, src),
@@ -6359,7 +6735,12 @@ pub const Executor = struct {
                         //     read happened, so an explicit OUTPUT writes the retained
                         //     values with _ERROR_=1 set (loud); suppressing it would
                         //     diverge from generic OUTPUT semantics.
-                        if (std.math.isNan(i) or i < 1 or i > @as(f64, @floatFromInt(total))) {
+                        // GAP-pointnobsmore (SAS 9.4 run): a fractional value is
+                        // truncated and a value between 0 and 1 reads obs 1
+                        // (0.5 -> 1, 1e-20 -> 1, 3.999 -> 3 of 3, 1.9999999 -> 1);
+                        // 0, a negative value (-0.0001 too) and a truncated value
+                        // past the end (4.2 of 3) are invalid.
+                        if (std.math.isNan(i) or i <= 0 or @trunc(i) > @as(f64, @floatFromInt(total))) {
                             self.ev.setError() catch {}; // _ERROR_=1; losing it to OOM doesn't soften the NOTE
                             // Single source keeps the message verbatim (it is pinned);
                             // a concatenation names the range it really addresses.
@@ -6369,7 +6750,7 @@ pub const Executor = struct {
                                 self.diags.report(.note, 0, "SET POINT= invalid observation number {d}: the {d} data sets have {d} observations", .{ i, self.set_point_dss.len, total }) catch {};
                             }
                         } else {
-                            const obs: usize = @intFromFloat(i);
+                            const obs: usize = @max(1, @as(usize, @intFromFloat(@trunc(i))));
                             // BUG-pointnoiterate: a repeat of an obs read in an EARLIER
                             // iteration ends the step like STOP (current obs not
                             // output); a re-read WITHIN one iteration (a DO loop
@@ -6624,7 +7005,10 @@ pub const Executor = struct {
                         self.diags.report(.err, 0, "CALL SYMPUT: macro-variable name has a leading blank", .{}) catch {};
                         return;
                     }
-                    const val = switch (try self.ev.eval(&c.args[1])) {
+                    // GAP-pdvpadmore: a character VARIABLE value keeps its trailing
+                    // blanks (`length w $10; w='abcd'; call symput('m',w);` makes
+                    // &m 10 bytes on SAS 9.4; SYMPUTX above trims).
+                    const val = switch (try self.ev.evalPadded(&c.args[1])) {
                         .str => |s| s,
                         .num => |x| blk: {
                             self.diags.note(0, "Numeric values have been converted to character values at the places given by: (Line):(Column).", .{}) catch {};
@@ -7288,10 +7672,23 @@ pub const Executor = struct {
         // Evaluate the arguments even on an invalid count. A delimiter
         // such as LAG(sep) must advance its queue on every call.
         const default: []const u8 = if (scanq) fns.scanq_delims else fns.word_delims;
-        const list = if (c.args.len >= 5) try self.callArgStr(c.args[4]) else default;
-        const mods = if (scanq) "q" else if (c.args.len >= 6) try self.callArgStr(c.args[5]) else "";
+        // GAP-findwrest: a delimiter list held in a variable is its full declared
+        // width (SAS 9.4: `length dl $5; dl=',';` makes blank a delimiter), and
+        // the o modifier keeps list and modifiers from the first call that has it.
+        var list = if (c.args.len >= 5) try self.callArgPadded(c.args[4]) else default;
+        var mods: []const u8 = if (scanq) "q" else if (c.args.len >= 6) try self.callArgStr(c.args[5]) else "";
         const routine = if (scanq) "SCANQ" else "SCAN";
+        var replay = false;
+        if (!scanq and c.args.len >= 6) {
+            var lm = [_]Value{ .{ .str = "" }, .{ .str = list }, .{ .str = mods } };
+            replay = try self.ev.freezeOnce(@intFromPtr(c.name.ptr), "countw", &lm);
+            list = lm[1].str;
+            mods = lm[2].str;
+        }
+        const saved_replay = self.ev.o_replay;
+        self.ev.o_replay = replay;
         const spec_opt = try fns.wordSpec(self.ev, routine, list, mods);
+        self.ev.o_replay = saved_replay;
         var pos: f64 = 0;
         var len: f64 = 0;
         var write_vars = true;
@@ -7598,6 +7995,15 @@ pub const Executor = struct {
 
     /// Evaluate a CALL argument to text: a char stays as-is; a numeric renders
     /// with the default (BEST) format, as SYMPUT does.
+    /// A character argument of a CALL routine at the full declared width of a
+    /// bare variable (trailing blanks included).
+    fn callArgPadded(self: *Executor, e: ast.Expr) Error![]const u8 {
+        return switch (try self.ev.evalPadded(&e)) {
+            .str => |s| s,
+            .num => |x| try format.bestNum(self.arena, x),
+        };
+    }
+
     fn callArgStr(self: *Executor, e: ast.Expr) Error![]const u8 {
         return switch (try self.ev.eval(&e)) {
             .str => |s| s,
@@ -8674,6 +9080,7 @@ pub const Executor = struct {
         self.put_held = null;
         self.put_held_owes = false;
         self.put_cursor = null;
+        try self.cutExtLine(b);
         try b.append(self.arena, '\n');
     }
 
@@ -8698,7 +9105,21 @@ pub const Executor = struct {
         return self.runPutBody(items);
     }
 
-    fn runPutBody(self: *Executor, items: []const ast.PutItem) Error!void {
+    fn runPutBody(self: *Executor, items_in: []const ast.PutItem) Error!void {
+        // GAP-putcolonlist: expand `(_all_)(:)` sentinels into plain list-output items.
+        var items = items_in;
+        for (items_in) |it| if (it == .variable and it.variable.fmt != null and std.mem.eql(u8, it.variable.fmt.?, ":") and self.special_snaps.contains(@intFromPtr(it.variable.name.ptr))) {
+            var out: std.ArrayList(ast.PutItem) = .empty;
+            for (items_in) |x| {
+                if (x == .variable and x.variable.fmt != null and std.mem.eql(u8, x.variable.fmt.?, ":")) if (self.special_snaps.get(@intFromPtr(x.variable.name.ptr))) |names| {
+                    for (names) |nm| try out.append(self.arena, .{ .variable = .{ .name = nm, .fmt = null } });
+                    continue;
+                };
+                try out.append(self.arena, x);
+            }
+            items = out.items;
+            break;
+        };
         // GAP-puttrailingat: continuing a held line, the previous statement's
         // last item spaces this one as if both were in one statement
         // (`put x @; put y;` writes `1 2`).
@@ -9190,9 +9611,83 @@ pub const Executor = struct {
     /// system option) say only that the system option applies and do not give
     /// the per-mode default; 132 is the user's ruling, interactive SAS differs.
     /// ponytail: 132 is a constant, not a per-run-mode table.
+    ///
+    /// FILE LINESIZE=/LS=n (SAS 9.4 M9 runs, 10 <= n <= 32767) replaces that
+    /// length for its destination, for the WHOLE step:
+    /// - it is a compile-time option: `put ...; file log ls=20;` wraps the
+    ///   first PUT at 20 too, and the next step is back at the default;
+    /// - several FILE statements naming one destination share it, the last
+    ///   LINESIZE= wins (`file f ls=20; put ..; file f ls=40; put ..; file f;
+    ///   put ..;` wraps all three at 40);
+    /// - it may exceed the LINESIZE system option (`file log ls=200` and
+    ///   `file print ls=100` under OPTIONS LINESIZE=64 write 195- and
+    ///   97-column lines);
+    /// - an external file wraps at LINESIZE= instead of its LRECL; when the
+    ///   LRECL is shorter each record is then cut to it (truncateFileOut).
     fn putLineSize(self: *Executor) ?usize {
-        if (self.put_redirect == null) if (self.file) |f| if (!f.print_log) return f.lrecl orelse io.global_lrecl;
+        const log_dest: ast.File = .{ .path = "log", .print_log = true };
+        const dest = if (self.put_redirect != null) log_dest else self.file orelse log_dest;
+        for (self.file_ls.items) |e| if (sameFileDest(e.file, dest)) if (e.ls) |ls| return ls;
+        if (!dest.print_log) return dest.lrecl orelse io.global_lrecl;
         return if (io.global_linesize == 0) 132 else io.global_linesize;
+    }
+
+    /// One destination's FILE statements in this step: the LINESIZE= in
+    /// effect, and whether they all give the same LRECL.
+    const FileLs = struct { file: ast.File, ls: ?usize = null, lrecl_differs: bool = false };
+
+    /// Step compile: fold one FILE statement into `file_ls`.
+    /// - On the log and FILE PRINT a LINESIZE= above 256 is replaced by 256
+    ///   with SAS's WARNING (SAS 9.4 M9, `file log ls=300` / `file print
+    ///   ls=300`: lines of 256). An external file takes up to 32767.
+    /// - ponytail: SAS merges the options of every FILE statement naming a
+    ///   file; opensas applies LRECL= per statement. With LINESIZE= the two
+    ///   would cut records differently, so statements that disagree on LRECL=
+    ///   stay loud (not measured).
+    fn scanFileLineSize(self: *Executor, f: ast.File) Error!void {
+        var ls = f.linesize;
+        if (f.print_log and ls != null and ls.? > 256) {
+            try self.diags.warn(0, "LINESIZE=256 overrides LINESIZE value given for FILE {s}.", .{if (eqi(f.path, "print")) "PRINT" else "LOG"});
+            ls = 256;
+        }
+        const e = for (self.file_ls.items) |*e| {
+            if (sameFileDest(e.file, f)) break e;
+        } else blk: {
+            try self.file_ls.append(self.arena, .{ .file = f });
+            break :blk &self.file_ls.items[self.file_ls.items.len - 1];
+        };
+        if (ls) |n| e.ls = n;
+        if (e.file.lrecl != f.lrecl) e.lrecl_differs = true;
+        if (e.ls != null and e.lrecl_differs) {
+            diag.markGap();
+            return self.diags.fail(error.ExecError, 0, "FILE LINESIZE= on a file whose FILE statements give different LRECL= values is not supported", .{});
+        }
+    }
+
+    /// An external file whose FILE LINESIZE= is above its LRECL: the line,
+    /// wrapped at LINESIZE=, is cut to the LRECL when it is released, with
+    /// SAS's WARNING at that point of the log. SAS 9.4 M9, a=123456,
+    /// `file f lrecl=10 ls=20;`: `put a a a;` writes `123456 123`,
+    /// `put @15 'x';` writes 10 blanks, `put 'abcdefghijkl' @; put 'mn';`
+    /// writes `abcdefghij`; a FILENAME LRECL= cuts the same way.
+    fn cutExtLine(self: *Executor, buf: *std.ArrayList(u8)) Error!void {
+        if (buf != &self.file_out) return;
+        const f = self.ext_file orelse return;
+        const ls = for (self.file_ls.items) |e| {
+            if (sameFileDest(e.file, f)) break e.ls orelse return;
+        } else return;
+        const lrecl = f.lrecl orelse io.global_lrecl;
+        if (ls <= lrecl) return;
+        const start = if (std.mem.lastIndexOfScalar(u8, buf.items, '\n')) |nl| nl + 1 else 0;
+        if (buf.items.len - start <= lrecl) return;
+        buf.shrinkRetainingCapacity(start + lrecl);
+        try self.diags.warn(0, "Truncated record.", .{});
+    }
+
+    /// Two FILE statements name the same destination.
+    fn sameFileDest(a: ast.File, b: ast.File) bool {
+        if (a.print_log != b.print_log) return false;
+        return if (a.print_log) eqi(a.path, b.path) else std.mem.eql(u8, a.path, b.path);
     }
 
     /// Place one item at the PUT pointer. For list, formatted, named, literal
@@ -9259,6 +9754,7 @@ pub const Executor = struct {
 
     fn putNewline(self: *Executor) Error!void {
         self.put_cursor = null;
+        try self.cutExtLine(self.putBuf());
         try self.putBuf().append(self.arena, '\n');
     }
 
@@ -9604,7 +10100,8 @@ pub const Executor = struct {
             if (fspec.is_char and fspec.w > 0) continue; // FORMAT pins the width
             if (c.informat) |inf| {
                 const ispec = format.parseSpec(inf);
-                if (ispec.is_char and ispec.w > 0) out.setLen(c.name, ispec.w);
+                const iw = format.informatWidth(inf, false); // an INVALUE informat's DEFAULT when width-less
+                if (ispec.is_char and iw > 0) out.setLen(c.name, iw);
             }
         };
         // GH#68: a char variable read by INPUT with an inline `$w.` informat
@@ -9726,9 +10223,9 @@ pub const Executor = struct {
     fn reportDkr(self: *Executor, name: []const u8) void {
         switch (io.global_dkrocond) {
             .nowarn => {},
-            .warn => self.diags.report(.warning, 0, "The variable {s} in the DROP, KEEP, or RENAME list has never been referenced", .{name}) catch {},
+            .warn => self.diags.report(.warning, 0, "The variable {s} in the DROP, KEEP, or RENAME list has never been referenced.", .{name}) catch {},
             .err => {
-                self.diags.report(.err, 0, "The variable {s} in the DROP, KEEP, or RENAME list has never been referenced", .{name}) catch {};
+                self.diags.report(.err, 0, "The variable {s} in the DROP, KEEP, or RENAME list has never been referenced.", .{name}) catch {};
                 self.dkr_stop = true;
             },
         }
@@ -10603,6 +11100,14 @@ const char_fns = [_][]const u8{
     "quote",     "dequote",   "byte",    "char",     "coalescec", "ifc",
     "choosec",   "symget",    "resolve", "vname",    "vtype",     "vformat",
     "vinformat", "vlabel",
+    // GAP-pdvpadmore: more character functions (each measured as character on
+    // SAS 9.4). A missing entry made `array v{*} $ a b;` over variables first
+    // assigned from one of them fail as "both character and numeric".
+    "soundex",   "nliteral",  "subpad",  "md5",      "sha256",    "sha256hex",
+    "hashing",   "urldecode", "urlencode", "htmlencode", "putn",  "inputc",
+    "stname",    "fipname",   "zipstate", "prxchange", "kstrip",  "vnamex",
+    "vvalue",    "vvaluex",   "sysget",  "getoption", "collate",  "substrn",
+    "first",
     // `__assignc(rhs, n)` — the parser's own assignment-to-length-n-char-var
     // wrapper; its result is char by construction. Missing here, a var first
     // assigned a literal under a (late) LENGTH guessed NUMERIC in the PDV —
@@ -17243,7 +17748,8 @@ test "POINT= with a missing obs number is a NOTE + _ERROR_=1, step CONTINUES (NO
     var x = f.exec();
 
     // data b; set a point=p; e=_error_; output; stop; run; — p never assigned
-    // (missing): same "invalid value of the POINT= variable" path as
+    // (BUG-pointnobsinit: SAS starts the POINT= variable at 0, so the invalid
+    // value is 0, not missing — real SAS run): same "invalid value of the POINT= variable" path as
     // out-of-range: NOTE, _ERROR_=1 (captured into e INSIDE the step, before the
     // loop-top reset), continue — the explicit OUTPUT writes the never-loaded
     // (all-missing) PDV and STOP ends the step. No ExecError, rc 0, no poison.
@@ -17266,7 +17772,7 @@ test "POINT= with a missing obs number is a NOTE + _ERROR_=1, step CONTINUES (NO
     try t.expect(!f.diags.hasStepErrors());
     const last = f.diags.list.items[f.diags.list.items.len - 1];
     try t.expectEqual(diag.Severity.note, last.severity);
-    try t.expectEqualStrings("SET POINT= invalid observation number nan: a has 1 observations", last.message);
+    try t.expectEqualStrings("SET POINT= invalid observation number 0: a has 1 observations", last.message);
     try t.expectEqual(@as(usize, 1), out.rowCount()); // the never-loaded (all-missing) row the user's OUTPUT asked for
     try t.expectEqual(@as(f64, 1), out.row(0)[out.indexOf("e").?].num); // _ERROR_ was 1 at the guard point
     try t.expect(std.math.isNan(out.row(0)[out.indexOf("k").?].num));

@@ -426,7 +426,7 @@ fn valueDecimals(x: f64) usize {
 /// Stat.GLMMod.DesignPoints template; ODS OUTPUT + PROC CONTENTS on SAS 9.4,
 /// 16 probe columns): d = the most decimals any value asks for, w = the widest
 /// value written with d decimals (its own sign counted). A column with
-/// decimals wider than 8 is written E8.2 (w 9 and 10 probed); an integer
+/// decimals wider than 8 is written E8.2, which this tree writes as E9. (the E format fills its width and ignores d; w 9 and 10 probed); an integer
 /// column stays w. (w 9 probed).
 const ColumnFormat = struct { w: usize, d: usize, exp: bool };
 fn columnFormat(a: A, values: []const f64) !ColumnFormat {
@@ -448,7 +448,7 @@ fn columnFormat(a: A, values: []const f64) !ColumnFormat {
 }
 fn cell(a: A, x: f64, f: ColumnFormat) ![]const u8 {
     if (!std.math.isFinite(x)) return ".";
-    const spec = if (f.exp) "e8.2" else try std.fmt.allocPrint(a, "{d}.{d}", .{ f.w, f.d });
+    const spec = if (f.exp) "e9." else try std.fmt.allocPrint(a, "{d}.{d}", .{ f.w, f.d });
     return std.mem.trim(u8, try @import("../format.zig").apply(a, .{ .num = x }, spec), " ");
 }
 

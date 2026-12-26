@@ -25,6 +25,7 @@ const Out = std.ArrayList(u8);
 
 pub const Spec = struct {
     input: proc.ProcInput,
+    plots_none: bool = false,
     dependent: usize = 0,
     /// MODEL effects in order: each a single variable (main effects only).
     effects: []const usize = &.{},
@@ -214,6 +215,11 @@ pub fn parse(cx: proc.ProcCtx, t: []const lex.Token) diag.Error!Spec {
                 return gap(cx, t[i].line, "VARMETHOD=BOOTSTRAP (STAT-SURVEYREG-011) is not implemented", .{});
             } else return syntaxError(cx, t, i + 2);
             i += 3;
+        } else if (oneOf(word, &.{ "plots", "plot" }) and proc.plotsNone(t, i) != null) {
+            // SAS 9.4 run: PLOTS=NONE draws no graph and changes no table;
+            // with ODS Graphics off it says nothing.
+            s.plots_none = true;
+            i = proc.plotsNone(t, i).?;
         } else if (oneOf(word, &later_options)) {
             return gap(cx, t[i].line, "option {s} is not implemented", .{word});
         } else return invalid(cx, t, i);
@@ -1307,7 +1313,7 @@ fn defaultGraph(cx: proc.ProcCtx, s: Spec) diag.Error!void {
         if (first != null and first.? != ci) return;
         first = ci;
     }
-    if (first != null and cx.graphsOn()) try proc.missingDefaultGraph(cx.diags, 0, "PROC SURVEYREG: the default fit plot under ODS GRAPHICS ON is not implemented; use ODS GRAPHICS OFF", .{});
+    if (first != null and !s.plots_none and cx.graphsOn()) try proc.missingDefaultGraphNamed(cx, 0, &.{"FitPlot"}, "PROC SURVEYREG: the default fit plot under ODS GRAPHICS ON is not implemented; use PLOTS=NONE or ODS GRAPHICS OFF", .{});
 }
 
 test "STAT-SURVEYREG-001 sweep generalized inverse zeroes an aliased column" {

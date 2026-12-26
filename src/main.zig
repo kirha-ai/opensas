@@ -582,9 +582,16 @@ fn runExpanded(ctx: *StepCtx, text: []const u8) sas.diag.Error!void {
             }
             // PROC COPY runs here, not in runProc: it needs the CURRENT libref
             // bindings and Io to write through them eagerly (GAP-proccopy).
-            if (step_toks.len > 1 and eqi(step_toks[0].text, "proc") and eqi(step_toks[1].text, "copy")) {
-                try runProcCopy(ctx, step_toks);
-            } else try runStep(a, ctx.out, ctx.lib, ctx.diags, step_toks, ctx.globals, ctx.io, ctx.librefs.items, &ctx.reg_session, &ctx.glm_session);
+            // D-035: the step's missing default graphs are reported when it
+            // ends without an error; a step that fails drew none in SAS.
+            ctx.diags.defer_graphs = true;
+            {
+                errdefer ctx.diags.endStepGraphs(true) catch {};
+                if (step_toks.len > 1 and eqi(step_toks[0].text, "proc") and eqi(step_toks[1].text, "copy")) {
+                    try runProcCopy(ctx, step_toks);
+                } else try runStep(a, ctx.out, ctx.lib, ctx.diags, step_toks, ctx.globals, ctx.io, ctx.librefs.items, &ctx.reg_session, &ctx.glm_session);
+            }
+            try ctx.diags.endStepGraphs(ctx.diags.hasStepErrors());
             // NOTE parity (GH#3 ISS-steperrhalt): real SAS ends the FAILING step
             // ITSELF with the same NOTE the later skipped steps get (Language
             // Reference: Concepts Ch.8 Examples 8.2/8.4/8.8) — opensas used to
@@ -3632,7 +3639,16 @@ fn runProc(a: std.mem.Allocator, listing_out: *std.ArrayList(u8), lib: *sas.exec
     // MEANS/SUMMARY place their TITLE lines themselves, centred under
     // CENTER (GAP-meanslisting).
     const own_titles = eqi(proc, "means") or eqi(proc, "summary");
-    if (listing and !print_bysubst and !own_titles) try g.emitTitles(a, out);
+    // PROC REPORT with CENTER on its statement: its TITLE and FOOTNOTE lines
+    // are centred in the line size too (SAS 9.4 M9 run; NOCENTER there puts
+    // them flush left even under OPTIONS CENTER).
+    const report_center = eqi(proc, "report") and procStmtHasKw(toks, "center");
+    const centred: sas.listing_center.Layout = .{ .center = true, .ls = sas.listing_center.Layout.current().ls };
+    if (listing and !print_bysubst and !own_titles) {
+        if (report_center) {
+            for (g.titles) |ln| if (ln) |s| try centred.line(a, out, s);
+        } else try g.emitTitles(a, out);
+    }
     const titles_end = out.items.len;
 
     if (eqi(proc, "sort")) {
@@ -3641,6 +3657,16 @@ fn runProc(a: std.mem.Allocator, listing_out: *std.ArrayList(u8), lib: *sas.exec
         // so guard the read-only libref here. OUT= to a distinct member routes
         // through put and is caught there.
         if (sortInPlaceTarget(toks)) |src| if (lib.readonlyOut(src)) return lib.failReadonly(src);
+        // GAP-viewsandouts: a view cannot be sorted in place (SAS 9.4 prints
+        // these two ERRORs and the view is unchanged); sorting its rows here
+        // would be lost at the next read.
+        if (sortInPlaceTarget(toks)) |src| if (lib.isView(src)) {
+            const up = try std.ascii.allocUpperString(a, src);
+            const q = if (std.mem.indexOfScalar(u8, up, '.') == null) try std.fmt.allocPrint(a, "WORK.{s}", .{up}) else up;
+            try diags.report(.err, 0, "Cannot sort in place.", .{});
+            try diags.report(.err, 0, "Unable to create {s}.DATA because {s}.VIEW already exists.", .{ q, q });
+            return error.ExecError;
+        };
         try sas.proc.runSort(pcx, toks);
     } else if (eqi(proc, "print")) {
         try printProc(a, out, lib, diags, toks, if (print_bysubst) g else null, if (listing and !print_bysubst) g else null);
@@ -4554,7 +4580,12 @@ fn runProc(a: std.mem.Allocator, listing_out: *std.ArrayList(u8), lib: *sas.exec
     } else if (eqi(proc, "sql")) {
         try sas.sql.run(a, out, lib, diags, g, toks);
     } else if (eqi(proc, "report")) {
-        try sas.proc.runReport(pcx, out, toks);
+        // A report that fails leaves no TITLE lines behind it: a loud error
+        // is not preceded by the top of a listing that never came.
+        sas.proc.runReport(pcx, out, toks) catch |e| {
+            out.shrinkRetainingCapacity(titles_start);
+            return e;
+        };
     } else if (eqi(proc, "tabulate")) {
         try sas.proc.runTabulate(pcx, out, toks);
     } else if (eqi(proc, "univariate")) {
@@ -4600,9 +4631,27 @@ fn runProc(a: std.mem.Allocator, listing_out: *std.ArrayList(u8), lib: *sas.exec
     if (unproduced) |name| return sas.proc.failGap(diags, 0, "ODS OUTPUT {s}= for PROC {s} is not implemented; SAS creates this graph data set", .{ name, try std.ascii.allocUpperString(a, proc) });
     if (unrouted_named and discard.items.len > titles_end)
         return sas.proc.failGap(diags, 0, "ODS SELECT/EXCLUDE of individual output objects is not implemented for PROC {s}; its listing was not printed", .{proc});
-    if (ods_listing.filtered() and out.items.len == titles_end) {
+    // D-031: a PROC PRINT that wrote nothing (0-obs data set) leaves no TITLE or
+    // FOOTNOTE lines either (SAS 9.4 run).
+    // PROC REPORT likewise: no observations prints nothing at all (SAS 9.4 M9
+    // run: no TITLE), and neither does a report refused as unsupported.
+    if ((ods_listing.filtered() or eqi(proc, "print") or eqi(proc, "report")) and out.items.len == titles_end) {
         out.shrinkRetainingCapacity(titles_start);
-    } else if (listing and !print_bysubst) try g.emitFootnotes(a, out);
+    } else if (listing and !print_bysubst) {
+        if (report_center) {
+            for (g.footnotes) |ln| if (ln) |s| try centred.line(a, out, s);
+        } else try g.emitFootnotes(a, out);
+    }
+}
+
+/// True when the PROC statement itself (up to its semicolon) carries the
+/// bare keyword `kw` — a DEFINE's CENTER is not the PROC's.
+fn procStmtHasKw(toks: []const Token, kw: []const u8) bool {
+    for (toks) |tk| {
+        if (tk.tag == .semicolon) break;
+        if (tk.tag == .name and eqi(tk.text, kw)) return true;
+    }
+    return false;
 }
 
 const PrintOpts = struct {
@@ -9715,8 +9764,8 @@ test "AES failed writes: keep the original file byte for byte and never emit sid
     const Case = struct { source: []const u8, rc: u8, message: []const u8 };
     for ([_]Case{
         .{ .source = "proc sort data=o.m(encryptkey='DemoKey42'); by v absent; run;", .rc = 1, .message = "BY variable absent" },
-        .{ .source = "data o.m(encrypt=aes encryptkey='DemoKey42' notreal=yes); v=44; run;", .rc = 1, .message = "Unrecognized dataset option" },
-        .{ .source = "data o.m o.bad(notreal=yes); v=44; run;", .rc = 1, .message = "Unrecognized dataset option" },
+        .{ .source = "data o.m(encrypt=aes encryptkey='DemoKey42' notreal=yes); v=44; run;", .rc = 1, .message = "Invalid option name" },
+        .{ .source = "data o.m o.bad(notreal=yes); v=44; run;", .rc = 1, .message = "Invalid option name" },
         .{ .source = "proc sort data=o.m(encryptkey='DemoKey42' keep=v absent); by v; run;", .rc = 1, .message = "never been referenced" },
         .{ .source = "proc sort data=o.m(encryptkey='DemoKey42' keep v); by v; run;", .rc = 1, .message = "Missing '='" },
         .{ .source = "data o.m; modify o.m(encryptkey='DemoKey42'); v=44; replace; run;", .rc = 2, .message = "MODIFY of encrypted" },
@@ -10394,6 +10443,171 @@ test "GAP-defaultgraphs steps for which SAS draws no default graph exit 0 under 
         if (group != 2) try std.testing.expectEqualStrings(listings[0], listings[1]);
     };
     sas.diag.resetGap();
+}
+
+test "GAP-defaultgraphaudit PLOTS=NONE, ODS EXCLUDE and failed steps leave no missing-graph warning" {
+    // SAS 9.4 ODS TRACE runs of these steps under ODS GRAPHICS ON.
+    const data =
+        \\data d; do i = 1 to 60; g = mod(i, 3) + 1; h = mod(i, 2) + 1;
+        \\x = mod(i*7, 13) + i/10; y = 2 + 0.5*x + mod(i*3, 7)/3 + g; y2 = y + mod(i, 5); output; end; run;
+        \\data fg; input y n @@; datalines;
+        \\0 4 1 6 3 7 2 2 5 9 1 3 2 5 4 8 0 5 6 7
+        \\;
+        \\data tr; input y x2 $ x; datalines;
+        \\8 a 1.5
+        \\7 a 2
+        \\4 b 3.1
+        \\3 b 4
+        \\5 a 2.2
+        \\4 a 5
+        \\2 b 6.3
+        \\1 b 1
+        \\. b 1
+        \\;
+        \\
+    ;
+    const Case = struct { step: []const u8, off: []const u8, before: []const u8 = "" };
+    // The step draws by default (exit 2); with the switch SAS draws nothing
+    // and prints the same tables (exit 0).
+    const cases = [_]Case{
+        .{ .step = "proc surveyreg data=d{s}; model y=x; run;", .off = " plots=none" },
+        .{ .step = "proc surveymeans data=d{s}; var y; run;", .off = " plot=none" },
+        .{ .step = "proc robustreg data=d{s}; model y=x; run;", .off = " plots=none" },
+        .{ .step = "proc loess data=d{s}; model y=x / smooth=0.4; run;", .off = " plots=(none)" },
+        .{ .step = "proc fmm data=fg noitprint{s}; model y/n= / k=2; run;", .off = " plots=none" },
+        .{ .step = "proc transreg data=tr ss2{s}; model identity(y)=identity(x) class(x2 / zero=none); run;", .off = " plots=none" },
+        .{ .step = "proc mixed data=d; class g h; model y=g h g*h; slice g*h / sliceby=g diff{s}; run;", .off = " plots=none" },
+        .{ .step = "proc mixed data=d; class g h; model y=g h g*h; slice g*h / sliceby=g means{s}; run;", .off = " plots=none" },
+        // ODS SELECT/EXCLUDE that drops the graph: none is drawn.
+        .{ .step = "{s}proc surveyreg data=d; model y=x; run;", .off = "ods exclude FitPlot;\n" },
+        .{ .step = "{s}proc loess data=d; model y=x / smooth=0.4; run;", .off = "ods exclude FitPlot ResidualPlot DiagnosticsPanel;\n" },
+    };
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    defer sas.diag.resetGap();
+    const run = struct {
+        fn run(al: std.mem.Allocator, src: []const u8, code: u8) ![]const u8 {
+            var d = sas.diag.Diagnostics.init(al);
+            var out: std.ArrayList(u8) = .empty;
+            var svgs: std.ArrayList(sas.proc.native_graphics.Graphic) = .empty;
+            interpretEmbedded(al, &out, &d, src, &svgs) catch {};
+            errdefer std.debug.print("{s}\n{s}\n", .{ src, d.render() catch "" });
+            try std.testing.expectEqual(code, processExitCode(&d));
+            try std.testing.expectEqual(code == 2, std.mem.indexOf(u8, try d.render(), "under ODS GRAPHICS ON") != null);
+            return out.items;
+        }
+    }.run;
+    for (cases) |case| {
+        var parts = std.mem.splitSequence(u8, case.step, "{s}");
+        const head = parts.next().?;
+        const tail = parts.next().?;
+        const drawn = try run(a, try std.mem.concat(a, u8, &.{ "ods graphics on;\n", data, head, tail }), 2);
+        const quiet = try run(a, try std.mem.concat(a, u8, &.{ "ods graphics on;\n", data, head, case.off, tail }), 0);
+        try std.testing.expectEqualStrings(drawn, quiet);
+    }
+    // PROC-level PLOTS=NONE does not stop the SLICE graphs; a partial
+    // exclusion leaves a graph to draw.
+    _ = try run(a, "ods graphics on;\n" ++ data ++ "proc mixed data=d plots=none; class g h; model y=g h g*h; slice g*h / sliceby=g diff; run;", 2);
+    _ = try run(a, "ods graphics on;\n" ++ data ++ "ods exclude FitPlot;\nproc loess data=d; model y=x / smooth=0.4; run;", 2);
+    // Nothing reaches a destination: no graph either.
+    for ([_][]const u8{ "ods exclude all;\n", "ods select none;\n" }) |ods|
+        try std.testing.expectEqualStrings("", try run(a, try std.mem.concat(a, u8, &.{ "ods graphics on;\n", data, ods, "proc surveyreg data=d; model y=x; run;" }), 0));
+    // A step SAS stops for a user error draws nothing: exit 1 and no warning,
+    // also when the procedure met its default graph first.
+    for ([_][]const u8{
+        "proc tpspline data=d; model y=(x) / range=(3,1); run;",
+        "proc stdrate data=d method=direct stat=rate; population event=g total=i; reference total=i; strata h; run;",
+    }) |step| _ = try run(a, try std.mem.concat(a, u8, &.{ "ods graphics on;\n", data, step }), 1);
+    // The step after a failed one still reports its own missing graph.
+    _ = try run(a, "options nosyntaxcheck;\nods graphics on;\n" ++ data ++ "proc tpspline data=d; model y=(x) / range=(3,1); run;\nproc surveyreg data=d; model y=x; run;", 2);
+    // ANOVA MODEL NOUNI keeps the MEANS box plots, one for each response.
+    {
+        var d = sas.diag.Diagnostics.init(a);
+        var out: std.ArrayList(u8) = .empty;
+        var svgs: std.ArrayList(sas.proc.native_graphics.Graphic) = .empty;
+        try interpretEmbedded(a, &out, &d, "ods graphics on;\n" ++ data ++ "proc anova data=d; class g; model y y2=g / nouni; means g; run; quit;", &svgs);
+        try std.testing.expectEqual(@as(u8, 0), processExitCode(&d));
+        try std.testing.expectEqual(@as(usize, 2), svgs.items.len);
+    }
+}
+
+test "GAP-defaultgraphaudit procedures with no complete fit yet never end 0 under ODS GRAPHICS ON" {
+    // SAS 9.4 ODS TRACE: each step draws by default (the graph is named). No
+    // step completes in opensas yet. The one that first does must report the
+    // graph through `proc.missingDefaultGraphNamed` (D-035), or draw it;
+    // then move it out of this list.
+    const data =
+        \\ods graphics on;
+        \\data d; do i = 1 to 60; g = mod(i, 3) + 1; t = (mod(i*11, 10) < 5);
+        \\x = mod(i*7, 13) + i/10; x2 = mod(i*5, 11); y = 2 + 0.5*x + mod(i*3, 7)/3 + g; output; end; run;
+        \\data cens; input lo hi arm $; datalines;
+        \\0 4 A
+        \\2 6 A
+        \\5 . A
+        \\3 3 B
+        \\1 7 B
+        \\2 5 B
+        \\;
+        \\data choice; input subj set y price; datalines;
+        \\1 1 1 0.5
+        \\1 1 0 1.5
+        \\1 1 0 2.5
+        \\1 2 0 0.7
+        \\1 2 1 1.1
+        \\1 2 0 2.0
+        \\2 1 0 0.2
+        \\2 1 0 1.0
+        \\2 1 1 3.0
+        \\2 2 1 0.3
+        \\2 2 0 1.2
+        \\2 2 0 2.2
+        \\;
+        \\data bnd; length _Scale_ $4 _Stop_ $6 _ALT_ $8; _Scale_='StdZ'; _Stop_='Reject'; _ALT_='TwoSided';
+        \\input _Stage_ _InfoProp_ _Info_ N AltRef_L AltRef_U Bound_LA Bound_UA; datalines;
+        \\1 0.25 0.026851 42.96116 -1.63862 1.63862 -4.04859 4.04859
+        \\2 0.50 0.053701 85.92233 -2.31736 2.31736 -2.86278 2.86278
+        \\3 0.75 0.080552 128.8835 -2.83817 2.83817 -2.33745 2.33745
+        \\4 1.00 0.107403 171.8447 -3.27724 3.27724 -2.02429 2.02429
+        \\;
+        \\data est; length Variable $8 _Scale_ $8; Variable='Trt'; _Scale_='MLE'; _Stage_=1; Estimate=-7; StdErr=4.5; run;
+        \\
+    ;
+    const steps = [_][]const u8{
+        // DensityPlot
+        "proc hpfmm data=d seed=1; model y= / k=2; run;",
+        // SmoothingComponentPlot
+        "proc gam data=d; model y=spline(x); run;",
+        // CrossValidationMisclassPlot, WholeTreePlot, ZoomedTreePlot, ROCPlot
+        "proc hpsplit data=d seed=7; class t g; model t=x x2 g; run;",
+        // CrossValidationASEPlot, WholeTreePlot, ZoomedTreePlot
+        "proc hpsplit data=d seed=7; model y=x x2; run;",
+        // SurvivalPlot
+        "proc iclifetest data=cens; time (lo,hi); run;",
+        "proc iclifetest data=cens; time (lo,hi); strata arm; run;",
+        // TADPanel (also with DIAG=NONE)
+        "proc mcmc data=d seed=1 nbi=100 nmc=1000; parms mu 5; prior mu ~ normal(0,var=10000); model y ~ normal(mu,var=4); run;",
+        "proc mcmc data=d seed=1 nbi=100 nmc=1000 diag=none; parms mu 5; prior mu ~ normal(0,var=10000); model y ~ normal(mu,var=4); run;",
+        // TADPanel
+        "proc bchoice data=choice seed=1 nmc=200 nbi=50; class subj set; model y = price / choiceset=(subj set); run;",
+        // BoundaryPlot
+        "proc seqdesign altref=-10; design nstages=4 method=obf; run;",
+        "proc seqdesign altref=-10; design nstages=4 method=obf; samplesize model=twosamplemean(stddev=20); run;",
+        // TestPlot
+        "proc seqtest boundary=bnd parms(testvar=Trt)=est infoadj=prop; run;",
+    };
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    defer sas.diag.resetGap();
+    for (steps) |step| {
+        var d = sas.diag.Diagnostics.init(a);
+        var out: std.ArrayList(u8) = .empty;
+        var svgs: std.ArrayList(sas.proc.native_graphics.Graphic) = .empty;
+        interpretEmbedded(a, &out, &d, try std.mem.concat(a, u8, &.{ data, step }), &svgs) catch {};
+        errdefer std.debug.print("{s}\n{s}\n", .{ step, d.render() catch "" });
+        try std.testing.expectEqual(@as(u8, 2), processExitCode(&d));
+    }
 }
 
 test "GAP-regplotsglobal PROC REG PLOTS global options and the MAXPOINTS= cutoff" {

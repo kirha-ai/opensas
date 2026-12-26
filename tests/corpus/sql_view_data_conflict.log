@@ -1,0 +1,2 @@
+NOTE: SQL view WORK.V has been defined.
+ERROR: Unable to create WORK.V.DATA because WORK.V.VIEW already exists.

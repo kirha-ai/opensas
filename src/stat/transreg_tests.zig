@@ -90,7 +90,7 @@ test "STAT-TRANSREG-001 unimplemented features fail loudly" {
         "proc transreg data=a; model identity(y) = spline(y); run;",
         "proc transreg data=a; model identity(y) = class(x1 / zero=last); run;",
         "proc transreg data=a; model identity(y) = class(x1); output; run;",
-        "proc transreg data=a plots=none; model identity(y) = class(x1); run;",
+        "proc transreg data=a plots=all; model identity(y) = class(x1); run;",
     };
     for (cases) |c| {
         e.diags = diag.Diagnostics.init(e.arena.allocator());

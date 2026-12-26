@@ -46,8 +46,18 @@ pub const Dataset = struct {
     /// null when there is none. A DATA step copy never has it; PROC APPEND and
     /// a PROC SQL INSERT that adds rows clear it.
     sorted_by: ?[]const SortedKey = null,
+    /// CONTENTS "Validated": true when a sort made the record (PROC SORT, PROC
+    /// SQL), false when the SORTEDBY= data set option asserted it — SAS then
+    /// trusts it without looking at the rows (CONTENTS OUT= SORTED is 0, and
+    /// PROC SORT by those keys copies the rows unsorted).
+    sorted_validated: bool = true,
     sorted_nodupkey: bool = false,
     sorted_noduprec: bool = false,
+    /// The word after `/` in an asserted `sortedby=g / nodupkey` (NODUPKEY,
+    /// NODUPREC or a collating sequence name): CONTENTS lists it under
+    /// "Collating Sequence", and PROC SORT then sorts instead of trusting the
+    /// record. Only meaningful while the record is not validated.
+    sorted_collate: ?[]const u8 = null,
     /// CONTENTS CRDATE/MODATE as SAS datetimes: stamped when the object first
     /// enters a library (`stamp`); an in-place change moves only MODATE
     /// (`touch`), PROC SORT in place starts both again.
@@ -55,6 +65,13 @@ pub const Dataset = struct {
     /// file's own times.
     crdate: ?f64 = null,
     modate: ?f64 = null,
+    /// GAP-viewsandouts: this member is a PROC SQL view. The rows are the last
+    /// result of its query; `Library.find` runs the query again at every lookup,
+    /// so they are never the stored state of anything.
+    is_view: bool = false,
+    /// The view's stored query, opaque here (sql.zig owns the type). It rides
+    /// on the member, so a PROC DATASETS rename keeps it.
+    view_def: ?*const anyopaque = null,
 
     pub fn stamp(self: *Dataset) void {
         const now = nowDatetime();
@@ -133,7 +150,15 @@ pub const Dataset = struct {
         for (values, 0..) |v, i| {
             cells[i] = switch (v) {
                 .num => v,
-                .str => |s| .{ .str = try self.arena.dupe(u8, s) },
+                // GAP-pdvpadmore: an observation never carries trailing blanks.
+                // A data set value is fixed-width in SAS, so they are padding,
+                // not data; UPCASE / LEFT / TRANSLATE &c. now return a variable's
+                // full width and the listing procedures size a column from the
+                // stored bytes. An all-blank value is kept as written.
+                .str => |s| blk: {
+                    const t = std.mem.trimEnd(u8, s, " ");
+                    break :blk .{ .str = try self.arena.dupe(u8, if (t.len > 0) t else s) };
+                },
             };
         }
         try self.rows.append(self.arena, cells);

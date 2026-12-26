@@ -542,11 +542,17 @@ pub fn dispatch(ev: *eval.Evaluator, name: []const u8, args: []const Value) eval
         // EXIST(member[, type]): type defaults to DATA. opensas can only create
         // DATA sets (CREATE VIEW/CATALOG/... fail loud), so any non-DATA member
         // type cannot exist → 0. EXIST is a boolean check, never errors on type.
+        // GAP-viewsandouts: a PROC SQL view is member type VIEW: EXIST(v) is 0
+        // and EXIST(v,'VIEW') is 1 (SAS 9.4 run).
+        const member = try toStr(ev, args[0]);
+        const is_view = dsfns.isView(member);
         if (args.len == 2) {
             const ty = std.mem.trim(u8, try toStr(ev, args[1]), " ");
+            if (eqi(ty, "view")) return .{ .num = if (is_view) 1 else 0 };
             if (ty.len != 0 and !eqi(ty, "data")) return .{ .num = 0 };
         }
-        return .{ .num = dsfns.exist(try toStr(ev, args[0])) };
+        if (is_view) return .{ .num = 0 };
+        return .{ .num = dsfns.exist(member) };
     }
     if (eqi(name, "pathname")) {
         // PATHNAME(ref[, type]) — SAS 9.4 (BUG-pathnamefileref):
@@ -830,6 +836,9 @@ pub fn dispatch(ev: *eval.Evaluator, name: []const u8, args: []const Value) eval
         // an explicit format from the PDV. A numeric arg still logs the
         // num→char NOTE here (only the CAT family is note-free, BUG-catnote).
         if (args[0] == .num) ev.diags.note(0, "Numeric values have been converted to character values at the places given by: (Line):(Column).", .{}) catch {};
+        // BUG-missingrender: an unformatted numeric renders as BEST12. (12 columns,
+        // right-aligned), missing values included (SAS 9.4: vvalue(.) is 11 blanks + `.`).
+        if (args[0] == .num) return .{ .str = try bestFmt(ev.arena, args[0].num, 12) };
         return .{ .str = try catStr(ev, args[0]) };
     }
     if (eqi(name, "vvaluex")) { // the variable's value rendered with its format (default if none)
@@ -845,7 +854,18 @@ pub fn dispatch(ev: *eval.Evaluator, name: []const u8, args: []const Value) eval
             return .{ .str = try format.apply(ev.arena, v.value, f) };
         }
         if (v.value == .num) ev.diags.note(0, "Numeric values have been converted to character values at the places given by: (Line):(Column).", .{}) catch {}; // BUG-catnote: note lives here, not in catStr
-        return .{ .str = try catStr(ev, v.value) }; // unformatted → compact default
+        if (v.value == .num) return .{ .str = try bestFmt(ev.arena, v.value.num, 12) }; // BUG-missingrender: BEST12., right-aligned
+        // unformatted char → itself, at the variable's length (GAP-pdvpadrest:
+        // lengthc(vvalue(w)) is 10 for a $10 w on SAS 9.4)
+        const text = try catStr(ev, v.value);
+        const width = if (v.len > 0) v.len else v.desc_len;
+        if (v.value == .str and width > text.len) {
+            const out = try ev.arena.alloc(u8, width);
+            @memcpy(out[0..text.len], text);
+            @memset(out[text.len..], ' ');
+            return .{ .str = out };
+        }
+        return .{ .str = text };
     }
     if (eqi(name, "vformatx")) { // complete format (uppercased, with period), e.g. COMMA8.2
         if (args.len != 1) return badArity(ev, name, "1", args.len);
@@ -985,13 +1005,50 @@ pub fn dispatch(ev: *eval.Evaluator, name: []const u8, args: []const Value) eval
     // A `?`/`??`-modified call arrives desugared (parser_expr parseCall) and is
     // resolved to base+level by inputNameAndLevel.
     if (inputNameAndLevel(name)) |in| {
-        if (args.len != 2) return badArity(ev, in.base, "2", args.len);
+        // GAP-fmtrest: INPUTN / INPUTC (informat <, w <, d>>), as PUTN above
+        // (SAS 9.4: inputn('1,234.5','comma',5) is 1234, inputn('12345','5.2',4,1) 123.4).
+        if (!eqi(in.base, "input") and (args.len == 3 or args.len == 4)) {
+            const spec = (try specWithWidth(ev, in.base, try specText(ev, args[1]), args[2..])) orelse
+                return if (eqi(in.base, "inputc")) .{ .str = " " } else Value.missing;
+            return dispatch(ev, name, &.{ args[0], .{ .str = spec } });
+        }
+        if (args.len != 2) return badArity(ev, in.base, if (eqi(in.base, "input")) "2" else "2 to 4", args.len);
         const s = try toStr(ev, args[0]); // the DATA: an implicit num→char here DOES note
         // a bare-numeric spec (`input(x, 4.)`) auto-converts 12-wide right-justified
         // (BUG-numcharwidth) — trim back to the spec text, and coerce it SILENTLY:
         // `input("123", 8.)` used to log a num→char NOTE for the `8.` (QA tick356 F4).
         const spec = try specText(ev, args[1]); // the informat (a char spec)
         format.read_noted = false; // fresh per read, the way io.zig's readNum clears it
+        // An INVALUE informat (PROC FORMAT) reads the first w bytes of the
+        // source — w its own width or the informat's DEFAULT. Invalid data is
+        // what the informat says it is (`_ERROR_`, or `_SAME_` text that is no
+        // number), not "a missing result": `other=.` is a legitimate missing.
+        if (format.userInformatOf(spec)) |ui| {
+            const ups = format.parseSpec(spec);
+            const uw = if (ups.w > 0) ups.w else ui.default_w;
+            if (!ui.widthOk(ups.w)) {
+                format.informatWidthInvalid(ui.name);
+                return if (ui.is_char) Value{ .str = "" } else Value.missing;
+            }
+            const cut = if (uw < s.len) s[0..uw] else s;
+            const r = try format.readUserInformat(ev.arena, ui, cut, ups.d);
+            // a `[informat]` result: that informat reads the same field, and
+            // the usual invalid-data rule judges what it made of it
+            const nested_bad = if (r.nested) |nsp| blk: {
+                const nv = readInformat(nsp, cut);
+                const fld = std.mem.trim(u8, cut, " \t");
+                if (!(nv.isMissing() and fld.len != 0 and !std.mem.eql(u8, fld, ".") and Value.parseSpecialMissing(fld) == null)) return nv;
+                break :blk true;
+            } else false;
+            if ((r.invalid or nested_bad) and in.lvl < 2) {
+                if (in.lvl == 0) {
+                    const fname = if (eqi(in.base, "inputn")) "INPUTN" else if (eqi(in.base, "inputc")) "INPUTC" else "INPUT";
+                    note(ev, "Invalid argument to function {s}.", .{fname});
+                }
+                try ev.setError();
+            }
+            return r.value;
+        }
         const v = readInformat(spec, s);
         // GH#5 + GH#4a ISS-inputfninvalid — ONE invalid-data rule for the whole
         // family, covering BOTH classes: the informat did not LOAD (readInformat
@@ -1045,8 +1102,20 @@ pub fn dispatch(ev: *eval.Evaluator, name: []const u8, args: []const Value) eval
         // allocator): $UPCASE/$LOWCASE case-fold, $QUOTE strips quotes, $HEX decodes
         // hex pairs (BUG-upcaseinformat / BUG-quoteinformat). Done here where
         // ev.arena is available; shared with the INPUT-statement path in io.zig.
-        if (v == .str and spec.len > 0 and spec[0] == '$')
-            return .{ .str = try format.charInformat(ev.arena, informatName(spec), v.str) };
+        if (v == .str and spec.len > 0 and spec[0] == '$') {
+            const text = try format.charInformat(ev.arena, informatName(spec), v.str);
+            // GAP-pdvpadrest: $w. / $CHARw. / $UPCASEw. return w bytes (SAS 9.4:
+            // lengthc(input(w,$char12.)) is 12 for a $10 w).
+            if (ps.w > text.len and ps.w <= pdv_mod.max_char_len and
+                (ps.name.len == 0 or eqi(ps.name, "char") or eqi(ps.name, "upcase")))
+            {
+                const out = try ev.arena.alloc(u8, ps.w);
+                @memcpy(out[0..text.len], text);
+                @memset(out[text.len..], ' ');
+                return .{ .str = out };
+            }
+            return .{ .str = text };
+        }
         return v;
     }
     if (eqi(name, "put") and args.len == 3 and args[2] == .str and args[2].str.len == 2 and args[2].str[0] == '-') {
@@ -1065,8 +1134,16 @@ pub fn dispatch(ev: *eval.Evaluator, name: []const u8, args: []const Value) eval
         @memcpy(out[at .. at + body.len], body);
         return .{ .str = out };
     }
+    // GAP-fmtrest: PUTN / PUTC (format <, w <, d>>). The third and fourth
+    // arguments replace the format's own width and decimals (SAS 9.4:
+    // putn(1234.567,'comma10.2',12,1) is `     1,234.6`, putn(d,'date9.',7) is
+    // `04JUL20`); a missing one leaves the format's own value.
+    if ((eqi(name, "putn") or eqi(name, "putc")) and (args.len == 3 or args.len == 4)) {
+        const spec = (try specWithWidth(ev, name, try specText(ev, args[1]), args[2..])) orelse return .{ .str = " " };
+        return dispatch(ev, name, &.{ args[0], .{ .str = spec } });
+    }
     if (eqi(name, "put") or eqi(name, "putn") or eqi(name, "putc")) {
-        if (args.len != 2) return badArity(ev, name, "2", args.len);
+        if (args.len != 2) return badArity(ev, name, if (eqi(name, "put")) "2" else "2 to 4", args.len);
         // BUG-putbarenumnote: a bare-numeric spec (`put(x, 8.2)`) is a format, not
         // data — coerce it SILENTLY (specText), never toStr's num→char NOTE.
         const spec = try specText(ev, args[1]);
@@ -1078,7 +1155,24 @@ pub fn dispatch(ev: *eval.Evaluator, name: []const u8, args: []const Value) eval
         // zeros dropped) — not a fixed `w.d`. The generic engine treats it as
         // `w.` (d=0) and would round 36.2 → "36"; handle it here, right-justified.
         if (bestWidth(spec)) |w| return .{ .str = try bestFmt(ev.arena, toNum(v), w) };
-        const text = try format.apply(ev.arena, v, spec);
+        var text = try format.apply(ev.arena, v, spec);
+        // GAP-pdvpadrest: a width-less $QUOTE. is the value's length plus the two
+        // quotation marks (SAS 9.4: put(w,$quote.) is `"abcd"` and 6 blanks for
+        // a $10 w; eval.zig hands the variable over at full length).
+        if (v == .str and eqi(spec, "$quote.") and text.len < v.str.len + 2) {
+            const out = try ev.arena.alloc(u8, v.str.len + 2);
+            @memcpy(out[0..text.len], text);
+            @memset(out[text.len..], ' ');
+            text = out;
+        }
+        // PUTC with a width-less $UPCASE. / $QUOTE. writes 8 columns (SAS 9.4:
+        // putc(w,'$quote.') is `"abcd"` and 2 blanks).
+        if (eqi(name, "putc") and (eqi(spec, "$upcase.") or eqi(spec, "$quote.")) and text.len < 8) {
+            const out = try ev.arena.alloc(u8, 8);
+            @memcpy(out[0..text.len], text);
+            @memset(out[text.len..], ' ');
+            text = out;
+        }
         // The PUT function returns a ROMAN or NLDATE result without the
         // trailing blanks of its left-justified field, while PUTN and the PUT
         // statement keep them (SAS 9.4: lengthc(put(7,roman6.)) is 3,
@@ -1411,6 +1505,16 @@ pub fn classMod(m: u8) ?CharClass {
     };
 }
 
+/// SAS 9.4: an invalid modifier letter in COUNT/COUNTC/FINDC/COMPRESS/SCAN/COUNTW/
+/// FINDW is a WARNING (one per bad letter) and is ignored; the call still runs.
+pub fn warnBadModifier(ev: *eval.Evaluator, name: []const u8, m: u8) void {
+    if (ev.o_replay) return; // a call site frozen by `o`: SAS warned once
+    var buf: [16]u8 = undefined;
+    ev.diags.warn(0, "In a call to the {s} function or routine, the modifier \"{c}\" not valid.", .{
+        std.ascii.upperString(&buf, name[0..@min(name.len, buf.len)]), std.ascii.toUpper(m),
+    }) catch {};
+}
+
 /// Effective word-delimiter spec for SCAN / SCANQ / COUNTW / FINDW.
 pub const WordSpec = struct {
     set: [256]bool, // final delimiter set (class-add, i-fold, k-invert applied)
@@ -1427,9 +1531,9 @@ pub const WordSpec = struct {
 /// letters: class adders extend the set, k inverts it (only the listed/kept
 /// chars are NON-delimiters), i case-folds, t trims string+list, m keeps empty
 /// words, q protects quoted substrings, b reads backward, r strips the word
-/// (not COUNTW), o is a semantic no-op here. A letter the function does not have
-/// draws SAS's WARNING and is ignored. FINDW's b/m/q/r are not implemented:
-/// they report a gap and return null.
+/// (not COUNTW), o keeps list and modifiers from the first call (eval.zig
+/// freezeOnce). A letter the function does not have
+/// draws SAS's WARNING and is ignored.
 pub fn wordSpec(ev: *eval.Evaluator, name: []const u8, list: []const u8, mods: []const u8) eval.Error!?WordSpec {
     var spec: WordSpec = .{ .set = undefined };
     const findw = eqi(name, "findw");
@@ -1445,11 +1549,6 @@ pub fn wordSpec(ev: *eval.Evaluator, name: []const u8, list: []const u8, mods: [
             continue;
         }
         const l = std.ascii.toLower(m);
-        if (findw and std.mem.indexOfScalar(u8, "bmqr", l) != null) {
-            diag.markGap();
-            ev.diags.report(.err, 0, "{s}() modifier '{c}' is not supported yet", .{ name, m }) catch {};
-            return null;
-        }
         switch (l) {
             'k' => k = true,
             'i' => spec.ci = true,
@@ -1457,17 +1556,16 @@ pub fn wordSpec(ev: *eval.Evaluator, name: []const u8, list: []const u8, mods: [
             'm' => spec.keep_empty = true,
             'q' => spec.quotes = true,
             'b' => spec.backward = true,
-            'o', ' ' => {}, // o: process-once hint, no effect here; blanks ignored
+            'o', ' ' => {}, // o: kept from the first call (eval.zig freezeOnce); blanks ignored
             else => {
                 if (l == 'e' and findw) {
                     spec.word_number = true;
+                } else if (l == 'v' and findw) {
+                    k = true; // SAS 9.4: FINDW takes V as K (SCAN and COUNTW warn)
                 } else if (l == 'r' and !eqi(name, "countw")) {
                     spec.strip = true;
                 } else {
-                    var buf: [8]u8 = undefined;
-                    ev.diags.warn(0, "In a call to the {s} function or routine, the modifier \"{c}\" not valid.", .{
-                        std.ascii.upperString(&buf, name[0..@min(name.len, buf.len)]), std.ascii.toUpper(m),
-                    }) catch {};
+                    warnBadModifier(ev, name, m);
                 }
             },
         }
@@ -1475,14 +1573,16 @@ pub fn wordSpec(ev: *eval.Evaluator, name: []const u8, list: []const u8, mods: [
     const lst = if (spec.trim) std.mem.trimEnd(u8, list, " ") else list;
     var set = [_]bool{false} ** 256;
     for (lst) |c| set[c] = true;
-    for (classes[0..ncls]) |cc| for (0..256) |c| {
-        if (matchesClass(@intCast(c), cc)) set[c] = true;
-    };
+    // i folds the LISTED characters only, never a class a modifier adds (SAS
+    // 9.4: scan('aBcbd',2,'B','iu') is `c`, the lowercase letters stay words).
     if (spec.ci) for (0..128) |c| {
         if (set[c]) {
             set[std.ascii.toUpper(@intCast(c))] = true;
             set[std.ascii.toLower(@intCast(c))] = true;
         }
+    };
+    for (classes[0..ncls]) |cc| for (0..256) |c| {
+        if (matchesClass(@intCast(c), cc)) set[c] = true;
     };
     if (k) for (&set) |*b| {
         b.* = !b.*;
@@ -1580,28 +1680,39 @@ pub const scanq_delims = " \t\n\r\x0B\x0C";
 
 /// `scanq(str, n [, delims])` — SCAN with `q`, splitting on white space.
 pub fn scanq(ev: *eval.Evaluator, name: []const u8, args: []const Value) eval.Error!Value {
-    // SAS takes a fourth argument here; what it does with it is not implemented.
-    if (args.len == 4) {
-        diag.markGap();
-        ev.diags.report(.err, 0, "{s}() with a fourth argument is not supported yet", .{name}) catch {};
-        return .{ .str = "" };
+    // SAS 9.4 takes a fourth argument and ignores it (scanq('a  b',2,' ','m') is
+    // `b`, no warning for any letter); more than four is a compile error.
+    if (args.len < 2 or args.len > 4) return badArity(ev, name, "2 to 4", args.len);
+    // A quotation mark among the delimiters is an error: blank result, _ERROR_=1.
+    if (args.len >= 3) {
+        const dl = try toStr(ev, args[2]);
+        if (std.mem.indexOfAny(u8, dl, "\"'") != null) {
+            ev.diags.report(.err, 0, "In a call to the SCANQ function or routine, a quotation mark was found within the string of delimiters, '{s}'.", .{dl}) catch {};
+            return domErrChar(ev, name);
+        }
     }
-    if (args.len < 2 or args.len > 3) return badArity(ev, name, "2 or 3", args.len);
-    return scanWith(ev, name, args, scanq_delims, "q");
+    return scanWith(ev, name, args[0..@min(args.len, 3)], scanq_delims, "q");
 }
 
 /// `args` is (str, n [, delims [, mods]]); the defaults stand in for the absent ones.
 fn scanWith(ev: *eval.Evaluator, name: []const u8, args: []const Value, default_list: []const u8, default_mods: []const u8) eval.Error!Value {
     var s = try toStr(ev, args[0]);
     const nf = toNum(args[1]);
-    if (isMiss(nf)) return .{ .str = "" }; // invalid/missing count — still CHARACTER
+    const is_scanq = eqi(name, "scanq");
+    // BUG-scanfnarg: SAS 9.4 rejects a missing or fractional count (NOTE, _ERROR_=1,
+    // blank) and, for SCAN, a zero count; SCANQ(…,0) is a plain blank with no error.
+    if (isMiss(nf) or (std.math.isFinite(nf) and nf != @trunc(nf)) or (nf == 0 and !is_scanq)) return domErrChar(ev, name);
+    if (nf == 0) return .{ .str = "" };
     const n: i64 = toInt(nf) orelse return .{ .str = "" }; // huge index → out of range
-    if (n == 0) return .{ .str = "" };
     const list = if (args.len >= 3) try toStr(ev, args[2]) else default_list;
     const mods = if (args.len >= 4) try toStr(ev, args[3]) else default_mods;
     const spec = (try wordSpec(ev, name, list, mods)) orelse return .{ .str = "" };
     if (spec.trim) s = std.mem.trimEnd(u8, s, " ");
-    var word = (try nthWord(ev.arena, s, &spec, n)) orelse return .{ .str = "" };
+    // SAS 9.4: a SCAN that finds no word returns ONE blank (cat('[',scan('a b',
+    // 2,','),']') is `[ ]`, its LENGTHC is 1); nothing under m or r, from SCANQ
+    // and in %SYSFUNC / %SCAN.
+    const none: []const u8 = if (is_scanq or spec.keep_empty or spec.strip or ev.in_sysfunc) "" else " ";
+    var word = (try nthWord(ev.arena, s, &spec, n)) orelse return .{ .str = none };
     if (spec.strip) word = try stripWord(ev.arena, word, spec.quotes);
     return .{ .str = try ev.arena.dupe(u8, word) };
 }
@@ -1668,11 +1779,19 @@ pub fn tranwrd(ev: *eval.Evaluator, name: []const u8, args: []const Value) eval.
 /// machinery COUNTC/SCAN use). Unknown letters ERROR loudly (D-002).
 pub fn compress(ev: *eval.Evaluator, name: []const u8, args: []const Value) eval.Error!Value {
     if (args.len < 1 or args.len > 3) return badArity(ev, name, "1 to 3", args.len);
-    const src = try toStr(ev, args[0]);
+    var src = try toStr(ev, args[0]);
+    // t trims the trailing blanks of the source and of the character list (SAS
+    // 9.4: compress('ab  c ',' ','t') is `ab  c`, the list is empty by then).
+    var trim = false;
+    if (args.len == 3) for (try toStr(ev, args[2])) |mm| {
+        if (mm == 't' or mm == 'T') trim = true;
+    };
+    if (trim) src = std.mem.trimEnd(u8, src, " ");
 
     var inset = [_]bool{false} ** 256;
     if (args.len >= 2) {
-        for (try toStr(ev, args[1])) |c| inset[c] = true;
+        const chars = try toStr(ev, args[1]);
+        for (if (trim) std.mem.trimEnd(u8, chars, " ") else chars) |c| inset[c] = true;
     } else {
         inset[' '] = true; // no chars arg → remove blanks
     }
@@ -1680,25 +1799,33 @@ pub fn compress(ev: *eval.Evaluator, name: []const u8, args: []const Value) eval
     var keep = false;
     if (args.len == 3) {
         var ci = false;
+        var classes: [32]CharClass = undefined;
+        var ncls: usize = 0;
         for (try toStr(ev, args[2])) |mm| {
             if (classMod(mm)) |cc| {
-                addClass(&inset, cc);
+                if (ncls < classes.len) {
+                    classes[ncls] = cc;
+                    ncls += 1;
+                }
                 continue;
             }
             switch (std.ascii.toLower(mm)) {
                 'k' => keep = true,
                 'i' => ci = true,
-                'o', ' ' => {}, // o: process-once hint, no effect here; blanks ignored
-                else => {
-                    ev.diags.report(.err, 0, "{s}() modifier '{c}' is not supported yet", .{ name, mm }) catch {};
-                    return .{ .str = "" }; // BUG-scanmissingtype: COMPRESS is CHARACTER too
-                },
+                // o: the list and modifiers are kept from the first call (eval.zig
+                // freezeOnce); t: handled above; blanks ignored
+                'o', 't', ' ' => {},
+                else => warnBadModifier(ev, name, mm), // SAS 9.4: WARNING, ignored
+
             }
         }
+        // i folds the LISTED characters only, not a class a modifier adds (SAS
+        // 9.4: compress('aBcbd1','B','iu') is `acd1`).
         if (ci) for (0..128) |c| if (inset[c]) {
             inset[std.ascii.toUpper(@intCast(c))] = true;
             inset[std.ascii.toLower(@intCast(c))] = true;
         };
+        for (classes[0..ncls]) |cc| addClass(&inset, cc);
     }
 
     const out = try ev.arena.alloc(u8, src.len);
@@ -1739,7 +1866,7 @@ test "BUG-compressclass: compress routes all class modifiers; unknown errors lou
     const rs = try dispatch(&e, "compress", &.{ strV("a b c"), strV(""), strV("s") });
     try t.expectEqualStrings("abc", rs.str);
 
-    // unknown modifier → blank CHARACTER + captured err (never silent). The type
+    // invalid modifier → WARNING, ignored (SAS 9.4); the result stays CHARACTER. The type
     // matters: COMPRESS is a character function (BUG-scanmissingtype), so even the
     // fail-loud arm must not hand back a numeric missing and flip the LHS's type.
     const before = h.diags.count();
@@ -1747,7 +1874,7 @@ test "BUG-compressclass: compress routes all class modifiers; unknown errors lou
     try t.expect(bad == .str);
     try t.expectEqualStrings("", bad.str);
     try t.expect(h.diags.count() > before);
-    try t.expect(std.mem.indexOf(u8, h.diags.list.items[h.diags.count() - 1].message, "compress() modifier 'z' is not supported yet") != null);
+    try t.expect(std.mem.indexOf(u8, h.diags.list.items[h.diags.count() - 1].message, "the COMPRESS function or routine, the modifier \"Z\" not valid") != null);
 }
 
 pub fn eqi(a: []const u8, b: []const u8) bool {
@@ -4084,6 +4211,51 @@ pub fn toStr(ev: *eval.Evaluator, v: Value) eval.Error![]const u8 {
 /// on toStr and still logged the bogus NOTE (QA tick356 F4) — one helper, both
 /// callers, instead of a second copy. Only the SPEC coerces silently: the DATA
 /// argument keeps toStr, so a genuinely implicit `input(123, 8.)` still notes.
+/// The format/informat `spec` with the width and decimals that PUTN / PUTC /
+/// INPUTN / INPUTC take as extra arguments (`extra` is [w] or [w, d]). Null when
+/// one is invalid: SAS writes "Argument 3 to function PUTN(...) is invalid.",
+/// sets _ERROR_ and returns a blank (a width below 1, decimals below 0 or not
+/// below the width; both are truncated to integers first).
+fn specWithWidth(ev: *eval.Evaluator, name: []const u8, spec: []const u8, extra: []const Value) eval.Error!?[]const u8 {
+    const sp = format.parseSpec(spec);
+    var w: usize = sp.w;
+    var d: usize = sp.d;
+    var up_buf: [16]u8 = undefined;
+    const up = std.ascii.upperString(&up_buf, name[0..@min(name.len, up_buf.len)]);
+    const wv = toNum(extra[0]);
+    if (!isMiss(wv)) {
+        // Numeric formats stop at 32 (putn(x,'comma',40,2) is invalid); the few
+        // wider ones keep their own check.
+        const wide = sp.is_char or eqi(sp.name, "binary") or eqi(sp.name, "words") or eqi(sp.name, "wordf");
+        if (!(wv >= 1) or wv > 32767 or (!wide and wv >= 33) or
+            (!sp.is_char and !format.numWidthInRange(sp.name, @intFromFloat(@trunc(@max(wv, 0))))))
+        {
+            try ev.diags.note(0, "Argument 3 to function {s} is invalid.", .{up});
+            try ev.setError();
+            return null;
+        }
+        w = @intFromFloat(@trunc(wv));
+    }
+    if (extra.len > 1) {
+        const dv = toNum(extra[1]);
+        if (!isMiss(dv)) {
+            if (!(dv >= 0) or (w > 0 and @trunc(dv) >= @as(f64, @floatFromInt(w)))) {
+                try ev.diags.note(0, "Argument 4 to function {s} is invalid.", .{up});
+                try ev.setError();
+                return null;
+            }
+            d = @intFromFloat(@trunc(dv));
+        }
+    }
+    var out: std.ArrayList(u8) = .empty;
+    if (sp.is_char) try out.append(ev.arena, '$');
+    try out.appendSlice(ev.arena, sp.name);
+    if (w > 0) try out.print(ev.arena, "{d}", .{w});
+    try out.append(ev.arena, '.');
+    if (d > 0) try out.print(ev.arena, "{d}", .{d});
+    return out.items;
+}
+
 fn specText(ev: *eval.Evaluator, v: Value) eval.Error![]const u8 {
     return std.mem.trim(u8, switch (v) {
         .str => |s| s,
@@ -6535,9 +6707,9 @@ test "Phase F net-new: spedis/compged/vtypex/vnamex + system fns" {
     try t.expectEqualStrings(" ", (try dispatch(&e, "vtypex", &.{strV("nope")})).str); // absent
 
     // VVALUE: a value rendered with its default format (compact, unformatted).
-    try t.expectEqualStrings("3.14", (try dispatch(&e, "vvalue", &.{numV(3.14)})).str);
+    try t.expectEqualStrings("        3.14", (try dispatch(&e, "vvalue", &.{numV(3.14)})).str); // BEST12., right-aligned (SAS 9.4)
     try t.expectEqualStrings("hello", (try dispatch(&e, "vvalue", &.{strV("hello")})).str);
-    try t.expectEqualStrings("0", (try dispatch(&e, "vvalue", &.{numV(0)})).str);
+    try t.expectEqualStrings("           0", (try dispatch(&e, "vvalue", &.{numV(0)})).str);
 
     // VLENGTH: storage length — 8 for numeric, value width for character.
     try t.expectEqual(@as(f64, 8), (try dispatch(&e, "vlength", &.{numV(42)})).num);
@@ -6820,11 +6992,11 @@ test "string: upcase/lowcase/trim/strip/left/length/substr/index" {
     try t.expectEqualStrings("alpha", (try dispatch(&e, "scan", &.{ strV("alpha beta gamma"), numV(1) })).str);
     try t.expectEqualStrings("beta", (try dispatch(&e, "scan", &.{ strV("alpha beta gamma"), numV(2) })).str);
     try t.expectEqualStrings("gamma", (try dispatch(&e, "scan", &.{ strV("alpha beta gamma"), numV(-1) })).str);
-    try t.expectEqualStrings("", (try dispatch(&e, "scan", &.{ strV("alpha beta"), numV(9) })).str); // out of range
+    try t.expectEqualStrings(" ", (try dispatch(&e, "scan", &.{ strV("alpha beta"), numV(9) })).str); // out of range: one blank (SAS 9.4, GAP-findwrest)
     try t.expectEqualStrings("b", (try dispatch(&e, "scan", &.{ strV("a,,b"), numV(2), strV(",") })).str); // collapse
     // BUG-scandelim: one shared ASCII default set — '>' and TAB are NOT delimiters
-    try t.expectEqualStrings("", (try dispatch(&e, "scan", &.{ strV("x>y"), numV(2) })).str);
-    try t.expectEqualStrings("", (try dispatch(&e, "scan", &.{ strV("a\tb"), numV(2) })).str);
+    try t.expectEqualStrings(" ", (try dispatch(&e, "scan", &.{ strV("x>y"), numV(2) })).str);
+    try t.expectEqualStrings(" ", (try dispatch(&e, "scan", &.{ strV("a\tb"), numV(2) })).str);
     // BUG-scanmodifiers: `d` adds the digit class, `k` keeps only the listed chars
     try t.expectEqualStrings("cd", (try dispatch(&e, "scan", &.{ strV("ab12cd"), numV(2), strV(" "), strV("d") })).str);
     try t.expectEqualStrings("2", (try dispatch(&e, "scan", &.{ strV("a1b2c3"), numV(2), strV("123"), strV("k") })).str);
@@ -6849,7 +7021,7 @@ test "string: upcase/lowcase/trim/strip/left/length/substr/index" {
     try t.expectEqualStrings("xyz", (try dispatch(&e, "tranwrd", &.{ strV("xyz"), strV(""), strV("q") })).str); // empty target
 }
 
-test "GAP-scanq: unimplemented word modifiers are a gap, invalid ones a warning" {
+test "GAP-scanq: invalid word modifiers are a warning; FINDW b/m/q/r work; SCANQ 4th argument is ignored" {
     var h = harness();
     defer h.deinit();
     h.prime();
@@ -6862,11 +7034,17 @@ test "GAP-scanq: unimplemented word modifiers are a gap, invalid ones a warning"
     try t.expect(!diag.gapHit() and !h.diags.hasErrors());
     try t.expect(std.mem.indexOf(u8, h.diags.list.items[1].message, "the COUNTW function or routine, the modifier \"R\" not valid") != null);
 
-    try t.expect((try dispatch(&e, "findw", &.{ strV("a b"), strV("a"), strV(" "), strV("q") })).isMissing());
-    try t.expect(diag.gapHit());
-    diag.resetGap();
-    _ = try dispatch(&e, "scanq", &.{ strV("a b"), numV(1), strV(" "), strV("m") });
-    try t.expect(diag.gapHit());
+    // FINDW b (backward), q (quoted words), m with e (empty words count) — real SAS 9.4 values.
+    try t.expectEqual(@as(f64, 11), (try dispatch(&e, "findw", &.{ strV("bb a bb c bb"), strV("bb"), strV(" "), strV("b") })).num);
+    try t.expectEqual(@as(f64, 11), (try dispatch(&e, "findw", &.{ strV("bb a bb c bb"), strV("bb"), strV(" "), strV(""), numV(-12) })).num);
+    try t.expectEqual(@as(f64, 1), (try dispatch(&e, "findw", &.{ strV("bb a bb c bb"), strV("bb"), strV(" "), strV(""), numV(-6) })).num);
+    try t.expectEqual(@as(f64, 11), (try dispatch(&e, "findw", &.{ strV("x \"a b\" a b"), strV("b"), strV(" "), strV("q") })).num);
+    try t.expectEqual(@as(f64, 5), (try dispatch(&e, "findw", &.{ strV("a,,bb,,c"), strV("c"), strV(","), strV("em") })).num);
+    try t.expectEqual(@as(f64, 6), (try dispatch(&e, "findw", &.{ strV("  a  bb  "), strV(" bb"), strV(" "), strV("r") })).num);
+    try t.expect(!diag.gapHit());
+    // SCANQ: a fourth argument is accepted and ignored.
+    try t.expectEqualStrings("b", (try dispatch(&e, "scanq", &.{ strV("a  b"), numV(2), strV(" "), strV("m") })).str);
+    try t.expect(!diag.gapHit());
 }
 
 test "BUG-scanmissingtype: EVERY SCAN exit is a CHARACTER value, never a numeric missing" {
@@ -8098,11 +8276,11 @@ test "cryptographic hashes: md5/sha256/hashing/hmac (Phase F batch 16)" {
     try t.expectEqual(@as(usize, 32), (try dispatch(&e, "sha256", &.{strV("abc")})).str.len);
 
     // SHA256HEX
-    try t.expectEqualStrings("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad", try str(&e, "sha256hex", &.{strV("abc")}));
+    try t.expectEqualStrings("BA7816BF8F01CFEA414140DE5DAE2223B00361A396177A9CB410FF61F20015AD", try str(&e, "sha256hex", &.{strV("abc")})); // SAS 9.4: uppercase (BUG-sha256hexcase)
 
     // SHA256HMACHEX — SAS's own documented example
     try t.expectEqualStrings(
-        "f7bc83f430538424b13298e6aa6fb143ef4d59a14946175997479dbc2d1a3cd8",
+        "F7BC83F430538424B13298E6AA6FB143EF4D59A14946175997479DBC2D1A3CD8",
         try str(&e, "sha256hmachex", &.{ strV("key"), strV("The quick brown fox jumps over the lazy dog") }),
     );
 
@@ -8482,11 +8660,19 @@ test "QA-dollarwdot: plain $w. strips leading blanks and reads a lone '.' as cha
     var e = h.ev();
     // lone '.' (incl. the blank-padded implicit num->char form) -> "" — gen2
     // VSSTRESC = input(<numeric missing>, $40.) must be blank, not "."
-    try t.expectEqualStrings("", (try dispatch(&e, "input", &.{ strV("."), strV("$8.") })).str);
-    try t.expectEqualStrings("", (try dispatch(&e, "input", &.{ strV("           ."), strV("$40.") })).str);
+    // GAP-pdvpadrest: the result is w bytes (SAS 9.4: lengthc(input('ab',$char5.))
+    // is 5, lengthc(input(w,$12.)) 12), so these compare without the padding.
+    const rt = struct {
+        fn f(v: Value) []const u8 {
+            return std.mem.trimEnd(u8, v.str, " ");
+        }
+    }.f;
+    try t.expectEqualStrings("", rt(try dispatch(&e, "input", &.{ strV("."), strV("$8.") })));
+    try t.expectEqualStrings("", rt(try dispatch(&e, "input", &.{ strV("           ."), strV("$40.") })));
+    try t.expectEqual(@as(usize, 8), (try dispatch(&e, "input", &.{ strV("."), strV("$8.") })).str.len);
     // leading blanks stripped ($w. left-aligns); interior dots untouched
-    try t.expectEqualStrings("abc", (try dispatch(&e, "input", &.{ strV("  abc"), strV("$8.") })).str);
-    try t.expectEqualStrings("a.b", (try dispatch(&e, "input", &.{ strV("a.b"), strV("$8.") })).str);
+    try t.expectEqualStrings("abc", rt(try dispatch(&e, "input", &.{ strV("  abc"), strV("$8.") })));
+    try t.expectEqualStrings("a.b", rt(try dispatch(&e, "input", &.{ strV("a.b"), strV("$8.") })));
     // $CHARw. keeps the field verbatim — no strip, no dot rule
     try t.expectEqualStrings("  . ", (try dispatch(&e, "input", &.{ strV("  . "), strV("$char4.") })).str);
 }

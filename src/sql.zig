@@ -197,10 +197,20 @@ const IntoTarget = struct {
 /// A SAS syntax error found in an INTO clause. parseQuery has no diagnostics
 /// handle, so it parks the message here and returns ParseError; execSelect turns
 /// it into an ERROR + a halted step (SAS: 22-322, then NOEXEC for the rest).
-var g_into_err: ?struct { line: usize, msg: []const u8, unsup: bool = false } = null;
+/// NOTE-sqlselectaliasmsg: `select_item` marks a syntax error of the select list
+/// itself (`x*2 y`), parked the same way but not worded as an INTO error.
+var g_into_err: ?struct { line: usize, msg: []const u8, unsup: bool = false, select_item: ?[]const u8 = null } = null;
 
 fn intoSyntax(tok: ?Token, comptime what: []const u8) error{ParseError} {
     g_into_err = .{ .line = if (tok) |x| x.line else 0, .msg = what };
+    return error.ParseError;
+}
+
+/// A syntax error at token `tok` of the select list (SAS 9.4 underlines that
+/// token and prints ERROR 22-322 "Syntax error, expecting one of the following:
+/// ..., AS, ...", then sets NOEXEC).
+fn selectSyntax(tok: Token, comptime what: []const u8) error{ParseError} {
+    g_into_err = .{ .line = tok.line, .msg = what, .select_item = tok.text };
     return error.ParseError;
 }
 
@@ -229,7 +239,7 @@ const Result = struct { cols: []OutCol, rows: [][]Value, sort: ?SortInfo = null 
 
 /// The sort record a table created from a SELECT carries (CONTENTS OUT=
 /// SORTED, SORTEDBY, NODUPKEY): keys by output column name, major first.
-const SortInfo = struct { keys: []const SortedKey, nodupkey: bool = false };
+const SortInfo = struct { keys: []const SortedKey, nodupkey: bool = false, validated: bool = true };
 
 /// Copy a Result's output columns onto a freshly-created dataset, carrying each
 /// pass-through column's attached format/informat/label (GH#49). Used by every
@@ -263,19 +273,21 @@ const LenCtx = struct {
 /// for the shapes pinned by SAS 9.4 M9 runs; null = not modelled (the column
 /// then carries no length and PROC COMPARE says so). Pinned: a literal is its
 /// own length (an empty one 1, 0 as an operand of `||`); a column its length;
-/// `a||b` the sum; SUBSTR/SUBSTRN/UPCASE/LOWCASE/STRIP/TRIM/TRIMN/LEFT/RIGHT/
-/// COMPRESS/TRANSLATE/PROPCASE/REVERSE/COMPBL/SCAN take the first argument's
-/// length; CAT/CATS/CATT/CATX/TRANWRD/IFC/QUOTE are 200; COALESCE is its
-/// longest argument; PUT and INPUT with an explicit width are that width
+/// `a||b` the sum; a call SAS evaluates when it compiles the query is as long
+/// as its value (`cats('CARDIAC',' DISORDERS')` is $16; sqlConstness says
+/// which calls those are, sqlFoldedLen how long); a call that runs per row
+/// has its function's length: 200 (sql_len200), the first argument's
+/// (sql_first_arg), 1 for CHAR/FIRST/BYTE, 20 for STNAME/FIPNAME, the longest
+/// argument for COALESCE; PUT and INPUT with an explicit width are that width
 /// (`put(x,5.1)` 5, `input(c,$2.)` 2), PUT without one the format's default
 /// width (format.putDefaultWidth); a CASE, nested or not, is its longest
-/// result; a scalar subquery is its one column's length. SAS evaluates
-/// SUBSTR/STRIP/TRIM/COMPRESS/SCAN/COMPBL/REPEAT/CAT*/QUOTE/IFC/COALESCEC on
-/// constants when it compiles the query, and the column is as long as that
-/// value (`cats('CARDIAC',' DISORDERS')` is $16), see sqlConstness. Never
-/// guess a length from the stored values for another shape: a recorded length
-/// truncates, an unrecorded one only makes COMPARE warn (bit 16). Rule and the
-/// other producers: `copyColAttrs` (src/proc.zig).
+/// result; a scalar subquery is its one column's length (sqlSubqueryLen).
+/// Never guess a length from the stored values for another shape: a recorded
+/// length truncates, an unrecorded one only makes COMPARE warn (bit 16). Rule
+/// and the other producers: `copyColAttrs` (src/proc.zig). ponytail: BETWEEN
+/// and IS NULL are rewritten to comparisons before this runs, so a condition
+/// of only literals (`ifc(1 between 0 and 2,'yes','no')`, 200 on SAS) is
+/// taken as folded.
 fn sqlExprLen(cx: *LenCtx, toks: []const Token) ?usize {
     if (toks.len == 0) return null;
     // a `||` chain at depth 0 (a CASE counts as a level): the sum of its operands
@@ -286,7 +298,7 @@ fn sqlExprLen(cx: *LenCtx, toks: []const Token) ?usize {
     for (toks, 0..) |tk, i| {
         if (tk.tag == .lparen or tkKw(tk, "case")) {
             depth += 1;
-        } else if (tk.tag == .rparen or tkKw(tk, "end")) {
+        } else if (tk.tag == .rparen or isCaseEnd(toks, i)) {
             if (depth == 0) return null;
             depth -= 1;
         } else if (depth == 0 and tk.tag == .concat) {
@@ -359,15 +371,18 @@ fn sqlOperandLen(cx: *LenCtx, toks_in: []const Token) ?usize {
     const fname = toks[0].text;
     const args = toks[2 .. toks.len - 1];
     const first_end = sqlArgEnd(args, 0);
-    const cat_family = isOneOf(fname, &.{ "cat", "cats", "catt", "catx", "ifc", "quote" });
-    if (cat_family or isOneOf(fname, &sql_folded)) switch (sqlConstness(cx, args)) {
+    if (isOneOf(fname, &.{ "stname", "fipname" })) return 20;
+    if (isOneOf(fname, &.{ "char", "first", "byte" })) return 1;
+    const constness = sqlConstness(cx, toks);
+    // (PUT is as wide as its format either way, the rule below)
+    if (!eqi(fname, "put")) switch (constness) {
         .constant => return sqlFoldedLen(cx, toks),
+        // not pinned as folded or not: the run-time length could be wrong
         .unknown => return null,
-        .runtime => if (cat_family) return 200,
+        .runtime => {},
     };
-    if (eqi(fname, "tranwrd")) return 200;
-    if (isOneOf(fname, &.{ "substr", "substrn", "upcase", "lowcase", "strip", "trim", "trimn", "left", "right", "compress", "translate", "propcase", "reverse", "compbl", "scan", "scanq" }))
-        return sqlExprLen(cx, args[0..first_end]);
+    if (isOneOf(fname, &sql_len200)) return 200;
+    if (isOneOf(fname, &sql_first_arg)) return sqlExprLen(cx, args[0..first_end]);
     if (eqi(fname, "coalesce")) {
         var best: usize = 0;
         var a0: usize = 0;
@@ -416,69 +431,203 @@ fn sqlOperandLen(cx: *LenCtx, toks_in: []const Token) ?usize {
     return null;
 }
 
-/// Calls SAS folds on constant arguments, apart from the CAT family.
-const sql_folded = [_][]const u8{ "substr", "strip", "trim", "compress", "scan", "scanq", "compbl", "repeat", "coalescec", "byte" };
+/// Functions SAS folds when every argument is a constant (SAS 9.4 M9:
+/// `cats(F(…))` is as long as the value, not 200). Listed only when the value
+/// opensas computes is as long as SAS's. ponytail: SUBPAD, INPUTC, PUTC,
+/// STNAME, FIPNAME, TIME and DATETIME are folded by SAS too but stay unlisted
+/// (their values differ in length here, or change between two evaluations),
+/// so a column built on a constant call of one carries no length.
+const sql_folded = [_][]const u8{
+    "cat",      "cats",     "catt",       "catx",       "ifc",      "quote",    "substr",  "strip",    "trim",
+    "compress", "scan",     "scanq",      "compbl",     "repeat",   "coalescec", "byte",   "upcase",   "lowcase",
+    "translate", "propcase", "reverse",   "left",       "right",    "put",      "char",    "first",    "dequote",
+    "choosec",  "nliteral", "md5",        "catq",       "putn",     "collate",  "urldecode", "urlencode", "htmlencode",
+    "htmldecode",
+    // numeric results, as arguments of the above
+    "length",   "lengthn",  "lengthc",    "lengthm",    "abs",      "max",      "min",     "mod",      "int",
+    "round",    "index",    "indexc",     "find",       "findc",    "sqrt",     "floor",   "ceil",     "sign",
+    "log",      "log10",    "exp",        "year",       "month",    "day",      "qtr",     "weekday",  "hour",
+    "minute",   "second",   "mdy",        "dhms",       "hms",      "today",    "date",    "datepart", "timepart",
+    "count",    "countc",   "countw",     "verify",     "rank",     "anyalpha", "anydigit", "notdigit", "missing",
+    "n",        "nmiss",    "cmiss",      "ifn",        "intck",    "intnx",    "inputn",  "sum",      "mean",
+    "std",      "range",    "largest",    "ordinal",    "constant", "band",     "fact",    "comb",     "trunc",
+    "fuzz",     "compare",  "spedis",     "whichc",     "whichn",   "yrdif",    "datdif",  "juldate",
+};
+
+/// Functions SAS never folds: a call on constants runs per row and has the
+/// run-time length (`cats(trimn('a'))` is 200, `soundex('abcdef')` $6).
+const sql_never_folded = [_][]const u8{
+    "coalesce", "tranwrd",  "transtrn", "trimn",    "substrn",  "symget",   "symgetn",  "sysget",  "getoption",
+    "resolve",  "input",    "rand",     "ranuni",   "uniform",  "normal",   "rannor",   "soundex", "sha256",
+    "sha256hex", "hashing", "prxchange", "prxmatch", "ksubstr", "kupcase",  "klowcase", "kstrip",  "kleft",
+    "ktrim",    "kreverse", "kscan",    "kcompress",
+};
+
+/// Functions whose result is 200 long when they run per row (and at most 200
+/// when folded: `cats(<250-character literal>)` and `repeat('a',250)` are 200).
+const sql_len200 = [_][]const u8{
+    "cat",      "cats",     "catt",     "catx",    "ifc",       "quote",    "tranwrd",   "transtrn", "repeat",
+    "subpad",   "choosec",  "nliteral", "md5",     "catq",      "coalescec", "putn",     "inputc",   "collate",
+    "urlencode", "htmlencode", "sha256", "sha256hex", "hashing", "prxchange", "symget",  "sysget",   "resolve",
+    "getoption",
+};
+
+/// Functions whose result is as long as their first argument when they run
+/// per row.
+const sql_first_arg = [_][]const u8{
+    "substr",   "substrn",  "upcase",   "lowcase",  "strip",    "trim",      "trimn",    "left",     "right",
+    "compress", "translate", "propcase", "reverse", "compbl",   "scan",      "scanq",    "dequote",  "putc",
+    "urldecode", "htmldecode", "soundex", "ksubstr", "kupcase", "klowcase",  "kstrip",   "kleft",    "ktrim",
+    "kreverse", "kscan",    "kcompress",
+};
 
 fn isOneOf(name: []const u8, list: []const []const u8) bool {
     for (list) |x| if (eqi(name, x)) return true;
     return false;
 }
 
-/// Are a call's arguments constants SAS folds? `runtime`: no (a column, `||`,
-/// CASE, or a call SAS leaves to run time: `cats(trimn('a'))` is 200);
-/// `unknown`: a function not pinned either way.
-fn sqlConstness(cx: *LenCtx, args: []const Token) enum { constant, runtime, unknown } {
-    var unknown = false;
-    for (args, 0..) |tk, i| {
-        if (tk.tag == .concat) return .runtime;
-        if (tk.tag != .name) continue;
-        if (tkKw(tk, "case") or tkKw(tk, "calculated") or tkKw(tk, "select")) return .runtime;
-        if (i + 1 < args.len and args[i + 1].tag == .lparen) {
-            if (isOneOf(tk.text, &.{ "coalesce", "tranwrd", "trimn", "substrn", "symget", "rand" })) return .runtime;
-            if (!isOneOf(tk.text, &sql_folded) and !isOneOf(tk.text, &.{ "cat", "cats", "catt", "catx", "ifc", "quote", "upcase", "lowcase", "translate", "propcase", "reverse", "left", "right", "put", "input" })) unknown = true;
-            continue;
-        }
-        if (resolveCol(cx.ds, tk.text) != null) return .runtime;
-        for (cx.prior) |pc| if (eqi(pc.name, tk.text)) return .runtime;
-        // the name of a format: `…, date9.)` or `…, $char.)`
-        if (i > 0 and (args[i - 1].tag == .comma or args[i - 1].tag == .dollar) and i + 1 < args.len and args[i + 1].tag == .dot and (i + 2 == args.len or args[i + 2].tag != .name)) continue;
-        // a qualified column `t.c`
-        if (std.mem.indexOfScalar(u8, tk.text, '.') != null or (i + 2 < args.len and args[i + 1].tag == .dot)) return .runtime;
-        unknown = true;
-    }
-    return if (unknown) .unknown else .constant;
+const Constness = enum { constant, runtime, unknown };
+
+fn isOperatorTok(tk: Token) bool {
+    return switch (tk.tag) {
+        .plus, .minus, .star, .slash, .star2, .eq, .ne, .lt, .le, .gt, .ge, .min_op, .max_op, .amp, .pipe, .caret => true,
+        .name => isOneOf(tk.text, &.{ "and", "or", "not", "eq", "ne", "lt", "le", "gt", "ge" }),
+        else => false,
+    };
 }
 
-/// The length of a call on constants: that of its value, at least 1.
+/// Does SAS evaluate the expression when it compiles the query? `runtime`: no;
+/// `unknown`: it holds a function or a form not pinned either way. Pinned on
+/// SAS 9.4 M9: a literal is constant; operators fold over literals only
+/// (`cats(1+1=2)` is $1, `cats(length('abc')+1)` and `ifc(length('a')=1,'yes',
+/// 'no')` are 200); `||`, CASE, IN, BETWEEN, LIKE, IS and a subquery never
+/// fold; a call folds when its function does (sql_folded) and every argument
+/// is constant (`substr('abcdef',length('ab'))` is $5); one run-time part
+/// makes the whole expression run-time (`repeat(trimn('a'),2)` is 200).
+fn sqlConstness(cx: *LenCtx, toks: []const Token) Constness {
+    if (toks.len == 0) return .unknown;
+    var depth: usize = 0;
+    var has_op = false;
+    for (toks) |tk| {
+        if (tk.tag == .lparen) depth += 1 else if (tk.tag == .rparen) {
+            if (depth == 0) return .unknown;
+            depth -= 1;
+        } else if (depth == 0) {
+            if (tk.tag == .concat) return .runtime;
+            if (tk.tag == .name and isOneOf(tk.text, &.{ "case", "calculated", "select", "in", "between", "like", "is", "contains" })) return .runtime;
+            if (isOperatorTok(tk)) has_op = true;
+        }
+    }
+    if (depth != 0) return .unknown;
+    if (has_op) {
+        for (toks) |tk| switch (tk.tag) {
+            .number, .string, .lparen, .rparen => {},
+            .name => if (!isOperatorTok(tk)) return .runtime, // a call or a column as an operand
+            else => if (!isOperatorTok(tk)) return .unknown,
+        };
+        return .constant;
+    }
+    if (toks.len == 1) switch (toks[0].tag) {
+        .number, .string, .dot => return .constant,
+        .name => {
+            const nm = toks[0].text;
+            if (resolveCol(cx.ds, nm) != null or std.mem.indexOfScalar(u8, nm, '.') != null) return .runtime;
+            for (cx.prior) |pc| if (eqi(pc.name, nm)) return .runtime;
+            return .unknown;
+        },
+        else => return .unknown,
+    };
+    if (toks[0].tag == .lparen) {
+        if (sqlCloseParen(toks, 0) != toks.len - 1) return .unknown;
+        return sqlConstness(cx, toks[1 .. toks.len - 1]);
+    }
+    if (toks[0].tag != .name) return .unknown;
+    // a qualified column `t.c`
+    if (toks.len == 3 and toks[1].tag == .dot and toks[2].tag == .name) return .runtime;
+    if (toks[1].tag != .lparen or sqlCloseParen(toks, 1) != toks.len - 1) return .unknown;
+    const fname = toks[0].text;
+    if (isOneOf(fname, &sql_never_folded)) return .runtime;
+    var res: Constness = if (isOneOf(fname, &sql_folded)) .constant else .unknown;
+    const args = toks[2 .. toks.len - 1];
+    var a0: usize = 0;
+    var n: usize = 0;
+    while (a0 < args.len) : (n += 1) {
+        const e = sqlArgEnd(args, a0);
+        // the format of PUT is not an expression (a folded width-less $QUOTE
+        // is cut to the argument's length on SAS, not here)
+        if (n == 1 and eqi(fname, "put")) {
+            if (e - a0 == 3 and args[a0].tag == .dollar and tkKw(args[a0 + 1], "quote")) res = .unknown;
+        } else switch (sqlConstness(cx, args[a0..e])) {
+            .runtime => return .runtime,
+            .unknown => res = .unknown,
+            .constant => {},
+        }
+        a0 = e + 1;
+    }
+    return res;
+}
+
+/// The length of a call on constants: that of its value, at least 1. A value
+/// over 200 is cut to 200 by the functions that are 200 long at run time
+/// (sql_len200); the other functions keep it (`upcase(<250-character
+/// literal>)` is $250).
 fn sqlFoldedLen(cx: *LenCtx, toks: []const Token) ?usize {
     // diagnostics of this evaluation are dropped: the rows' own one reports
     var scratch = diag.Diagnostics.init(cx.arena);
     const v = evalConst(cx.arena, &scratch, toks) catch return null;
     if (v != .str or scratch.hasErrors() or v.str.len > pdv_mod.max_char_len) return null;
     cx.blank = std.mem.trimEnd(u8, v.str, " ").len == 0;
+    if (v.str.len > 200) {
+        if (isOneOf(toks[0].text, &sql_len200)) return 200;
+        // a 200-long call below the top was cut to 200 before the outer one
+        // ran (`strip(repeat('a',250))` is $200): the run-time rule of a
+        // first-argument function says how long, another shape is not modelled
+        for (toks[1..], 1..) |tk, i| if (tk.tag == .name and i + 1 < toks.len and toks[i + 1].tag == .lparen and isOneOf(tk.text, &sql_len200)) {
+            if (!isOneOf(toks[0].text, &sql_first_arg)) return null;
+            const args = toks[2 .. toks.len - 1];
+            return sqlExprLen(cx, args[0..sqlArgEnd(args, 0)]);
+        };
+    }
     return @max(v.str.len, 1);
 }
 
-/// A scalar subquery `(select item from table …)`: the item's length in its own
-/// table (a `length=` there does not change it and is left
-/// unrecorded here, as are joins, set operators and inline views).
+/// A scalar subquery `(select item from …)`: the item's length in its own
+/// query; a `length=` there does not change it (SAS 9.4 M9: `(select max(k)
+/// length=20 from b)` is b.k's $11). Over one table the item is read off the
+/// tokens, so a correlated subquery is covered. Over a join, an inline view or
+/// a table with RENAME= the subquery is run once more and its column's length
+/// taken (SAS 9.4 M9: `(select max(b.k) from a inner join b on …)` is $11,
+/// `(select max(g2) from (select grp||'x' as g2 from a))` $7, `(select max(k)
+/// from b(rename=(k=kk grp=k)))` b.grp's $9). ponytail: a correlated subquery
+/// of those shapes cannot run alone and stays unrecorded, as does a column of
+/// the outer query in the select list (`(select max(a.long) from b)`, $40 on
+/// SAS). A set operator makes the column as long as its longest arm (SAS 9.4
+/// M9: `(select max(sub) from a except select max(k) from b)` is $11); that
+/// subquery too is run once more.
 fn sqlSubqueryLen(cx: *LenCtx, toks: []const Token) ?usize {
     var depth: usize = 0;
     for (toks) |tk| {
         if (tk.tag == .lparen) depth += 1 else if (tk.tag == .rparen) {
             depth -|= 1;
-        } else if (depth == 0 and (tkKw(tk, "union") or tkKw(tk, "except") or tkKw(tk, "intersect") or tkKw(tk, "outer"))) return null;
+        } else if (depth == 0 and (tkKw(tk, "union") or tkKw(tk, "except") or tkKw(tk, "intersect") or tkKw(tk, "outer"))) return sqlSubqueryRunLen(cx, toks, null);
     }
     const q = cx.arena.create(Query) catch return null;
     q.* = parseQuery(cx.arena, toks) catch {
         g_into_err = null;
         return null;
     };
-    if (q.star or q.items.len != 1 or q.joins.len != 0 or q.from_sub != null or q.into.len != 0) return null;
-    // data set options keep the lengths, except that RENAME= moves a name
-    if (q.from_opts) |opts| for (opts) |tk| if (tkKw(tk, "rename")) return null;
+    if (q.star or q.items.len != 1 or q.into.len != 0 or q.items[0].is_star) return null;
+    var rename = false;
+    if (q.from_opts) |opts| for (opts) |tk| if (tkKw(tk, "rename")) {
+        rename = true;
+    };
+    if (q.joins.len != 0 or q.from_sub != null or rename) {
+        const items = cx.arena.dupe(Item, q.items) catch return null;
+        items[0].length = null;
+        q.items = items;
+        return sqlSubqueryRunLen(cx, toks, q);
+    }
     const it = q.items[0];
-    if (it.is_star or it.length != null) return null;
     var inner: LenCtx = .{ .arena = cx.arena, .lib = cx.lib, .ds = cx.lib.find(q.table) orelse return null, .prior = &.{}, .sub = q };
     if (it.case_toks) |ct| return sqlCaseLen(&inner, ct);
     if (it.expr_toks) |et| return sqlExprLen(&inner, et);
@@ -491,6 +640,30 @@ fn sqlSubqueryLen(cx: *LenCtx, toks: []const Token) ?usize {
     return if (c.type == .char) c.len else null;
 }
 
+/// Run a scalar subquery alone (the parsed `q`, or the tokens when it holds a
+/// set operator) and return the length its one character column gets; null
+/// when it cannot run alone or the length is not known. Diagnostics of this
+/// run are dropped: the rows' own one reports. The module state of the outer
+/// query is put back (as viewHook does).
+fn sqlSubqueryRunLen(cx: *LenCtx, toks: []const Token, q: ?*const Query) ?usize {
+    var scratch = diag.Diagnostics.init(cx.arena);
+    const saved = .{ g_into_err, g_select_rows, g_scope, g_scope_len, g_scope_full, g_from_alias, g_opts, g_feedback };
+    defer {
+        g_into_err = saved[0];
+        g_select_rows = saved[1];
+        g_scope = saved[2];
+        g_scope_len = saved[3];
+        g_scope_full = saved[4];
+        g_from_alias = saved[5];
+        g_opts = saved[6];
+        g_feedback = saved[7];
+    }
+    const ran = if (q) |x| execQuery(cx.arena, cx.lib, &scratch, x.*) else execSelect(cx.arena, cx.lib, &scratch, toks);
+    const res = (ran catch return null) orelse return null;
+    if (scratch.hasErrors() or res.cols.len != 1 or res.cols[0].type != .char) return null;
+    return res.cols[0].len;
+}
+
 /// A CASE body (the tokens between `case` and `end`): the longest THEN/ELSE
 /// result (every one must be known). A nested CASE is part of its result.
 fn sqlCaseLen(cx: *LenCtx, toks: []const Token) ?usize {
@@ -500,7 +673,7 @@ fn sqlCaseLen(cx: *LenCtx, toks: []const Token) ?usize {
     for (toks, 0..) |tk, i| {
         if (tk.tag == .lparen or tkKw(tk, "case")) {
             depth += 1;
-        } else if (tk.tag == .rparen or tkKw(tk, "end")) {
+        } else if (tk.tag == .rparen or isCaseEnd(toks, i)) {
             if (depth == 0) return null;
             depth -= 1;
         }
@@ -935,6 +1108,9 @@ fn applyOutobs(res: Result) Result {
 /// Run a whole `proc sql; … quit;` step (`toks` starts at the `proc` token).
 pub fn run(arena: std.mem.Allocator, out: *std.ArrayList(u8), lib: *Library, diags: *diag.Diagnostics, titles: *Titles, toks_in: []const Token) diag.Error!void {
     g_opts = .{}; // options are per-step; a RESET statement mutates them within the step
+    const outer_lib = g_cur_lib;
+    g_cur_lib = lib;
+    defer g_cur_lib = outer_lib;
     pruneConstraints(lib); // BUG-sqlconsleak: forget constraints on tables this Library no longer holds
     // Fold `table.column` (name·dot·name) into single name tokens, so qualified
     // references in select/on/where/order read as one identifier.
@@ -956,6 +1132,12 @@ pub fn run(arena: std.mem.Allocator, out: *std.ArrayList(u8), lib: *Library, dia
             i = if (end < toks.len) end + 1 else end;
             continue;
         }
+        // GAP-findwrest: the `o` modifier freezes a call site for the statement,
+        // across the many Evaluators one statement builds (eval.o_statement).
+        var o_frozen: eval.OFrozen = .empty;
+        eval.o_statement = &o_frozen;
+        eval.o_statement_arena = arena;
+        defer eval.o_statement = null;
         const nobs = try runStmt(arena, out, lib, diags, titles, stmt);
         // Automatic macro vars SAS sets after every SQL statement (BUG-sqlobs).
         try lib.setMacroVar("sqlobs", try std.fmt.allocPrint(arena, "{d}", .{nobs}));
@@ -1253,7 +1435,17 @@ fn runStmt(arena: std.mem.Allocator, out: *std.ArrayList(u8), lib: *Library, dia
     }
     if (tkKw(stmt[0], "create")) {
         try runCreate(arena, lib, diags, stmt);
+        if (atKw(stmt, 1, "view")) return 0; // SAS 9.4: &SQLOBS is 0 after CREATE VIEW
         return sqlTargetRows(lib, stmt); // the new table's rows
+    }
+    // GAP-viewsandouts: a view's rows are a query result; changing them would
+    // change nothing that lasts. SAS updates the underlying table for some
+    // views: not implemented, so loud.
+    if (tkKw(stmt[0], "insert") or tkKw(stmt[0], "delete") or tkKw(stmt[0], "update") or tkKw(stmt[0], "alter")) {
+        if (sqlTargetName(stmt)) |tn| if (lib.isView(tn)) {
+            unsupported("PROC SQL: INSERT / UPDATE / DELETE / ALTER through a view is not supported");
+            return 0;
+        };
     }
     if (tkKw(stmt[0], "insert")) {
         const before = sqlTargetRows(lib, stmt);
@@ -1290,6 +1482,13 @@ fn runStmt(arena: std.mem.Allocator, out: *std.ArrayList(u8), lib: *Library, dia
 /// Views, dictionary tables and tables with integrity constraints fail loud: the
 /// text would be incomplete.
 fn runDescribe(arena: std.mem.Allocator, lib: *Library, diags: *diag.Diagnostics, stmt: []const Token) !void {
+    if (atKw(stmt, 1, "view")) {
+        // GAP-viewsandouts: SAS prints the query re-formatted by its own rules
+        // (functions upper-cased, conditions parenthesised, `asc` added): not
+        // reproduced, so loud.
+        unsupported("PROC SQL: DESCRIBE VIEW is not supported");
+        return;
+    }
     if (!atKw(stmt, 1, "table") or atKw(stmt, 2, "constraints")) {
         unsupported("PROC SQL: DESCRIBE is supported for DESCRIBE TABLE only");
         return;
@@ -1307,6 +1506,10 @@ fn runDescribe(arena: std.mem.Allocator, lib: *Library, diags: *diag.Diagnostics
 fn describeTable(arena: std.mem.Allocator, lib: *Library, diags: *diag.Diagnostics, tok: Token) !void {
     const upper = try std.ascii.allocUpperString(arena, tok.text);
     const shown = if (std.mem.indexOfScalar(u8, upper, '.') == null) try std.fmt.allocPrint(arena, "WORK.{s}", .{upper}) else upper;
+    if (lib.isView(tok.text)) {
+        unsupported("PROC SQL: DESCRIBE TABLE of a view is not supported");
+        return;
+    }
     const ds = lib.find(tok.text) orelse {
         if (dictKind(tok.text) != null or isUnsupportedDict(tok.text)) {
             unsupported("PROC SQL: DESCRIBE TABLE of a dictionary table is not supported");
@@ -1513,7 +1716,7 @@ fn alterItemEnd(stmt: []const Token, start: usize) usize {
 /// `DROP TABLE t [, …]` / `DROP VIEW v [, …]` — remove the named member(s) from
 /// the library, in memory AND on disk (BUG-sqlupdatedropcol: this was a 100%
 /// silent no-op, exit 0, the table stayed in the library). A member that isn't
-/// there is the SAS "does not exist" ERROR. DROP VIEW always errors here:
+/// there is the SAS "does not exist" WARNING (two, step continues). DROP VIEW always errors here:
 /// CREATE VIEW is unsupported, so no view can exist — and a same-named TABLE
 /// is not a view (SAS errors on that too).
 fn runDrop(arena: std.mem.Allocator, lib: *Library, diags: *diag.Diagnostics, stmt: []const Token) diag.Error!void {
@@ -1527,11 +1730,31 @@ fn runDrop(arena: std.mem.Allocator, lib: *Library, diags: *diag.Diagnostics, st
         const name = stmt[i].text;
         const line = stmt[i].line;
         i += 1;
-        if (is_view)
-            return diags.fail(error.ExecError, line, "PROC SQL: view {s} does not exist", .{name});
+        const up0 = try std.ascii.allocUpperString(arena, name);
+        const q0 = if (std.mem.indexOfScalar(u8, up0, '.') == null) try std.fmt.allocPrint(arena, "WORK.{s}", .{up0}) else up0;
+        if (is_view) {
+            // GAP-viewsandouts (SAS 9.4 runs): a view goes with a NOTE; a name
+            // that is no view (a table included) is two WARNINGs and the list
+            // goes on.
+            if (lib.dropView(name)) {
+                try diags.note(line, "View {s} has been dropped.", .{q0});
+            } else {
+                try diags.warn(line, "File {s}.VIEW does not exist.", .{q0});
+                try diags.warn(line, "View {s} has not been dropped.", .{q0});
+            }
+            if (atTag(stmt, i, .comma)) i += 1 else break;
+            continue;
+        }
         if (lib.readonlyOut(name)) return lib.failReadonly(name);
-        if (!libRemove(arena, lib, name))
-            return diags.fail(error.ExecError, line, "PROC SQL: table {s} does not exist", .{name});
+        // DROP TABLE of a view leaves the view (SAS: the DATA member does not exist)
+        if (lib.isView(name) or !libRemove(arena, lib, name)) {
+            // SAS 9.4 run: a missing table is two WARNINGs, the step goes on and
+            // the later names in the list are still dropped (SYSCC 4).
+            const up = try std.ascii.allocUpperString(arena, name);
+            const q = if (std.mem.indexOfScalar(u8, up, '.') == null) try std.fmt.allocPrint(arena, "WORK.{s}", .{up}) else up;
+            try diags.warn(line, "File {s}.DATA does not exist.", .{q});
+            try diags.warn(line, "Table {s} has not been dropped.", .{q});
+        }
         if (atTag(stmt, i, .comma)) i += 1 else break;
     }
 }
@@ -1586,10 +1809,7 @@ fn touchTarget(lib: *Library, stmt: []const Token) void {
 /// …)` (empty table with a declared schema; char/varchar → char, else numeric).
 fn runCreate(arena: std.mem.Allocator, lib: *Library, diags: *diag.Diagnostics, stmt: []const Token) !void {
     var i: usize = 1;
-    if (atKw(stmt, i, "view")) { // GAP-sqladvanced: fail loud with the RIGHT name
-        unsupported("PROC SQL: CREATE VIEW is not supported yet");
-        return;
-    }
+    if (atKw(stmt, i, "view")) return runCreateView(arena, lib, diags, stmt);
     if (atKw(stmt, i, "table")) i += 1;
     const name = if (atTag(stmt, i, .name)) stmt[i].text else {
         unsupported("PROC SQL: CREATE TABLE without a name");
@@ -1663,6 +1883,102 @@ fn runCreate(arena: std.mem.Allocator, lib: *Library, diags: *diag.Diagnostics, 
     unsupported("PROC SQL: unsupported CREATE TABLE");
 }
 
+/// GAP-viewsandouts: what a session view remembers. The tokens are copies owned
+/// by the library arena: the statement's own die with its PROC SQL step.
+const ViewDef = struct { toks: []const Token, diags: *diag.Diagnostics };
+
+/// The library of the PROC SQL step or view query that is running, for
+/// `tableNotFound` (it has no library argument). Null outside both, so a
+/// library that is gone is never consulted.
+var g_cur_lib: ?*Library = null;
+
+/// `CREATE VIEW v AS <query>` (SAS 9.4 runs). The query is stored, not run:
+/// SAS defines a view over a table that does not exist and only fails when the
+/// view is read. Every later lookup of `v` runs it again (`viewHook`), so a
+/// view shows the current rows of its tables and `select *` their current
+/// columns.
+/// ponytail: session views in WORK only. A view in another library would have
+/// to be written as a .sas7bvew file to outlive the session, and SAS resolves
+/// its one-level table names against the VIEW's library (`create view p.v as
+/// select * from t` reads P.T): both are refused loudly here. USING is refused
+/// too.
+fn runCreateView(arena: std.mem.Allocator, lib: *Library, diags: *diag.Diagnostics, stmt: []const Token) !void {
+    var i: usize = 2;
+    const name = if (atTag(stmt, i, .name)) stmt[i].text else {
+        unsupported("PROC SQL: CREATE VIEW without a name");
+        return;
+    };
+    i += 1;
+    if (!atKw(stmt, i, "as") or !atKw(stmt, i + 1, "select")) {
+        unsupported("PROC SQL: CREATE VIEW supports only `create view name as select ...`");
+        return;
+    }
+    i += 1;
+    if (std.mem.indexOfScalar(u8, stripWorkPrefix(name), '.') != null) {
+        unsupported("PROC SQL: CREATE VIEW in a library other than WORK is not supported (views live for the session only)");
+        return;
+    }
+    var end = stmt.len;
+    while (end > i and stmt[end - 1].tag == .eof) end -= 1;
+    var depth: usize = 0;
+    for (stmt[i..end]) |tk| {
+        if (tk.tag == .lparen) depth += 1 else if (tk.tag == .rparen and depth > 0) depth -= 1;
+        if (depth == 0 and tkKw(tk, "using")) {
+            unsupported("PROC SQL: CREATE VIEW ... USING is not supported");
+            return;
+        }
+        if (depth == 0 and tkKw(tk, "into")) {
+            unsupported("PROC SQL: CREATE VIEW with an INTO clause is not supported");
+            return;
+        }
+    }
+    const la = lib.arena;
+    const toks = try la.alloc(Token, end - i);
+    for (stmt[i..end], 0..) |tk, k| {
+        toks[k] = tk;
+        toks[k].text = try la.dupe(u8, tk.text);
+    }
+    const def = try la.create(ViewDef);
+    def.* = .{ .toks = toks, .diags = diags };
+    lib.view_hook = &viewHook;
+    try lib.defineView(name, def);
+    const up = try std.ascii.allocUpperString(arena, stripWorkPrefix(name));
+    try diags.note(0, "SQL view WORK.{s} has been defined.", .{up});
+}
+
+/// Run a view's query for `Library.find`. Null when it cannot run; the reason
+/// is already in the log (a missing table is SAS's "File WORK.T.DATA does not
+/// exist."). The module state of the statement that asked is put back: a view
+/// is read in the middle of another query.
+fn viewHook(lib: *Library, name: []const u8, opaque_def: *const anyopaque) ?*Dataset {
+    const def: *const ViewDef = @ptrCast(@alignCast(opaque_def));
+    const diags = lib.diags orelse def.diags;
+    const saved = .{ g_into_err, g_select_rows, g_scope, g_scope_len, g_scope_full, g_from_alias, g_opts, g_feedback };
+    defer {
+        g_into_err = saved[0];
+        g_select_rows = saved[1];
+        g_scope = saved[2];
+        g_scope_len = saved[3];
+        g_scope_full = saved[4];
+        g_from_alias = saved[5];
+        g_opts = saved[6];
+        g_feedback = saved[7];
+    }
+    g_opts = .{};
+    g_from_alias = null;
+    const outer_lib = g_cur_lib;
+    g_cur_lib = lib;
+    defer g_cur_lib = outer_lib;
+    const arena = lib.arena;
+    var res = (execSelect(arena, lib, diags, def.toks) catch return null) orelse return null;
+    dropDuplicateCols(arena, diags, name, &res) catch return null;
+    const ds = arena.create(Dataset) catch return null;
+    ds.* = Dataset.init(arena, name);
+    addResultCols(diags, ds, res.cols) catch return null;
+    for (res.rows) |row| ds.appendRow(row) catch return null;
+    return ds;
+}
+
 /// A table holds one column per name. A query may list a name twice (`*` over
 /// joined tables, `*` with one of its columns again): the first column is kept
 /// and each later one is dropped with a WARNING.
@@ -1713,7 +2029,7 @@ fn isTableConstraintStart(tok: Token) bool {
 
 /// True for a PROC SQL column type keyword (`num`, `char`, `date`, …).
 fn isTypeKeyword(tok: Token) bool {
-    inline for (.{ "num", "numeric", "char", "varchar", "character", "int", "integer", "smallint", "dec", "decimal", "float", "real", "double", "date", "time", "datetime" }) |kw|
+    inline for (.{ "num", "numeric", "char", "varchar", "character", "int", "integer", "smallint", "dec", "decimal", "float", "real", "double", "date", "datetime" }) |kw|
         if (tkKw(tok, kw)) return true;
     return false;
 }
@@ -1722,6 +2038,7 @@ fn isTypeKeyword(tok: Token) bool {
 const TypeRegion = struct {
     ty: VarType = .num,
     width: ?usize = null, // declared char(n)/varchar(n) width (GAP-sqldatatypewidth)
+    is_date: bool = false, // DATE (or the DATETIME SAS reads as a misspelt DATE)
     kws: usize = 0, // type keywords in the region
     first_kw: ?usize = null, // index of the first one, relative to `item`
     end: usize, // first token past the region (the suffix start)
@@ -1771,6 +2088,7 @@ fn scanTypeRegion(item: []const Token, start: usize) TypeRegion {
             r.kws += 1;
             if (r.first_kw == null) r.first_kw = i;
         }
+        if (tkKw(item[i], "date") or tkKw(item[i], "datetime")) r.is_date = true;
         if (tkKw(item[i], "char") or tkKw(item[i], "varchar") or tkKw(item[i], "character")) {
             r.ty = .char;
             // `char ( n )` — the declared storage width. A numeric type's `(p,s)` is
@@ -1922,6 +2240,15 @@ fn parseColumnOrConstraint(arena: std.mem.Allocator, diags: *diag.Diagnostics, d
     }
     const col_idx = try ds.addColumn(cname, ty);
     if (width) |w| ds.columns.items[col_idx].len = w;
+    // A DATE column carries FORMAT=DATE. and INFORMAT=DATE. (SAS 9.4 run: a later
+    // format=/informat= modifier replaces its own half). SAS reads DATETIME as a
+    // misspelt DATE with a warning; TIME is not a type there (syntax error).
+    if (tr.is_date) {
+        ds.columns.items[col_idx].format = "DATE.";
+        ds.columns.items[col_idx].informat = "DATE.";
+        if (tkKw(item[tr.first_kw.?], "datetime"))
+            try diags.report(.warning, item[0].line, "Assuming the symbol DATE was misspelled as datetime.", .{});
+    }
     try parseColSuffix(arena, diags, ds, col_idx, cname, cons, item, i, item[0].line);
 }
 
@@ -2180,7 +2507,7 @@ fn violatesConstraint(arena: std.mem.Allocator, lib: *Library, diags: *diag.Diag
             .check => {
                 var pdv = Pdv.init(arena);
                 try loadForEval(&pdv, ds, cells);
-                var ev: eval.Evaluator = .{ .arena = arena, .pdv = &pdv, .diags = diags, .call_fn = &sqlDispatch };
+                var ev: eval.Evaluator = .{ .arena = arena, .pdv = &pdv, .diags = diags, .call_fn = &sqlDispatch, .strict_concat = true };
                 const v = try evalSpan(arena, diags, &ev, try desugarPredicates(arena, diags, c.pred));
                 // SQL: a CHECK passes when the predicate is TRUE *or* UNKNOWN (missing)
                 if (!v.isMissing() and !v.truthy()) {
@@ -2276,6 +2603,25 @@ fn violatesConstraint(arena: std.mem.Allocator, lib: *Library, diags: *diag.Diag
 fn coerceToColumn(arena: std.mem.Allocator, diags: *diag.Diagnostics, line: usize, c: *const Column, v: Value) diag.Error!Value {
     var val = v;
     if (c.informat) |inf| if (v == .str) {
+        // An INVALUE informat (PROC FORMAT), as the INPUT() function reads it.
+        if (format.userInformatOf(inf)) |ui| {
+            if (ui.is_char != (c.type == .char))
+                return diags.fail(error.ExecError, line, "the informat {s} cannot read into the {s} column {s}", .{ inf, if (c.type == .char) "character" else "numeric", c.name });
+            const ups = format.parseSpec(inf);
+            const uw = if (ups.w > 0) ups.w else ui.default_w;
+            if (!ui.widthOk(ups.w)) return diags.fail(error.ExecError, line, "Width specified for informat {s} is invalid.", .{ui.name});
+            const cut = if (uw < v.str.len) v.str[0..uw] else v.str;
+            const r = try format.readUserInformat(arena, ui, cut, ups.d);
+            if (r.nested) |nsp| { // a `[informat]` result reads the same field
+                const nv = functions.readInformat(nsp, cut);
+                const fld = std.mem.trim(u8, cut, " \t");
+                if (nv.isMissing() and fld.len != 0 and !std.mem.eql(u8, fld, ".") and Value.parseSpecialMissing(fld) == null)
+                    diags.note(line, "Invalid argument to function INPUT.", .{}) catch {};
+                return nv;
+            }
+            if (r.invalid) diags.note(line, "Invalid argument to function INPUT.", .{}) catch {};
+            return r.value;
+        }
         const read = functions.readInformat(inf, v.str);
         // GAP-sqlinputfnnote: the invalid-data half of Language Reference:
         // Concepts p.518 that the INPUT()-function dispatch pairs with
@@ -2400,7 +2746,10 @@ fn runUpdate(arena: std.mem.Allocator, lib: *Library, diags: *diag.Diagnostics, 
     // unknown name, so without this check a typo'd SET silently no-ops
     // (BUG-sqlupdatedropcol). Mirrors validateWhereCols (BUG-sqldmlwhere).
     for (asgs) |asg| {
-        if (asg.len < 3 or asg[1].tag != .eq or asg[0].tag != .name) continue; // not `col = expr`
+        if (asg.len < 3 or asg[1].tag != .eq or asg[0].tag != .name) {
+            unsupported("PROC SQL: UPDATE SET: each assignment must be `column = expression`");
+            return;
+        }
         if (ds.indexOf(asg[0].text) == null)
             return diags.fail(error.ExecError, asg[0].line, "PROC SQL: the following columns were not found in the contributing tables: {s}", .{asg[0].text});
     }
@@ -2411,7 +2760,7 @@ fn runUpdate(arena: std.mem.Allocator, lib: *Library, diags: *diag.Diagnostics, 
     }
     const target = if (wtoks) |w| try rowsMatching(arena, lib, diags, ds, w, name, alias) else try allRows(arena, ds);
     var pdv = Pdv.init(arena);
-    var ev: eval.Evaluator = .{ .arena = arena, .pdv = &pdv, .diags = diags, .call_fn = &sqlDispatch };
+    var ev: eval.Evaluator = .{ .arena = arena, .pdv = &pdv, .diags = diags, .call_fn = &sqlDispatch, .strict_concat = true };
     // PERF-sqlupdatecorr: a SET RHS that is exactly a correlated scalar subquery
     // `(select v from t where t.k = m.k)` reuses the SELECT list's hash path
     // (PERF-sqlcorrsubqsel): build the inner key→value map ONCE and probe per
@@ -2431,7 +2780,6 @@ fn runUpdate(arena: std.mem.Allocator, lib: *Library, diags: *diag.Diagnostics, 
         const cells = try arena.alloc(Value, ds.columns.items.len);
         @memcpy(cells, ds.row(ri));
         for (asgs, 0..) |asg, ai| {
-            if (asg.len < 3 or asg[1].tag != .eq) continue; // col = expr
             if (usels[ai]) |sm| {
                 // hash probe — same value the per-row path yields (first match /
                 // empty-group fold / missing), see buildScalarSel.
@@ -2455,8 +2803,9 @@ fn runUpdate(arena: std.mem.Allocator, lib: *Library, diags: *diag.Diagnostics, 
             // per-row value first, mirroring the WHERE path / evalSpan; `ev` is already
             // bound to this row (loadForEval above), so column refs in arms resolve.
             const rhs = try substituteCase(arena, diags, &ev, rhs0);
-            var p = pe.Parser.init(arena, try withEof(arena, rhs), diags);
-            const e = p.parseExpr() catch continue;
+            // BUG-sqlupdateskip: an unreadable RHS or an unconsumed tail used to be
+            // skipped silently (the column kept its old value); refuse loudly.
+            const e = (try parseWholeSpan(arena, diags, rhs, "UPDATE SET")) orelse return;
             if (ds.indexOf(asg[0].text)) |ci| cells[ci] = try coerceToColumn(arena, diags, asg[0].line, &ds.columns.items[ci], try ev.eval(e));
         }
         // BUG-sqlconstraints: keep the original row when the update would
@@ -2532,9 +2881,11 @@ fn splitTopComma(arena: std.mem.Allocator, toks: []const Token) ![]const []const
 /// Evaluate a constant expression token span (VALUES / SET RHS with no row).
 fn evalConst(arena: std.mem.Allocator, diags: *diag.Diagnostics, toks: []const Token) diag.Error!Value {
     var pdv = Pdv.init(arena);
-    var ev: eval.Evaluator = .{ .arena = arena, .pdv = &pdv, .diags = diags, .call_fn = &sqlDispatch };
+    var ev: eval.Evaluator = .{ .arena = arena, .pdv = &pdv, .diags = diags, .call_fn = &sqlDispatch, .strict_concat = true };
     var p = pe.Parser.init(arena, try withEof(arena, toks), diags);
-    const e = p.parseExpr() catch return Value.missing;
+    const e = p.parseExpr() catch return Value.missing; // the parser already reported its ERROR into diags
+    // An unread tail (`values (1 2)`) used to be dropped, storing the first operand only.
+    if (p.peek().tag != .eof) return diags.fail(error.ParseError, p.peek().line, "PROC SQL: unexpected `{s}` after the expression", .{p.peek().text});
     return ev.eval(e);
 }
 
@@ -2779,7 +3130,7 @@ fn parseQuery(arena: std.mem.Allocator, toks: []const Token) !Query {
                 const tk = toks[i];
                 if (tk.tag == .lparen or tkKw(tk, "case")) {
                     depth += 1;
-                } else if (tk.tag == .rparen or tkKw(tk, "end")) {
+                } else if (tk.tag == .rparen or isCaseEnd(toks, i)) {
                     if (depth > 0) depth -= 1;
                 } else if (depth == 0 and (tk.tag == .comma or tkKw(tk, "where") or tkKw(tk, "group") or
                     tkKw(tk, "having") or tkKw(tk, "order") or tkKw(tk, "inner") or tkKw(tk, "left") or
@@ -2814,7 +3165,7 @@ fn parseQuery(arena: std.mem.Allocator, toks: []const Token) !Query {
             var depth: usize = 0;
             var start2 = i;
             while (i < toks.len and !(depth == 0 and (tkKw(toks[i], "having") or tkKw(toks[i], "order")))) : (i += 1) {
-                if (toks[i].tag == .lparen or tkKw(toks[i], "case")) depth += 1 else if (toks[i].tag == .rparen or tkKw(toks[i], "end")) {
+                if (toks[i].tag == .lparen or tkKw(toks[i], "case")) depth += 1 else if (toks[i].tag == .rparen or isCaseEnd(toks, i)) {
                     if (depth > 0) depth -= 1;
                 } else if (depth == 0 and toks[i].tag == .comma) {
                     if (i > start2) try exprs.append(arena, toks[start2..i]);
@@ -2845,7 +3196,7 @@ fn parseQuery(arena: std.mem.Allocator, toks: []const Token) !Query {
                 var depth: usize = 0;
                 while (i < toks.len) : (i += 1) {
                     const tk = toks[i];
-                    if (tk.tag == .lparen or tkKw(tk, "case")) depth += 1 else if (tk.tag == .rparen or tkKw(tk, "end")) {
+                    if (tk.tag == .lparen or tkKw(tk, "case")) depth += 1 else if (tk.tag == .rparen or isCaseEnd(toks, i)) {
                         if (depth > 0) depth -= 1;
                     } else if (depth == 0 and (tk.tag == .comma or tkKw(tk, "asc") or tkKw(tk, "desc"))) break;
                 }
@@ -2928,11 +3279,20 @@ fn parseItem(arena: std.mem.Allocator, toks: []const Token, start: usize) !struc
     var depth: usize = 0;
     while (i < toks.len) : (i += 1) {
         const tk = toks[i];
-        if (tk.tag == .lparen or tkKw(tk, "case")) depth += 1 else if (tk.tag == .rparen or tkKw(tk, "end")) {
+        if (tk.tag == .lparen or tkKw(tk, "case")) depth += 1 else if (tk.tag == .rparen or isCaseEnd(toks, i)) {
             if (depth > 0) depth -= 1;
         } else if (depth == 0 and (tk.tag == .comma or tkKw(tk, "from") or tkKw(tk, "as") or tkKw(tk, "into") or isColModAt(toks, i))) break;
     }
     const span = toks[start..i];
+    // A select item has no implicit alias: `x*2 y` / `x z` is ERROR 22-322 in SAS 9.4
+    // (an alias needs AS). It used to evaluate `x*2` and drop `y`, naming the column _COL1.
+    if (span.len >= 2) {
+        const last = span[span.len - 1];
+        const prev = span[span.len - 2];
+        if (last.tag == .name and endsOperand(prev) and !isLeftStop(last.text) and !isPostOperandKw(last.text) and
+            !tkKw(last, "null") and !tkKw(last, "missing") and !tkKw(last, "distinct") and !tkKw(prev, "case"))
+            return selectSyntax(last, "a select item needs AS before its alias");
+    }
 
     var item = Item{};
     if (atKw(toks, i, "as")) { // optional `as alias`
@@ -3001,7 +3361,7 @@ fn isPureCase(span: []const Token) bool {
     if (span.len < 2 or !tkKw(span[0], "case")) return false;
     var depth: usize = 0;
     for (span, 0..) |tk, k| {
-        if (tkKw(tk, "case")) depth += 1 else if (tkKw(tk, "end")) {
+        if (tkKw(tk, "case")) depth += 1 else if (isCaseEnd(span, k)) {
             depth -= 1;
             if (depth == 0) return k == span.len - 1;
         }
@@ -3284,7 +3644,10 @@ fn execSelect(arena: std.mem.Allocator, lib: *Library, diags: *diag.Diagnostics,
                     unsupported(e.msg);
                     return null;
                 }
-                try diags.report(.err, e.line, "PROC SQL: syntax error in the INTO clause — {s} (SAS 9.4: ERROR 22-322, the rest of the step is not executed)", .{e.msg});
+                if (e.select_item) |at|
+                    try diags.report(.err, e.line, "PROC SQL: Syntax error at {s} — {s} (SAS 9.4: ERROR 22-322, the rest of the step is not executed)", .{ at, e.msg })
+                else
+                    try diags.report(.err, e.line, "PROC SQL: syntax error in the INTO clause — {s} (SAS 9.4: ERROR 22-322, the rest of the step is not executed)", .{e.msg});
                 return error.ExecError;
             }
             unsupported("PROC SQL: unsupported SELECT");
@@ -3720,6 +4083,13 @@ fn endsOperand(tk: Token) bool {
     };
 }
 
+/// True when the `end` at `toks[i]` closes a CASE: it follows an operand. After
+/// WHEN/THEN/ELSE/an operator/`(`/`,` it is a COLUMN named end (SAS 9.4 run:
+/// `case when end > 15 then end else 0 end` works).
+fn isCaseEnd(toks: []const Token, i: usize) bool {
+    return tkKw(toks[i], "end") and i > 0 and endsOperand(toks[i - 1]);
+}
+
 /// The `case` that the `end` at `toks[at]` closes, or null when `end` is a
 /// column name.
 fn caseStart(toks: []const Token, at: usize) ?usize {
@@ -3731,7 +4101,7 @@ fn caseStart(toks: []const Token, at: usize) ?usize {
         if (tkKw(toks[i], "case")) {
             depth -= 1;
             if (depth == 0) return i;
-        } else if (tkKw(toks[i], "end") and i > 0 and endsOperand(toks[i - 1])) depth += 1;
+        } else if (isCaseEnd(toks, i)) depth += 1;
     }
     return null;
 }
@@ -3802,7 +4172,7 @@ fn scanOperand(arena: std.mem.Allocator, diags: *diag.Diagnostics, toks: []const
             .name => {
                 if (tkKw(tk, "case")) {
                     cases += 1;
-                } else if (cases > 0 and tkKw(tk, "end")) {
+                } else if (cases > 0 and isCaseEnd(toks, k)) {
                     cases -= 1;
                 } else if (depth == 0 and cases == 0 and (isOperandBoundary(tk.text) or closesCaseArm(toks, start, k))) break :scan;
                 prev_name = true;
@@ -3845,7 +4215,7 @@ fn operandEnd(toks: []const Token, start: usize) usize {
 /// begun at `start` — the predicate was inside a CASE and the operand is over.
 fn closesCaseArm(toks: []const Token, start: usize, k: usize) bool {
     if (k == start or !endsOperand(toks[k - 1])) return false;
-    return tkKw(toks[k], "when") or tkKw(toks[k], "then") or tkKw(toks[k], "else") or tkKw(toks[k], "end");
+    return tkKw(toks[k], "when") or tkKw(toks[k], "then") or tkKw(toks[k], "else") or isCaseEnd(toks, k);
 }
 
 /// True when toks[i] is `min`/`max` sitting BETWEEN two operands — the infix
@@ -3923,6 +4293,14 @@ pub fn desugarPredicates(arena: std.mem.Allocator, diags: *diag.Diagnostics, tok
                     return diags.fail(error.ParseError, tok.line, "WHERE BETWEEN: expected AND between the range bounds", .{});
                 j += 1;
                 const hi = try scanOperand(arena, diags, toks, &j, tok.line, "BETWEEN", true);
+                // SAS 9.4 run: `x between 1 and 5 = 0` is a syntax error (ERROR 22-322);
+                // the BETWEEN predicate cannot be an operand of a comparison.
+                if (j < toks.len and (switch (toks[j].tag) {
+                    .eq, .ne, .lt, .le, .gt, .ge => true,
+                    .name => tkKw(toks[j], "eq") or tkKw(toks[j], "ne") or tkKw(toks[j], "lt") or tkKw(toks[j], "le") or tkKw(toks[j], "gt") or tkKw(toks[j], "ge"),
+                    else => false,
+                }))
+                    return diags.fail(error.ParseError, toks[j].line, "BETWEEN predicate cannot be an operand of a comparison (SAS 9.4: ERROR 22-322)", .{});
                 i = j - 1; // loop's `i += 1` lands past hi
                 if (neg) try appendAll(arena, &out, &.{ synName("not"), synTok(.lparen, "(") });
                 try out.append(arena, synTok(.lparen, "("));
@@ -3961,7 +4339,7 @@ pub fn desugarPredicates(arena: std.mem.Allocator, diags: *diag.Diagnostics, tok
                 var j = i + 1;
                 const sub = try scanOperand(arena, diags, toks, &j, tok.line, "CONTAINS", true);
                 i = j - 1;
-                try appendAll(arena, &out, &.{ synTok(.lparen, "("), synName("index"), synTok(.lparen, "(") });
+                try appendAll(arena, &out, &.{ synTok(.lparen, "("), synName("__contains"), synTok(.lparen, "(") });
                 try appendAll(arena, &out, L);
                 try out.append(arena, synTok(.comma, ","));
                 try appendAll(arena, &out, sub);
@@ -3981,9 +4359,17 @@ fn rowsMatching(arena: std.mem.Allocator, lib: *Library, diags: *diag.Diagnostic
     // column, not bind to missing and silently match nothing/everything. DML
     // has no SELECT items, so any CALCULATED-style alias simply fails as an
     // unknown column (not SAS-legal in DML anyway).
+    const scope_base = g_scope_len;
+    const scope_was_full = g_scope_full;
+    defer {
+        g_scope_len = scope_base;
+        g_scope_full = scope_was_full;
+    }
+    scopePushTable(table, alias);
+    if (!(try scopeSpanOk(diags, wtoks))) return error.ExecError;
     if (!(try validateWhereCols(diags, ds, .{ .table = table, .alias = alias, .where = wtoks }))) return error.ExecError;
     var pdv = Pdv.init(arena);
-    var ev: eval.Evaluator = .{ .arena = arena, .pdv = &pdv, .diags = diags, .call_fn = &sqlDispatch };
+    var ev: eval.Evaluator = .{ .arena = arena, .pdv = &pdv, .diags = diags, .call_fn = &sqlDispatch, .strict_concat = true };
     var kept: std.ArrayList(usize) = .empty;
     // EXISTS / NOT EXISTS or a correlated subquery in a DML WHERE must be resolved
     // per row — mirror the SELECT-WHERE path (execQuery). The old code ran only
@@ -4009,8 +4395,190 @@ fn rowsMatching(arena: std.mem.Allocator, lib: *Library, diags: *diag.Diagnostic
     return kept.items;
 }
 
-fn execQuery(arena: std.mem.Allocator, lib: *Library, diags: *diag.Diagnostics, q_in: Query) diag.Error!?Result {
+// BUG-sqlbadqualifier: the table names / correlation names visible to the query
+// being run and every query that encloses it (a subquery may name an outer
+// table). A qualifier outside this set is SAS's "Unresolved reference to
+// table/correlation name". Fixed-size stack: past 128 names the check is off
+// (ponytail: never a false error, only a missed one).
+var g_scope: [128][]const u8 = undefined;
+var g_scope_len: usize = 0;
+var g_scope_full = false;
+
+fn scopePush(name: []const u8) void {
+    if (name.len == 0) return;
+    if (g_scope_len >= g_scope.len) {
+        g_scope_full = true;
+        return;
+    }
+    g_scope[g_scope_len] = name;
+    g_scope_len += 1;
+}
+
+/// Make `table` (as written and unqualified) and `alias` visible as qualifiers.
+fn scopePushTable(table: []const u8, alias: ?[]const u8) void {
+    scopePush(table);
+    scopePush(unqualify(table));
+    if (alias) |a| scopePush(a);
+}
+
+fn scopeKnows(qual: []const u8) bool {
+    if (g_scope_full) return true;
+    for (g_scope[0..g_scope_len]) |n| if (eqi(n, qual)) return true;
+    return false;
+}
+
+fn scopeSpanOk(diags: *diag.Diagnostics, toks: []const Token) diag.Error!bool {
+    var i: usize = 0;
+    while (i < toks.len) : (i += 1) {
+        if (toks[i].tag == .lparen and atKw(toks, i + 1, "select")) { // a nested query checks itself
+            var depth: usize = 0;
+            while (i < toks.len) : (i += 1) {
+                if (toks[i].tag == .lparen) depth += 1 else if (toks[i].tag == .rparen) {
+                    depth -= 1;
+                    if (depth == 0) break;
+                }
+            }
+            continue;
+        }
+        if (toks[i].tag != .name or atTag(toks, i + 1, .lparen)) continue;
+        if (!try scopeNameOk(diags, toks[i].text, toks[i].line)) return false;
+    }
+    return true;
+}
+
+/// NOTE-sqlqualtext: `work.t.v` is not a column reference in SAS: a column
+/// takes ONE qualifier. SAS 9.4 underlines the second period and prints ERROR
+/// 22-322 "Syntax error, expecting one of the following: ..." and ERROR 76-322
+/// "Syntax error, statement will be ignored." (select list and WHERE alike), not
+/// the "Unresolved reference" text. True when the error was reported.
+fn threeLevelName(diags: *diag.Diagnostics, name: []const u8, last_dot: usize, line: usize) diag.Error!bool {
+    if (std.mem.indexOfScalar(u8, name[0..last_dot], '.') == null) return false;
+    try diags.report(.err, line, "PROC SQL: Syntax error at {s} — a column reference takes one qualifier, table.column (SAS 9.4: ERROR 22-322 and ERROR 76-322, the statement is ignored)", .{name});
+    return true;
+}
+
+fn scopeNameOk(diags: *diag.Diagnostics, name: []const u8, line: usize) diag.Error!bool {
+    const dot = std.mem.lastIndexOfScalar(u8, name, '.') orelse return true;
+    if (dot == 0 or dot + 1 == name.len) return true;
+    // `dollar8.2` / `z5.` style format names are not qualified columns
+    if (std.mem.indexOfAny(u8, name[dot + 1 ..], "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_") == null) return true;
+    if (scopeKnows(name[0..dot])) return true;
+    if (try threeLevelName(diags, name, dot, line)) return false;
+    try diags.report(.err, line, "PROC SQL: Unresolved reference to table/correlation name {s}.", .{name[0..dot]});
+    return false;
+}
+
+/// Every qualified column reference of a single-table query must name a table or
+/// correlation name in scope (joins have their own check, validateQualified).
+fn validateScopeQualifiers(diags: *diag.Diagnostics, q: Query) diag.Error!bool {
+    for (q.items) |it| {
+        if (it.expr_toks orelse it.case_toks orelse it.agg_arg) |toks| {
+            if (!try scopeSpanOk(diags, toks)) return false;
+        } else if (it.col) |c| {
+            if (!try scopeNameOk(diags, c, 0)) return false;
+        }
+    }
+    if (q.where) |w| if (!try scopeSpanOk(diags, w)) return false;
+    for (q.group_exprs) |g| if (!try scopeSpanOk(diags, g)) return false;
+    if (q.having) |h| if (!try scopeSpanOk(diags, h)) return false;
+    for (q.order) |o| {
+        if (o.expr_toks orelse o.case_toks) |toks| {
+            if (!try scopeSpanOk(diags, toks)) return false;
+        } else if (o.idx == null and o.col.len > 0) {
+            if (!try scopeNameOk(diags, o.col, 0)) return false;
+        }
+    }
+    return true;
+}
+
+/// SAS 9.4 runs: in a join a table that has an alias still answers to its own
+/// name (`select t.v from t as a, u as b where a.v=b.v`). Columns are stored under
+/// the alias, so rewrite the real-table qualifier to the alias in the query's own
+/// spans (a nested query keeps its names). A table named twice stays ambiguous and
+/// is not rewritten.
+fn rewriteRealTableQualifiers(arena: std.mem.Allocator, q_in: Query) !Query {
+    if (q_in.joins.len == 0) return q_in;
+    const Map = struct { real: []const u8, alias: []const u8 };
+    var maps: std.ArrayList(Map) = .empty;
+    const n_tabs = 1 + q_in.joins.len;
+    for (0..n_tabs) |k| {
+        const tname = if (k == 0) q_in.table else q_in.joins[k - 1].table;
+        const talias = if (k == 0) q_in.alias else q_in.joins[k - 1].alias;
+        const al = talias orelse continue;
+        if (tname.len == 0 or eqi(unqualify(tname), al)) continue;
+        var dup = false;
+        for (0..n_tabs) |m| {
+            if (m == k) continue;
+            const on = if (m == 0) q_in.table else q_in.joins[m - 1].table;
+            const oa = if (m == 0) q_in.alias else q_in.joins[m - 1].alias;
+            if (eqi(unqualify(on), unqualify(tname)) or (oa != null and eqi(oa.?, unqualify(tname)))) dup = true;
+        }
+        if (!dup) try maps.append(arena, .{ .real = unqualify(tname), .alias = al });
+    }
+    if (maps.items.len == 0) return q_in;
+    const R = struct {
+        maps: []const Map,
+        arena: std.mem.Allocator,
+        fn name(self: @This(), text: []const u8) ![]const u8 {
+            const dot = std.mem.lastIndexOfScalar(u8, text, '.') orelse return text;
+            for (self.maps) |m| if (eqi(text[0..dot], m.real))
+                return try std.fmt.allocPrint(self.arena, "{s}{s}", .{ m.alias, text[dot..] });
+            return text;
+        }
+        fn span(self: @This(), toks: []const Token) ![]const Token {
+            const out = try self.arena.dupe(Token, toks);
+            var i: usize = 0;
+            while (i < out.len) : (i += 1) {
+                if (out[i].tag == .lparen and atKw(out, i + 1, "select")) { // a nested query keeps its own names
+                    var depth: usize = 0;
+                    while (i < out.len) : (i += 1) {
+                        if (out[i].tag == .lparen) depth += 1 else if (out[i].tag == .rparen) {
+                            depth -= 1;
+                            if (depth == 0) break;
+                        }
+                    }
+                    continue;
+                }
+                if (out[i].tag == .name and !atTag(out, i + 1, .lparen)) out[i].text = try self.name(out[i].text);
+            }
+            return out;
+        }
+    };
+    const r: R = .{ .maps = maps.items, .arena = arena };
     var q = q_in;
+    const items = try arena.dupe(Item, q.items);
+    for (items) |*it| {
+        if (it.expr_toks) |tk| it.expr_toks = try r.span(tk);
+        if (it.case_toks) |tk| it.case_toks = try r.span(tk);
+        if (it.agg_arg) |tk| it.agg_arg = try r.span(tk);
+        if (it.col) |c| it.col = try r.name(c);
+        if (it.star_qual) |c| for (maps.items) |m| if (eqi(c, m.real)) {
+            it.star_qual = m.alias;
+        };
+    }
+    q.items = items;
+    if (q.where) |w| q.where = try r.span(w);
+    if (q.having) |h| q.having = try r.span(h);
+    const ge = try arena.dupe([]const Token, q.group_exprs);
+    for (ge) |*g| g.* = try r.span(g.*);
+    q.group_exprs = ge;
+    const ord = try arena.dupe(Order, q.order);
+    for (ord) |*o| {
+        if (o.expr_toks) |tk| o.expr_toks = try r.span(tk);
+        if (o.case_toks) |tk| o.case_toks = try r.span(tk);
+        if (o.col.len > 0) o.col = try r.name(o.col);
+    }
+    q.order = ord;
+    const js = try arena.dupe(JoinStep, q.joins);
+    for (js) |*j| if (j.on) |on| {
+        j.on = try r.span(on);
+    };
+    q.joins = js;
+    return q;
+}
+
+fn execQuery(arena: std.mem.Allocator, lib: *Library, diags: *diag.Diagnostics, q_in: Query) diag.Error!?Result {
+    var q = try rewriteRealTableQualifiers(arena, q_in);
     // GAP-sqlstataggs: unimplemented statistic aggregates (std/var/…) must not
     // fall through to the per-row expression path (silent wrong numbers — see
     // statAggCall). ponytail: guards SELECT items + HAVING; a std() buried in a
@@ -4056,17 +4624,28 @@ fn execQuery(arena: std.mem.Allocator, lib: *Library, diags: *diag.Diagnostics, 
         return null;
     } else return tableNotFound(arena, diags, q.table, 0);
 
+    const scope_base = g_scope_len;
+    const scope_was_full = g_scope_full;
+    defer {
+        g_scope_len = scope_base;
+        g_scope_full = scope_was_full;
+    }
+    scopePushTable(q.table, q.alias);
+    for (q.joins) |j| scopePushTable(j.table, j.alias);
+
     const outer_alias = g_from_alias;
     defer g_from_alias = outer_alias;
     g_from_alias = if (q.joins.len == 0) q.alias else null;
 
     // `alias.*` / bare `*` items now expand against the resolved (possibly joined)
     // dataset — each becomes a plain-column item (ISS-sqlaliasstar).
-    q.items = try expandStars(arena, ds, q);
+    q.items = try expandStars(arena, diags, ds, q);
     // F7 FEEDBACK: capture the star-expanded statement for runStmt to echo.
     if (g_opts.feedback) g_feedback = try feedbackEcho(arena, ds, q);
 
     try desugarQueryValues(arena, diags, &q);
+
+    if (q.joins.len == 0 and !(try validateScopeQualifiers(diags, q))) return null;
 
     // SAS rejects a summary function in ORDER BY (BUG-orderbyagg).
     if (q.order_agg) |tk| {
@@ -4109,7 +4688,7 @@ fn execQuery(arena: std.mem.Allocator, lib: *Library, diags: *diag.Diagnostics, 
             // each correlated `(select …)` with its per-row value, then desugar and
             // evaluate (BUG-sqlexists, BUG-sqlcorrscalar).
             var pdv = Pdv.init(arena);
-            var ev: eval.Evaluator = .{ .arena = arena, .pdv = &pdv, .diags = diags, .call_fn = &sqlDispatch };
+            var ev: eval.Evaluator = .{ .arena = arena, .pdv = &pdv, .diags = diags, .call_fn = &sqlDispatch, .strict_concat = true };
             for (ds.rows.items, 0..) |_, ri| {
                 try loadForEvalAlias(&pdv, ds, ds.row(ri), q.alias);
                 const e = try substituteExists(arena, lib, diags, q.where.?, ds, ri, q.table, q.alias);
@@ -4129,7 +4708,7 @@ fn execQuery(arena: std.mem.Allocator, lib: *Library, diags: *diag.Diagnostics, 
         const subst = try removeCalculated(arena, subst0);
         const names = if (uses_calc) try itemNames(arena, q) else &.{};
         var pdv = Pdv.init(arena);
-        var ev: eval.Evaluator = .{ .arena = arena, .pdv = &pdv, .diags = diags, .call_fn = &sqlDispatch };
+        var ev: eval.Evaluator = .{ .arena = arena, .pdv = &pdv, .diags = diags, .call_fn = &sqlDispatch, .strict_concat = true };
         // A CASE in the predicate is row-dependent, so it can't parse once — the
         // parser_expr grammar has no CASE. When present, replace each CASE with its
         // per-row value, then parse/eval the resulting ordinary expression per row
@@ -4149,6 +4728,8 @@ fn execQuery(arena: std.mem.Allocator, lib: *Library, diags: *diag.Diagnostics, 
     } else {
         for (ds.rows.items, 0..) |_, ri| try kept.append(arena, ri);
     }
+    // an ORDER BY the asserted sort record already answers is not sorted
+    if (try trustAssertedOrder(arena, lib, diags, q, ds, kept.items)) q.order = &.{};
 
     const has_agg = !q.star and blk: {
         for (q.items) |it| {
@@ -4287,6 +4868,101 @@ fn orderKeys(arena: std.mem.Allocator, q: Query, cols: []const OutCol, order: []
 ///   they are selected; ORDER BY on a leading part of them keeps them all.
 /// Unpinned shapes record nothing (SELECT DISTINCT and the de-duplicating set
 /// operators among them: the row order there differs from SAS).
+/// True when every ORDER BY key of `q` is the key of the sort record `sk` at
+/// the same position, same direction. A key names its source column by
+/// position, by name, or by the alias a plain column was selected under; a
+/// computed key (or the alias of a computed item) is not a record key.
+fn orderIsRecord(q: Query, ds: *const Dataset, sk: []const SortedKey) bool {
+    for (q.order, 0..) |o, i| {
+        if (o.case_toks != null or o.expr_toks != null or o.desc != sk[i].desc) return false;
+        var name: []const u8 = unqualify(o.col);
+        if (o.idx) |k| {
+            if (q.star and q.items.len == 0) {
+                if (k >= ds.columns.items.len) return false;
+                name = ds.columns.items[k].name;
+            } else {
+                if (k >= q.items.len or q.items[k].col == null or q.items[k].agg != null or q.items[k].expr_toks != null or q.items[k].case_toks != null) return false;
+                name = unqualify(q.items[k].col.?);
+            }
+        } else for (q.items) |it| {
+            if (it.alias) |al| if (eqi(al, name)) {
+                if (it.col == null or it.agg != null or it.expr_toks != null or it.case_toks != null) return false;
+                name = unqualify(it.col.?);
+            };
+        }
+        if (!eqi(name, sk[i].name)) return false;
+    }
+    return true;
+}
+
+/// A sort record the SORTEDBY= data set option asserted (Validated NO) is
+/// trusted by PROC SQL (SAS 9.4 M9 runs, GAP-sortedbymore). On one table,
+/// without DISTINCT:
+///   - an ORDER BY of the record's keys or its leading keys, same directions
+///     (`order by g` over SORTEDBY=g or g x; `order by 1`; `order by t.g`),
+///     is NOT sorted: the rows come out in the order they are in, and the
+///     result keeps the record with Validated NO. Returns true for it — the
+///     caller then drops the ORDER BY;
+///   - when the select list is `*` and plain columns (aliases allowed) and
+///     the WHERE holds no subquery, SAS also checks the rows as it reads
+///     them and stops with "ERROR: The sort order validation of SQL table
+///     WORK.E failed." — no table, no listing — where the rows that pass the
+///     WHERE are not in the asserted order. With a computed or constant item
+///     in the list, or a subquery in the WHERE, there is no check: the
+///     unsorted rows are the result;
+///   - a GROUP BY of those keys is checked the same way, whatever the list.
+/// More ORDER BY keys than the record, another direction, DISTINCT and a set
+/// operation sort as usual.
+/// ponytail: SAS also stops for a join on the asserted key and for an inline
+/// view over the table (it depends on the join method it picks); those still
+/// run here and give the sorted result. SAS prints the rows of a plain SELECT
+/// up to the first one out of order; here nothing is printed.
+fn trustAssertedOrder(arena: std.mem.Allocator, lib: *Library, diags: *diag.Diagnostics, q: Query, ds: *Dataset, kept: []const usize) diag.Error!bool {
+    if (q.joins.len != 0 or q.from_sub != null or q.distinct) return false;
+    const src = lib.find(q.table) orelse return false;
+    // `ds` is the table as its data set options left it: `e(sortedby=_null_)`
+    // has no record to trust (SAS 9.4 M9: sorted, no error), `a(sortedby=g)` has one.
+    const sk = ds.sorted_by orelse return false;
+    if (ds.sorted_validated) return false;
+    var where_subq = false;
+    if (q.where) |w| for (w) |tk| {
+        if (tk.tag == .name and eqi(tk.text, "select")) where_subq = true;
+    };
+    var plain = true; // `*` and plain columns only
+    for (q.items) |it| {
+        if (it.is_star) continue;
+        if (it.case_toks != null or it.expr_toks != null or it.agg_arg != null or it.agg != null or it.col == null) plain = false;
+    }
+    const group_lean = q.group_exprs.len > 0 and q.group_exprs.len <= sk.len and for (q.group_exprs, 0..) |g, i| {
+        if (g.len != 1 or g[0].tag != .name or sk[i].desc or !eqi(unqualify(g[0].text), sk[i].name)) break false;
+    } else true;
+    const order_lean = q.group_exprs.len == 0 and q.order.len > 0 and q.order.len <= sk.len and orderIsRecord(q, ds, sk);
+    if (!group_lean and !order_lean) return false;
+    if (group_lean or (plain and !where_subq)) {
+        const kc = try arena.alloc(usize, sk.len);
+        const kd = try arena.alloc(bool, sk.len);
+        var mapped = true;
+        for (sk, 0..) |k, j| {
+            kc[j] = ds.indexOf(k.name) orelse {
+                mapped = false; // KEEP=/DROP=/RENAME= took a key away: not modelled
+                break;
+            };
+            kd[j] = k.desc;
+        }
+        const ling = ds.sortseq_linguistic orelse false;
+        if (mapped and kept.len > 1) for (kept[1..], kept[0 .. kept.len - 1]) |nx, cu| {
+            if (proc.byOrderViolation(ds.rows.items[nx], ds.rows.items[cu], kc, kd, ling) != null) {
+                var lb: [256]u8 = undefined;
+                const label = io.fileLabel(&lb, src.name);
+                if (q.alias) |al|
+                    return diags.fail(error.ExecError, 0, "The sort order validation of SQL table {s} (alias = {s}) failed.", .{ label, try std.ascii.allocUpperString(arena, al) });
+                return diags.fail(error.ExecError, 0, "The sort order validation of SQL table {s} failed.", .{label});
+            }
+        };
+    }
+    return order_lean;
+}
+
 /// Check: tests/corpus/sql_sortedby.sas.
 fn querySort(arena: std.mem.Allocator, lib: *Library, ds: *Dataset, q: Query, res: Result, has_agg: bool) !?SortInfo {
     if (g_opts.sortseq_ling orelse io.global_sortseq_linguistic) return null; // COLLATE= not modelled
@@ -4343,9 +5019,19 @@ fn querySort(arena: std.mem.Allocator, lib: *Library, ds: *Dataset, q: Query, re
             try from.append(arena, .{ .name = cols[k].name, .desc = key.desc });
         };
     };
-    if (q.order.len == 0) return sortInfo(from.items, false);
+    // The input's record comes with its Validated state (SAS 9.4M9 run: a
+    // table made by `select *` from a SORTEDBY= data set is Validated NO).
+    // An ORDER BY that leans on such an unvalidated record was dropped
+    // (trustAssertedOrder): the result keeps the record, Validated NO. Any
+    // other ORDER BY sorts, so that result is a validated record.
+    const from_valid = if (from.items.len > 0) lib.find(q.table).?.sorted_validated else true;
+    if (q.order.len == 0) {
+        var si = sortInfo(from.items, false) orelse return null;
+        si.validated = from_valid;
+        return si;
+    }
     const ord = try orderKeys(arena, q, cols, q.order);
-    if (ord.len > 0 and ord.len <= from.items.len) {
+    if (from_valid and ord.len > 0 and ord.len <= from.items.len) {
         for (ord, from.items[0..ord.len]) |a, b| {
             if (a.desc != b.desc or !eqi(a.name, b.name)) break;
         } else return sortInfo(from.items, false);
@@ -4381,8 +5067,11 @@ fn recordSort(ds: *Dataset, sort: ?SortInfo, out_opts: ?[]const Token, diags: *d
         try keys.append(ds.arena, .{ .name = ds.columns.items[j].name, .desc = k.desc });
     }
     if (keys.items.len == 0) return;
+    // a SORTEDBY= among the table's own options (applied above) wins
+    if (out_opts != null and !ds.sorted_validated) return;
     ds.sorted_by = keys.items;
     ds.sorted_nodupkey = info.nodupkey and keys.items.len == info.keys.len;
+    ds.sorted_validated = info.validated;
 }
 
 /// Hash + eql context for a row tuple → membership set (PERF-sqldistinct). eql
@@ -4508,7 +5197,7 @@ fn evalHavingPrepared(arena: std.mem.Allocator, diags: *diag.Diagnostics, ds: *D
     // char computed alias always failed (BUG-sqlremergecharcol). Matches how the
     // two `calculated` binds in execGrouped/execRemerge already do it.
     for (cols, cells) |c, v| try bindCol(&pdv, c.name, if (v == .num) .num else .char, c.len, v);
-    var ev: eval.Evaluator = .{ .arena = arena, .pdv = &pdv, .diags = diags, .call_fn = &sqlDispatch };
+    var ev: eval.Evaluator = .{ .arena = arena, .pdv = &pdv, .diags = diags, .call_fn = &sqlDispatch, .strict_concat = true };
     const resolved = try substituteCase(arena, diags, &ev, pre); // any CASE → its value (BUG-havingcase)
     const cond = (try parseWholeSpan(arena, diags, resolved, "HAVING")) orelse return error.ParseError; // fail loud on a genuinely unparseable HAVING
     return (try ev.eval(cond)).truthy();
@@ -4600,7 +5289,7 @@ fn computeAggExpr(arena: std.mem.Allocator, diags: *diag.Diagnostics, ds: *Datas
         if (caseResultType(inner) == .char) missing = .{ .str = "" };
         // one PDV for the group, not one per row (BUG-sqlrowwiseoom)
         var pdv = Pdv.init(arena);
-        var ev: eval.Evaluator = .{ .arena = arena, .pdv = &pdv, .diags = diags, .call_fn = &sqlDispatch };
+        var ev: eval.Evaluator = .{ .arena = arena, .pdv = &pdv, .diags = diags, .call_fn = &sqlDispatch, .strict_concat = true };
         for (grp, 0..) |ri, k| {
             try loadForEval(&pdv, ds, ds.row(ri));
             // no Library here (computeAggExpr takes only the dataset + group): a
@@ -4610,7 +5299,7 @@ fn computeAggExpr(arena: std.mem.Allocator, diags: *diag.Diagnostics, ds: *Datas
         }
     } else {
         var pdv = Pdv.init(arena);
-        var ev: eval.Evaluator = .{ .arena = arena, .pdv = &pdv, .diags = diags, .call_fn = &sqlDispatch };
+        var ev: eval.Evaluator = .{ .arena = arena, .pdv = &pdv, .diags = diags, .call_fn = &sqlDispatch, .strict_concat = true };
         var wp = pe.Parser.init(arena, try withEof(arena, arg), diags);
         const expr = wp.parseExpr() catch {
             unsupported("PROC SQL: unsupported aggregate argument expression");
@@ -4861,7 +5550,7 @@ fn joinTwo(arena: std.mem.Allocator, diags: *diag.Diagnostics, acc: *Dataset, st
     for (t2.columns.items) |c| _ = try joined.addColumnLike(try qualify(arena, t2q, c.name), c); // GH#49: keep format
 
     var pdv = Pdv.init(arena);
-    var ev: eval.Evaluator = .{ .arena = arena, .pdv = &pdv, .diags = diags, .call_fn = &sqlDispatch };
+    var ev: eval.Evaluator = .{ .arena = arena, .pdv = &pdv, .diags = diags, .call_fn = &sqlDispatch, .strict_concat = true };
     // BUG-sqlonpredicates (GH#18): the ON span never went through
     // desugarPredicates, so every SQL-only predicate in it (BETWEEN, LIKE,
     // CONTAINS, IS [NOT] NULL/MISSING) reached the expression parser raw and was
@@ -5076,6 +5765,8 @@ fn tableNotFound(arena: std.mem.Allocator, diags: *diag.Diagnostics, name: []con
     const libref = if (dot) |d| full[0..d] else "WORK";
     if (!dsfns.librefAssigned(libref))
         return diags.fail(error.ExecError, line, "Libref {s} is not assigned.", .{libref});
+    // GAP-viewsandouts: a view that could not be read already said why
+    if (g_cur_lib) |l| if (l.isView(name)) return error.ExecError;
     return diags.fail(error.ExecError, line, "File {s}.{s}.DATA does not exist.", .{ libref, if (dot) |d| full[d + 1 ..] else full });
 }
 
@@ -5943,6 +6634,12 @@ fn unsupportedDict(arena: std.mem.Allocator, name: []const u8) void {
 /// symbol table (%let vars, %macro defs), so a vmacro built here would silently
 /// omit most symbols — worse than a visible error for clinical use.
 fn synthDictView(arena: std.mem.Allocator, lib: *Library, name: []const u8) !?*Dataset {
+    // GAP-viewsandouts: a view's columns are those its query returns now. The
+    // names are copied first: a lookup may run a query.
+    const member_names = try arena.dupe([]const u8, lib.names.items);
+    for (member_names) |nm| if (lib.isView(nm)) {
+        _ = lib.find(nm);
+    };
     return switch (dictKind(name).?) {
         .columns => try lib.dictionaryView(arena, .columns),
         .tables => try lib.dictionaryView(arena, .tables),
@@ -5967,7 +6664,7 @@ fn synthDictView(arena: std.mem.Allocator, lib: *Library, name: []const u8) !?*D
 /// star `a.*` yields only table/alias `a`'s columns; a bare `*` item yields every
 /// column. Non-star items pass through untouched. A qualified star naming an unknown
 /// table/alias matches nothing → fail LOUD (never silently drop the columns).
-fn expandStars(arena: std.mem.Allocator, ds: *Dataset, q: Query) ![]Item {
+fn expandStars(arena: std.mem.Allocator, diags: *diag.Diagnostics, ds: *Dataset, q: Query) ![]Item {
     var any = false;
     for (q.items) |it| if (it.is_star) {
         any = true;
@@ -5989,6 +6686,12 @@ fn expandStars(arena: std.mem.Allocator, ds: *Dataset, q: Query) ![]Item {
             matched += 1;
         }
         if (matched == 0) {
+            // SAS 9.4 run: a qualifier naming no table/correlation name is an ERROR pair.
+            if (it.star_qual) |ql| if (!scopeKnows(ql)) {
+                try diags.report(.err, 0, "PROC SQL: Could not expand {s}.*, correlation name not found.", .{ql});
+                try diags.report(.err, 0, "PROC SQL: The following columns were not found in the contributing tables: {s}.", .{ql});
+                return error.ExecError;
+            };
             unsupported(try std.fmt.allocPrint(arena, "PROC SQL: SELECT {s}.* — no columns for table/alias '{s}'", .{ it.star_qual orelse "", it.star_qual orelse "" }));
         }
     }
@@ -6017,7 +6720,7 @@ fn execStarRemerge(arena: std.mem.Allocator, lib: *Library, ds: *Dataset, diags:
     var gidx: GroupIndex = .empty; // group-key tuple → group slot (PERF-sqlgroupscan)
     const rowgrp = try arena.alloc(usize, ds.rows.items.len); // ds row index → its group
     var gpdv = Pdv.init(arena); // one PDV reused across rows (PERF-sqlgroupmem)
-    var gev: eval.Evaluator = .{ .arena = arena, .pdv = &gpdv, .diags = diags, .call_fn = &sqlDispatch };
+    var gev: eval.Evaluator = .{ .arena = arena, .pdv = &gpdv, .diags = diags, .call_fn = &sqlDispatch, .strict_concat = true };
     for (kept) |ri| {
         const key = try groupKey(arena, &gev, ds, ri, gexprs);
         const gop = try gidx.getOrPutContext(arena, key, .{});
@@ -6143,7 +6846,7 @@ fn execRowWise(arena: std.mem.Allocator, lib: *Library, ds: *Dataset, diags: *di
     }
 
     var pdv = Pdv.init(arena);
-    var ev: eval.Evaluator = .{ .arena = arena, .pdv = &pdv, .diags = diags, .call_fn = &sqlDispatch };
+    var ev: eval.Evaluator = .{ .arena = arena, .pdv = &pdv, .diags = diags, .call_fn = &sqlDispatch, .strict_concat = true };
     for (kept) |ri| {
         try loadForEvalAlias(&pdv, ds, ds.row(ri), q.alias);
         const cells = try arena.alloc(Value, q.items.len);
@@ -6406,7 +7109,8 @@ fn armTypeBit(ev: *eval.Evaluator, toks: []const Token) u2 {
 fn evalSpan(arena: std.mem.Allocator, diags: *diag.Diagnostics, ev: *eval.Evaluator, toks: []const Token) diag.Error!Value {
     const resolved = try substituteCase(arena, diags, ev, toks);
     var p = pe.Parser.init(arena, try withEof(arena, resolved), diags);
-    const expr = p.parseExpr() catch return Value.missing;
+    const expr = p.parseExpr() catch return Value.missing; // the parser already reported its ERROR into diags
+    if (p.peek().tag != .eof) return diags.fail(error.ParseError, p.peek().line, "PROC SQL: unexpected `{s}` after the expression", .{p.peek().text});
     return ev.eval(expr);
 }
 
@@ -6415,7 +7119,7 @@ fn topKw(toks: []const Token, start: usize, kw1: []const u8, kw2: []const u8) us
     var depth: usize = 0;
     var i = start;
     while (i < toks.len) : (i += 1) {
-        if (tkKw(toks[i], "case")) depth += 1 else if (tkKw(toks[i], "end")) {
+        if (tkKw(toks[i], "case")) depth += 1 else if (isCaseEnd(toks, i)) {
             if (depth > 0) depth -= 1;
         } else if (depth == 0 and (tkKw(toks[i], kw1) or (kw2.len > 0 and tkKw(toks[i], kw2)))) return i;
     }
@@ -6720,6 +7424,7 @@ fn qualifiedSpanOk(diags: *diag.Diagnostics, ds: *Dataset, toks: []const Token) 
 fn qualifiedOk(diags: *diag.Diagnostics, ds: *Dataset, name: []const u8, line: usize) diag.Error!bool {
     const dot = std.mem.lastIndexOfScalar(u8, name, '.') orelse return true;
     if (dot == 0 or dot + 1 == name.len or ds.indexOf(name) != null) return true;
+    if (try threeLevelName(diags, name, dot, line)) return false;
     if (hasQualifier(ds, name[0..dot]))
         try diags.report(.err, line, "PROC SQL: Column {s} could not be found in the table/view identified with the correlation name {s}.", .{ name[dot + 1 ..], name[0..dot] })
     else
@@ -6849,7 +7554,7 @@ fn substituteMonotonic(arena: std.mem.Allocator, toks: []const Token, n: usize) 
 fn firstWhen(toks: []const Token) usize {
     var depth: usize = 0;
     for (toks, 0..) |tk, i| {
-        if (tkKw(tk, "case")) depth += 1 else if (tkKw(tk, "end")) {
+        if (tkKw(tk, "case")) depth += 1 else if (isCaseEnd(toks, i)) {
             if (depth > 0) depth -= 1;
         } else if (depth == 0 and tkKw(tk, "when")) return i;
     }
@@ -6876,7 +7581,7 @@ fn substituteCase(arena: std.mem.Allocator, diags: *diag.Diagnostics, ev: *eval.
             var depth: usize = 1;
             var j = i + 1;
             while (j < toks.len) : (j += 1) {
-                if (tkKw(toks[j], "case")) depth += 1 else if (tkKw(toks[j], "end")) {
+                if (tkKw(toks[j], "case")) depth += 1 else if (isCaseEnd(toks, j)) {
                     depth -= 1;
                     if (depth == 0) break;
                 }
@@ -6916,7 +7621,7 @@ fn execGrouped(arena: std.mem.Allocator, lib: *Library, ds: *Dataset, diags: *di
         const gexprs = try resolveGroupAliases(arena, q);
         var gidx: GroupIndex = .empty; // group-key tuple → group slot (PERF-sqlgroupscan)
         var gpdv = Pdv.init(arena); // one PDV reused across rows (PERF-sqlgroupmem)
-        var gev: eval.Evaluator = .{ .arena = arena, .pdv = &gpdv, .diags = diags, .call_fn = &sqlDispatch };
+        var gev: eval.Evaluator = .{ .arena = arena, .pdv = &gpdv, .diags = diags, .call_fn = &sqlDispatch, .strict_concat = true };
         for (kept) |ri| {
             const key = try groupKey(arena, &gev, ds, ri, gexprs);
             const gop = try gidx.getOrPutContext(arena, key, .{});
@@ -6981,7 +7686,7 @@ fn execGrouped(arena: std.mem.Allocator, lib: *Library, ds: *Dataset, diags: *di
     var srows: std.ArrayList(usize) = .empty; // group row → its rep ds row, for ORDER BY on a non-selected source col
     // one PDV across all groups, not one per group/item (BUG-sqlrowwiseoom)
     var pdv = Pdv.init(arena);
-    var ev: eval.Evaluator = .{ .arena = arena, .pdv = &pdv, .diags = diags, .call_fn = &sqlDispatch };
+    var ev: eval.Evaluator = .{ .arena = arena, .pdv = &pdv, .diags = diags, .call_fn = &sqlDispatch, .strict_concat = true };
     for (idxs.items) |gi| {
         const grp = groups.items[gi].items;
         // zero-row table, no GROUP BY: the single group is empty and reps.items[gi]
@@ -7141,7 +7846,7 @@ fn execRemerge(arena: std.mem.Allocator, lib: *Library, ds: *Dataset, diags: *di
         const gexprs = try resolveGroupAliases(arena, q);
         var gidx: GroupIndex = .empty; // group-key tuple → group slot (PERF-sqlgroupscan)
         var gpdv = Pdv.init(arena); // one PDV reused across rows (PERF-sqlgroupmem)
-        var gev: eval.Evaluator = .{ .arena = arena, .pdv = &gpdv, .diags = diags, .call_fn = &sqlDispatch };
+        var gev: eval.Evaluator = .{ .arena = arena, .pdv = &gpdv, .diags = diags, .call_fn = &sqlDispatch, .strict_concat = true };
         for (kept) |ri| {
             const key = try groupKey(arena, &gev, ds, ri, gexprs);
             const gop = try gidx.getOrPutContext(arena, key, .{});
@@ -7238,7 +7943,7 @@ fn execRemerge(arena: std.mem.Allocator, lib: *Library, ds: *Dataset, diags: *di
     }
     // one PDV across all rows, not one per row/item (BUG-sqlrowwiseoom)
     var pdv = Pdv.init(arena);
-    var ev: eval.Evaluator = .{ .arena = arena, .pdv = &pdv, .diags = diags, .call_fn = &sqlDispatch };
+    var ev: eval.Evaluator = .{ .arena = arena, .pdv = &pdv, .diags = diags, .call_fn = &sqlDispatch, .strict_concat = true };
     for (kept) |ri| {
         const gi = rowgrp[ri];
         const grp = groups.items[gi].items; // aggregates resolve over THIS row's group
@@ -7529,7 +8234,7 @@ fn orderRows(arena: std.mem.Allocator, diags: *diag.Diagnostics, res: *Result, o
         for (order) |o| if (o.case_toks) |ct| if (hasSubquery(ct)) return caseSubqGap(diags, ct);
         // one PDV for all rows, not one per row (BUG-sqlrowwiseoom)
         var pdv = Pdv.init(arena);
-        var ev: eval.Evaluator = .{ .arena = arena, .pdv = &pdv, .diags = diags, .call_fn = &sqlDispatch };
+        var ev: eval.Evaluator = .{ .arena = arena, .pdv = &pdv, .diags = diags, .call_fn = &sqlDispatch, .strict_concat = true };
         for (res.rows, 0..) |row, ri| {
             kv[ri] = try arena.alloc(Value, order.len);
             if (has_expr) {
@@ -7763,7 +8468,7 @@ fn groupKey(arena: std.mem.Allocator, ev: *eval.Evaluator, ds: *Dataset, ri: usi
 fn sortByGroupKeys(arena: std.mem.Allocator, diags: *diag.Diagnostics, ds: *Dataset, q: Query, kept: []const usize) diag.Error![]usize {
     const gexprs = try resolveGroupAliases(arena, q);
     var gpdv = Pdv.init(arena); // one PDV reused across rows (PERF-sqlgroupmem)
-    var gev: eval.Evaluator = .{ .arena = arena, .pdv = &gpdv, .diags = diags, .call_fn = &sqlDispatch };
+    var gev: eval.Evaluator = .{ .arena = arena, .pdv = &gpdv, .diags = diags, .call_fn = &sqlDispatch, .strict_concat = true };
     const keys = try arena.alloc([]Value, kept.len);
     const pos = try arena.alloc(usize, kept.len);
     for (kept, 0..) |ri, i| {
@@ -8441,15 +9146,47 @@ test "unimplemented dictionary tables fail loud NAMING the table (GAP-sqladvance
     try t.expect(std.mem.indexOf(u8, g_test_last_unsup, "not supported") != null);
 }
 
-test "CREATE VIEW fails loud with a clear message (GAP-sqladvanced)" {
+test "CREATE VIEW stores the query and every read runs it again (GAP-viewsandouts)" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const a = arena.allocator();
     var diags = diag.Diagnostics.init(a);
     var lib = Library.init(a);
+    lib.diags = &diags;
+    const base = try a.create(Dataset);
+    base.* = Dataset.init(a, "t");
+    _ = try base.addColumn("x", .num);
+    try base.appendRow(&.{numV(1)});
+    try base.appendRow(&.{numV(5)});
+    try lib.put("t", base);
+    try runSql(a, &lib, &diags, "proc sql; create view v as select x, x*2 as y from t where x>1; quit;");
+    try t.expect(lib.isView("v"));
+    try t.expectEqual(@as(usize, 1), lib.find("v").?.rowCount());
+    // the table changes after the view is defined: the view shows it
+    try base.appendRow(&.{numV(7)});
+    const now = lib.find("v").?;
+    try t.expectEqual(@as(usize, 2), now.rowCount());
+    try t.expectEqual(@as(f64, 14), now.row(1)[1].num);
+    // a view over a view, and a data set cannot take a view's name
+    try runSql(a, &lib, &diags, "proc sql; create view vv as select sum(y) as s from v; quit;");
+    try t.expectEqual(@as(f64, 24), lib.find("vv").?.row(0)[0].num);
+    try t.expect(!diags.hasErrors());
+    try t.expectError(error.ExecError, lib.put("v", base));
+    // DROP VIEW removes it; a view of a missing table is defined and fails when read
+    try runSql(a, &lib, &diags, "proc sql; drop view vv; quit;");
+    try t.expect(lib.find("vv") == null);
+    var d2 = diag.Diagnostics.init(a);
+    lib.diags = &d2;
+    try runSql(a, &lib, &d2, "proc sql; create view w as select * from nothing; quit;");
+    try t.expect(!d2.hasErrors());
+    try t.expect(lib.find("w") == null);
+    try t.expect(std.mem.indexOf(u8, try d2.render(), "SQL View WORK.W could not be processed") != null);
+    // a view in another library, and DESCRIBE VIEW, stay loud
     g_test_last_unsup = "";
-    try runSql(a, &lib, &diags, "proc sql; create view v as select * from nothing; quit;");
-    try t.expectEqualStrings("PROC SQL: CREATE VIEW is not supported yet", g_test_last_unsup);
+    try runSql(a, &lib, &d2, "proc sql; create view p.v as select * from t; quit;");
+    try t.expect(std.mem.indexOf(u8, g_test_last_unsup, "other than WORK") != null);
+    try runSql(a, &lib, &d2, "proc sql; describe view v; quit;");
+    try t.expectEqualStrings("PROC SQL: DESCRIBE VIEW is not supported", g_test_last_unsup);
 }
 
 test "ALTER TABLE ADD <constraint> adds no phantom column (BUG-sqlalteraddconstraint)" {
@@ -11099,21 +11836,23 @@ test "UPDATE SET bad col / SELECT bad col fail loud; DROP TABLE/VIEW implemented
     try runSql(a, &lib, &d4, "proc sql; drop table t; quit;");
     try t.expect(lib.find("t") == null); // t is GONE
 
-    // DROP of an absent table → loud "does not exist" ERROR
+    // DROP of an absent table → "does not exist" WARNING, no error (SAS 9.4 run)
     var d5 = diag.Diagnostics.init(a);
     runSql(a, &lib, &d5, "proc sql; drop table nonesuch; quit;") catch {};
-    try t.expect(d5.hasErrors());
+    try t.expect(!d5.hasErrors());
     var named5 = false;
     for (d5.list.items) |m|
-        if (m.severity == .err and std.mem.indexOf(u8, m.message, "does not exist") != null and std.mem.indexOf(u8, m.message, "nonesuch") != null) {
+        if (m.severity == .warning and std.mem.indexOf(u8, m.message, "does not exist") != null and std.mem.indexOf(u8, m.message, "NONESUCH") != null) {
             named5 = true;
         };
     try t.expect(named5);
 
-    // DROP VIEW → loud ERROR (CREATE VIEW is unsupported, so no view can exist)
+    // DROP VIEW of a name that is no view: two WARNINGs, as for a missing table
+    // (SAS 9.4: "File WORK.V.VIEW does not exist." / "View WORK.V has not been dropped.")
     var d6 = diag.Diagnostics.init(a);
     runSql(a, &lib, &d6, "proc sql; drop view v; quit;") catch {};
-    try t.expect(d6.hasErrors());
+    try t.expect(!d6.hasErrors());
+    try t.expect(std.mem.indexOf(u8, try d6.render(), "View WORK.V has not been dropped.") != null);
 
     // valid UPDATE + SELECT + DROP-of-existing: unchanged, no ERROR
     const ok = try a.create(Dataset);
@@ -12198,4 +12937,46 @@ test "DESCRIBE TABLE writes the CREATE TABLE text to the log (GH#95)" {
     var missing = diag.Diagnostics.init(a);
     try runSql(a, &lib, &missing, "proc sql; describe table nothere; quit;");
     try t.expect(std.mem.indexOf(u8, try missing.render(), "File WORK.NOTHERE.DATA does not exist.") != null);
+}
+
+test "BUG-sqlbadqualifier: a qualifier naming no table or correlation name in scope is an ERROR" {
+    // Oracle, real SAS 9.4, one PROC SQL per case: each logs
+    //   ERROR: Unresolved reference to table/correlation name zz.
+    // (SYSERR 1012, SQLRC 8) — SELECT list, WHERE, GROUP BY, HAVING, ORDER BY,
+    // an inline view, a subquery, CREATE TABLE AS, a summary-function argument,
+    // DELETE and UPDATE WHERE. `select a.v from t` (no alias a) is the same error.
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    inline for (.{
+        "select zz.v from t",
+        "select v from t where zz.v=1",
+        "select v, count(*) from t group by zz.v",
+        "select v from t order by zz.v",
+        "select v, count(*) as n from t group by v having zz.v>0",
+        "select zz.v from (select v from t) as q",
+        "select v from t where v in (select zz.v from u)",
+        "create table x as select zz.v from t",
+        "select sum(zz.v) from t",
+        "select a.v from t",
+        "delete from t where zz.v=1",
+        "update t set w=1 where zz.v=1",
+    }) |stmt| {
+        var d = diag.Diagnostics.init(a);
+        var lib = Library.init(a);
+        inline for (.{ "t", "u" }) |nm| {
+            const ds = try a.create(Dataset);
+            ds.* = Dataset.init(a, nm);
+            _ = try ds.addColumn("v", .num);
+            _ = try ds.addColumn("w", .num);
+            try ds.appendRow(&.{ numV(1), numV(2) });
+            try lib.put(nm, ds);
+        }
+        runSql(a, &lib, &d, "proc sql; " ++ stmt ++ "; quit;") catch {};
+        var seen = false;
+        for (d.list.items) |m| {
+            if (m.severity == .err and std.mem.indexOf(u8, m.message, "Unresolved reference to table/correlation name") != null) seen = true;
+        }
+        try t.expect(seen);
+    }
 }

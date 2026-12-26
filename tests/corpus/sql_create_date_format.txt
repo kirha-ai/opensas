@@ -1,0 +1,39 @@
+                          The CONTENTS Procedure
+
+Data Set Name  q1
+Observations   0
+Variables      5
+
+              Variables in Creation Order
+
+#  Variable  Type  Len  Format     Informat  Label
+1  id        Num     8
+2  dt        Num     8  DATE.      DATE.
+3  d2        Num     8  YYMMDD10.  DATE.
+4  d3        Num     8  DATE.      DATE.     x
+5  n         Num     8             DATE9.
+                          The CONTENTS Procedure
+
+Data Set Name  t1
+Observations   1
+Variables      4
+
+              Variables in Creation Order
+
+#  Variable  Type  Len  Format  Informat  Label
+1  u         Char    3
+2  s         Char    5
+3  n         Num     8                    n
+4  d         Num     8  DATE9.
+                          The CONTENTS Procedure
+
+Data Set Name  t2
+Observations   1
+Variables      3
+
+              Variables in Creation Order
+
+#  Variable  Type  Len  Format  Informat  Label
+1  u         Char    1
+2  d         Num     8
+3  s         Char    5

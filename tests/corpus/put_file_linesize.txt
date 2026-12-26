@@ -1,0 +1,29 @@
+T
+print ls=20
+123456 123456 123456
+123456 abcdefghij
+123456
+abcdefghijklmnopqrst
+uvwxyzABCDEFGHIJKLMN
+OPQRSTUVWXYZ
+T
+print, next step
+123456 123456 123456 123456 123456 123456 123456 123456 123456
+123456 123456 123456 123456 123456 123456
+T
+print ls=100
+123456 123456 123456 123456 123456 123456 123456 123456 123456 123456 123456 123456 123456 123456
+123456 123456 123456 123456
+T
+print: none, 20, 30
+123456 123456 123456 123456
+123456 123456 123456 123456
+123456 123456 123456
+123456 123456 123456 123456
+123456 123456
+123456 123456 123456 123456
+123456 123456
+T
+print ls=300 is 256
+abcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdef
+ghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghij

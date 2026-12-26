@@ -566,7 +566,7 @@ pub fn run(cx: proc.ProcCtx, out: *Out, t: []const lex.Token) diag.Error!void {
         if (graphicsOn(cx) and st.plots)
             return gap(cx.diags, st.line, "PROC KDE: PLOTS= graphs are not implemented (STAT-KDE-009); specify PLOTS=NONE or ODS GRAPHICS OFF", .{});
         if (graphicsOn(cx) and !st.plots_none)
-            try proc.missingDefaultGraph(cx.diags, st.line, "PROC KDE: ODS Graphics plots are not implemented (STAT-KDE-009); specify PLOTS=NONE or ODS GRAPHICS OFF", .{});
+            try proc.missingDefaultGraph(cx, st.line, "PROC KDE: ODS Graphics plots are not implemented (STAT-KDE-009); specify PLOTS=NONE or ODS GRAPHICS OFF", .{});
         if (!st.bivar and st.method == null) {
             for (st.vars) |ci| if (st.opts(ci).bw == null)
                 return gap(cx.diags, st.line, "PROC KDE: the default UNIVAR bandwidth (METHOD=SJPI, Sheather-Jones plug-in) is not implemented (STAT-KDE-006); specify BW= or METHOD=SNR|OS", .{});

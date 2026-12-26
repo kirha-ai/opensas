@@ -34,6 +34,7 @@ pub const beta0: f64 = 0.6744897501960817;
 
 pub const Spec = struct {
     input: proc.ProcInput,
+    plots_none: bool = false,
     data_name: []const u8 = "",
     namelen: usize = 20,
     /// Bisquare tuning constant (WF=BISQUARE(C=), Table 107.5 default).
@@ -198,6 +199,12 @@ pub fn parse(cx: proc.ProcCtx, t: []const lex.Token) diag.Error!Spec {
             // M estimate implemented here is deterministic.
             i += 2;
             _ = try number(cx, t, &i);
+        } else if (oneOf(word, &.{ "plots", "plot" }) and proc.plotsNone(t, i) != null) {
+            // SAS 9.4 runs: PLOTS=NONE draws no graph and changes no table;
+            // with ODS Graphics off it warns.
+            s.plots_none = true;
+            if (!cx.graphsOn()) try cx.diags.warn(t[i].line, "You must enable ODS graphics before requesting plots.", .{});
+            i = proc.plotsNone(t, i).?;
         } else if (oneOf(word, &.{ "plots", "plot", "covout", "fwls", "inest", "itprint", "outest", "order" })) {
             return gap(cx, t[i].line, "option {s} is not implemented", .{word});
         } else return invalid(cx, t, i);
@@ -630,7 +637,7 @@ pub fn run(cx: proc.ProcCtx, out: *Out, t: []const lex.Token) diag.Error!void {
     try out.appendSlice(a, body.items);
     // (S154 ch. 107, Fit Plot): drawn by default when
     // the model has a single independent continuous variable.
-    if (s.regressors.len == 1 and cx.graphsOn()) try proc.missingDefaultGraph(cx.diags, 0, "PROC ROBUSTREG: the default fit plot under ODS GRAPHICS ON is not implemented; use ODS GRAPHICS OFF", .{});
+    if (s.regressors.len == 1 and !s.plots_none and cx.graphsOn()) try proc.missingDefaultGraphNamed(cx, 0, &.{"FitPlot"}, "PROC ROBUSTREG: the default fit plot under ODS GRAPHICS ON is not implemented; use PLOTS=NONE or ODS GRAPHICS OFF", .{});
 }
 
 fn render(a: A, body: *Out, cx: proc.ProcCtx, s: Spec, slice: proc.BySlice, sel: Selected, res: Result, z: f64) !void {

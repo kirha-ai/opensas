@@ -25,6 +25,12 @@ R bypos PERCENT 1 _TYPE_=PERCENT _OBS_=1 g=3 h=0 x=0 y=0
 R bypos COMPARE 2 _TYPE_=COMPARE _OBS_=2 g=3 h=1 x=2 y=20
 R bypos COMPARE 3 _TYPE_=COMPARE _OBS_=3 g=3 h=2 x=2 y=20
 NOTE(expanded L4): None of the BY variables are found in the comparison data set c1. The whole of the comparison data set will be compared with each BY group in the base data set b1.
+WARNING: The data set WORK.C1 contains a duplicate observation at observation number 3.
+NOTE: At observation 3 the current and previous ID values are:
+      x=2.
+NOTE: Further warnings for duplicate observations in this data set will not be printed.
+NOTE: The above message was for the following BY group:
+      g=1
 S byid 5248
 R byid BASE 1 _TYPE_=BASE _OBS_=1 g=1 x=1 h=1 y=10
 R byid COMPARE 1 _TYPE_=COMPARE _OBS_=1 g=1 x=1 h=1 y=10

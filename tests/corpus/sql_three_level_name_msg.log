@@ -1,0 +1,2 @@
+ERROR: PROC SQL: Syntax error at work.t.v — a column reference takes one qualifier, table.column (SAS 9.4: ERROR 22-322 and ERROR 76-322, the statement is ignored)
+NOTE: The SAS System stopped processing this step because of errors.

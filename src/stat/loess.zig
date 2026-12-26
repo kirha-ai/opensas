@@ -34,6 +34,7 @@ const eq = std.ascii.eqlIgnoreCase;
 
 pub const Spec = struct {
     input: proc.ProcInput,
+    plots_none: bool = false,
     dep: usize,
     indep: usize,
     smooth: []const f64,
@@ -75,6 +76,7 @@ pub fn parse(cx: proc.ProcCtx, t: []const lex.Token) diag.Error!Spec {
     if (!kw(t, 0, "proc") or !kw(t, 1, "loess")) return cx.diags.fail(error.ParseError, ln(t, 0), "PROC LOESS: invalid procedure header", .{});
     var i: usize = 2;
     var name: ?[]const u8 = null;
+    var plots_none = false;
     while (!at(t, i, .semicolon)) {
         if (i >= t.len or at(t, i, .eof)) return invalid(cx, t, i);
         if (kw(t, i, "data") and at(t, i + 1, .eq) and at(t, i + 2, .name)) {
@@ -98,12 +100,17 @@ pub fn parse(cx: proc.ProcCtx, t: []const lex.Token) diag.Error!Spec {
                     }
                 }
             }
+        } else if ((kw(t, i, "plots") or kw(t, i, "plot")) and proc.plotsNone(t, i) != null) {
+            // SAS 9.4 runs: PLOTS=NONE (PLOT=NONE) draws no graph and changes
+            // no table; with ODS Graphics off it says nothing.
+            plots_none = true;
+            i = proc.plotsNone(t, i).?;
         } else return gap(cx, ln(t, i), "procedure option {s} is not implemented (PLOTS= is STAT-LOESS-012)", .{t[i].text});
     }
     const raw = (if (name) |n| cx.lib.find(n) else proc.lastDataset(cx.lib)) orelse return cx.diags.fail(error.ParseError, ln(t, 0), "PROC LOESS: input data set {s} not found", .{name orelse "_LAST_"});
     const input = try proc.procInputObs(a, raw, t, cx.diags);
     const ds = input.ds;
-    var s: Spec = .{ .input = input, .dep = 0, .indep = 0, .smooth = &.{}, .line = ln(t, 0) };
+    var s: Spec = .{ .input = input, .dep = 0, .indep = 0, .smooth = &.{}, .line = ln(t, 0), .plots_none = plots_none };
     var bys: by.Statements = .{};
     var model_seen = false;
     var ids: std.ArrayList(usize) = .empty;
@@ -519,8 +526,9 @@ pub fn run(cx: proc.ProcCtx, out: *Out, t: []const lex.Token) diag.Error!void {
         }
     }
     try out.appendSlice(a, body.items);
-    // Every LOESS fit draws by default.
-    if (cx.graphsOn()) try proc.missingDefaultGraph(cx.diags, 0, "PROC LOESS: the default fit and residual plots under ODS GRAPHICS ON are not implemented; use ODS GRAPHICS OFF", .{});
+    // Every LOESS fit draws by default (SAS 9.4 ODS TRACE: three graphs for
+    // each SMOOTH= value, two more that compare several values).
+    if (!s.plots_none and cx.graphsOn()) try proc.missingDefaultGraphNamed(cx, 0, if (s.smooth.len > 1) &.{ "FitPlot", "ResidualPlot", "DiagnosticsPanel", "FitPanel", "ResidualsBySmooth" } else &.{ "FitPlot", "ResidualPlot", "DiagnosticsPanel" }, "PROC LOESS: the default fit and residual plots under ODS GRAPHICS ON are not implemented; use PLOTS=NONE or ODS GRAPHICS OFF", .{});
 }
 
 // ---------------------------------------------------------------- tests

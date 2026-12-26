@@ -1,0 +1,99 @@
+G1 group
+  g             The X          y
+  a                11         11
+  b                 2          5
+G1 group
+Obs   g    x    y   _BREAK_
+
+  1   a   11   11
+  2   b    2    5
+G2 two groups mean
+  g         h             The X          y
+  a         u                 1          4
+            v                10        3.5
+  b         u                 2          5
+G2 two groups mean
+Obs   g   h    x     y   _BREAK_
+
+  1   a   u    1   4.0
+  2   a   v   10   3.5
+  3   b   u    2   5.0
+G3 group + break after + rbreak
+  g         h             The X          y
+  a         u                 1          4
+            v                10          7
+  a                          11         11
+  b         u                 2          5
+  b                           2          5
+                             13         16
+G3 group + break after + rbreak
+                          The CONTENTS Procedure
+
+Data Set Name  o3
+Observations   6
+Variables      5
+
+              Variables in Creation Order
+
+#  Variable  Type  Len  Format  Informat  Label
+1  g         Char    8                    g
+2  h         Char    8                    h
+3  x         Num     8                    The X
+4  y         Num     8                    y
+5  _BREAK_   Char   32
+G3 group + break after + rbreak
+Obs   g   h    x    y   _BREAK_
+
+  1   a   u    1    4
+  2   a   v   10    7
+  3   a       11   11   g
+  4   b   u    2    5
+  5   b        2    5   g
+  6           13   16   _RBREAK_
+G4 order + break before + rbreak before
+  g         h             The X          y
+                             13         16
+  a                          11         11
+  a         u                 1          4
+            v                 3          6
+            v                 7          1
+  b                           2          5
+  b         u                 2          5
+G4 order + break before + rbreak before
+Obs   g   h    x    y   _BREAK_
+
+  1           13   16   _RBREAK_
+  2   a       11   11   g
+  3   a   u    1    4
+  4   a   v    3    6
+  5   a   v    7    1
+  6   b        2    5   g
+  7   b   u    2    5
+G5 detail rbreak after
+  g             The X          y
+  b                 2          5
+  a                 1          4
+  a                 3          6
+  a                 7          1
+                   13         16
+G5 detail rbreak after
+Obs   g    x    y   _BREAK_
+
+  1   b    2    5
+  2   a    1    4
+  3   a    3    6
+  4   a    7    1
+  5       13   16   _RBREAK_
+G6 group with a display column
+  g         h             The X
+  a         u                 1
+            v                 3
+            v                 7
+  b         u                 2
+G6 group with a display column
+Obs   g   h   x   _BREAK_
+
+  1   a   u   1
+  2   a   v   3
+  3   a   v   7
+  4   b   u   2

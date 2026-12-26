@@ -881,8 +881,9 @@ pub const Parser = struct {
         return .{ .infile = inf };
     }
 
-    /// `file "path" [DLM=|DELIMITER= "x"] [DSD];` — external text output for
-    /// `put`. Mirrors parseInfile's option shape; an unknown option fails loud.
+    /// `file "path" [DLM=|DELIMITER= "x"] [DSD] [LRECL=n] [LINESIZE=|LS=n];` —
+    /// external text output for `put`. Mirrors parseInfile's option shape; an
+    /// unknown option fails loud.
     fn parseFile(self: *Parser) Error!ast.Stmt {
         _ = self.p.advance(); // file
         // GAP-fileprint: unquoted PRINT/LOG fileref keywords (atKw matches a
@@ -915,6 +916,20 @@ pub const Parser = struct {
                 const v = std.fmt.parseInt(usize, n.text, 10) catch 0;
                 if (v == 0) return self.p.diags.fail(error.ParseError, n.line, "FILE LRECL= expects a positive integer", .{});
                 f.lrecl = v;
+            } else if (self.atKw("linesize") or self.atKw("ls")) {
+                // LINESIZE=/LS=n (BUG-datefnshift): the line length PUT wraps
+                // at for this destination. An integer literal only.
+                const kw = self.p.advance();
+                _ = try self.p.expect(.eq, "'=' after FILE LINESIZE");
+                const n = try self.p.expect(.number, "a length after FILE LINESIZE=");
+                // SAS 9.4 takes `ls=20.5` without a message; what length it
+                // then uses is not measured, so a non-integer stays loud.
+                f.linesize = std.fmt.parseInt(usize, n.text, 10) catch
+                    return failGap(self.p.diags, kw.line, "FILE LINESIZE={s}: only an integer is supported", .{n.text});
+                // SAS 9.4: "ERROR 7-322: 10 <= LS <= 32767." for 0, 1, 5 and 9 on
+                // the log, FILE PRINT and an external file; the step does not run.
+                if (f.linesize.? < 10 or f.linesize.? > 32767)
+                    return self.p.diags.fail(error.ParseError, n.line, "FILE LINESIZE={s}: 10 <= LS <= 32767", .{n.text});
             } else {
                 // House rule: an unrecognized FILE option must FAIL LOUD, never a
                 // silent no-op — a swallowed DLM=/DSD silently misformats the
@@ -2210,12 +2225,35 @@ pub const Parser = struct {
                         if (n > max_put_ptr)
                             return self.p.diags.fail(error.ParseError, g.line, "put: @{d} column pointer exceeds the {d} line-size ceiling", .{ n, max_put_ptr });
                         try elems.append(self.p.arena, .{ .col = n });
+                    } else if (g.tag == .colon and self.bareGroupColon()) {
+                        // GAP-putcolonlist: `(vars)(:)` is LIST output with each
+                        // variable's stored format (real SAS: `put (a x d)(:);` →
+                        // `1.5 10.00 04OCT2014`), the same as a plain `put a x d;`.
+                        _ = self.p.advance(); // ':'
+                        try elems.append(self.p.arena, .{ .fmt = .{ .named = false, .spec = null } });
+                        has_fmt = true;
                     } else if (g.tag == .eq) {
                         _ = self.p.advance(); // '=' → named output, optional following format
-                        const spec = try self.putItemFormat(g, true);
+                        const spec = if (self.p.check(.colon) and self.bareGroupColon()) blk: {
+                            _ = self.p.advance(); // `(=:)` — bare modifier, nothing to apply
+                            break :blk null;
+                        } else try self.putItemFormat(g, true);
                         try self.refuseVarying(g, spec);
                         try elems.append(self.p.arena, .{ .fmt = .{ .named = true, .spec = spec } });
                         has_fmt = true;
+                    } else if (g.tag == .string) {
+                        // BUG-putcolumnsingle: a quoted literal in the format list
+                        // is written between the values (real SAS: `put (x y z)
+                        // (= :3. ' ;');` writes `x=1  ;y=2  ;z=3`). SAS does not
+                        // treat a literal right after a bare `=` like that (the
+                        // `(y z) (= ' ;')` run starts with the literal), so fail loud.
+                        _ = self.p.advance();
+                        if (elems.items.len > 0) switch (elems.items[elems.items.len - 1]) {
+                            .fmt => |f| if (f.named and f.spec == null)
+                                return failGap(self.p.diags, g.line, "put: a literal directly after a bare '=' in a group format list is not supported", .{}),
+                            else => {},
+                        };
+                        try elems.append(self.p.arena, .{ .literal = g.text });
                     } else if (try self.putItemFormat(g, false)) |spec| {
                         try self.refuseVarying(g, spec);
                         try elems.append(self.p.arena, .{ .fmt = .{ .named = false, .spec = spec } });
@@ -2234,10 +2272,13 @@ pub const Parser = struct {
                         .rel => |n| try items.append(self.p.arena, .{ .rel = n }),
                         .col => |n| try items.append(self.p.arena, .{ .col = n }),
                         .fmt => |f| {
+                            // GAP-putcolonlist: a special list under a bare `(:)` rides
+                            // fmt=":" — the executor expands it to the members' values.
+                            const special = eqi(nm, "_all_") or eqi(nm, "_numeric_") or eqi(nm, "_character_") or eqi(nm, "_char_");
                             try items.append(self.p.arena, if (f.named)
                                 .{ .named = .{ .name = nm, .fmt = f.spec } }
                             else
-                                .{ .variable = .{ .name = nm, .fmt = f.spec } });
+                                .{ .variable = .{ .name = nm, .fmt = if (special and f.spec == null) ":" else f.spec } });
                             break;
                         },
                     }
@@ -2494,14 +2535,25 @@ pub const Parser = struct {
         const k: usize = @intFromBool(char);
         const a0 = self.tokAt(k);
         const a2 = self.tokAt(k + 2);
-        if (a0.tag != .number or self.tokAt(k + 1).tag != .minus or a2.tag != .number) return null;
+        if (a0.tag != .number) return null;
         const start = std.fmt.parseInt(usize, a0.text, 10) catch return null;
-        const end = std.fmt.parseInt(usize, a2.text, 10) catch return null;
+        // BUG-putcolumnsingle: a bare integer `start` (no `-end`, no trailing
+        // dot) is a column pointer for a ONE-column field, `start-start`
+        // (real SAS: c='abc'; `put c 5;` writes `a` in column 5, n=42 `put n 5;`
+        // writes `*` — W.D too small). It used to be read as the format `5.`.
+        // `put x 5.;` (dot token) and `put x 6.2;` (text has a dot) stay formats.
+        const single = self.tokAt(k + 1).tag != .minus and self.tokAt(k + 1).tag != .dot;
+        if (!single and (self.tokAt(k + 1).tag != .minus or a2.tag != .number)) return null;
+        const end = if (single) start else (std.fmt.parseInt(usize, a2.text, 10) catch return null);
         if (start == 0 or end < start)
             return self.p.diags.fail(error.ParseError, t.line, "put: column range {d}-{d} is invalid", .{ start, end });
         if (end > max_put_ptr)
             return self.p.diags.fail(error.ParseError, t.line, "put: column {d} exceeds the {d} line-size ceiling", .{ end, max_put_ptr });
-        self.p.pos += k + 3;
+        self.p.pos += if (single) k + 1 else k + 3;
+        // Real SAS rejects a number right after a one-column item (`put m 5 6.2;`
+        // -> ERROR: Invalid decimal specification.); never reinterpret it.
+        if (single and self.p.check(.number) and !startsWithDot(self.p.peek().text))
+            return self.p.diags.fail(error.ParseError, t.line, "Invalid decimal specification.", .{});
         const w = end - start + 1;
         var dec: ?[]const u8 = null;
         if (self.p.check(.number) and startsWithDot(self.p.peek().text)) {
@@ -2533,6 +2585,13 @@ pub const Parser = struct {
     fn refuseVarying(self: *Parser, t: Token, fmt: ?[]const u8) Error!void {
         if (isVaryingSpec(fmt))
             return failGap(self.p.diags, t.line, "put: $VARYINGw. is supported only after a variable name", .{});
+    }
+
+    /// A `:` inside a PUT group format list that carries no format: the next
+    /// token closes the list or starts another element.
+    fn bareGroupColon(self: *Parser) bool {
+        const nx = self.peekNext().tag;
+        return nx == .rparen or nx == .plus or nx == .at or nx == .string or nx == .eq;
     }
 
     /// The optional `<:> format.` after a PUT variable. Named output (`x=`)
@@ -2809,6 +2868,12 @@ pub const Parser = struct {
                 } else if (optvar.len > 0 and
                     (std.ascii.eqlIgnoreCase(base, "end") or std.ascii.eqlIgnoreCase(base, "point")))
                 {
+                    // GAP-pointnobsmore: POINT= belongs to SET and MODIFY. SAS 9.4
+                    // stops `merge x y point=p;` and `update x y point=p;` with
+                    // ERROR 22-322 (it reads `point` as a data set name); opensas
+                    // used to warn "MERGE skipped" and run the step.
+                    if (std.ascii.eqlIgnoreCase(base, "point") and (std.mem.eql(u8, kw, "update") or std.mem.eql(u8, kw, "merge")))
+                        return self.p.diags.fail(error.ParseError, self.p.peek().line, kw ++ " option POINT= is not valid", .{});
                     // Pass end=/point= to exec as a NUL-sentinel entry in the name list
                     // (BUG-setend / BUG-setpoint) — exec pulls these out before resolving
                     // datasets. Keeps the `.set` AST a plain name list (ast.zig untouched).
@@ -5428,7 +5493,7 @@ test "where parses to its own pre-read node; select to an if/else chain" {
     const q = try prog(a, &diags, "where s ? \"err\";");
     try testing.expect(q[0] == .where_);
     try testing.expect(q[0].where_.binary.op == .gt);
-    try testing.expectEqualStrings("index", q[0].where_.binary.lhs.call.name);
+    try testing.expectEqualStrings("__contains", q[0].where_.binary.lhs.call.name);
 
     // select (g) with two whens + otherwise → nested if/else, selector = value
     const p = try prog(a, &diags, "select (g); when (1) a = 1; when (2) a = 2; otherwise a = 9; end;");

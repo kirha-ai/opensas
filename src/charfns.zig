@@ -134,7 +134,14 @@ pub fn dispatch(ev: *eval.Evaluator, name: []const u8, args: []const Value) eval
         const s = try toStr(ev, args[0]);
         const target = try toStr(ev, args[1]);
         const repl = try toStr(ev, args[2]);
-        if (target.len == 0) return .{ .str = try ev.arena.dupe(u8, s) };
+        if (target.len == 0) {
+            // BUG-searchblanks: a ZERO-length target (TRIMN("")) is an invalid
+            // argument: NOTE, _ERROR_=1, blank result (real SAS 9.4; a literal
+            // "" is one blank and replaces blanks instead).
+            note(ev, "Invalid argument to function TRANSTRN('{s}','','{s}').", .{ s, repl });
+            ev.setError() catch {};
+            return .{ .str = "" };
+        }
         return .{ .str = try std.mem.replaceOwned(u8, ev.arena, s, target, repl) };
     }
     if (eqi(name, "complev")) { // Levenshtein edit distance (trailing blanks ignored)
@@ -255,7 +262,7 @@ pub fn dispatch(ev: *eval.Evaluator, name: []const u8, args: []const Value) eval
     }
 
     // ── cryptographic message digests (std.crypto). MD5/SHA256 return the RAW
-    // binary digest; the *HEX / HASHING family return a lowercase-hex string.
+    // binary digest; the *HEX / HASHING family return an UPPERCASE hex string.
     if (eqi(name, "md5")) {
         if (args.len != 1) return badArity(ev, name, "1", args.len);
         var d: [16]u8 = undefined;
@@ -268,11 +275,12 @@ pub fn dispatch(ev: *eval.Evaluator, name: []const u8, args: []const Value) eval
         std.crypto.hash.sha2.Sha256.hash(try toStr(ev, args[0]), &d, .{});
         return .{ .str = try ev.arena.dupe(u8, &d) };
     }
-    if (eqi(name, "sha256hex")) { // hex SHA256 digest; optional flag arg accepted (ignored)
+    if (eqi(name, "sha256hex")) { // hex SHA256 digest, UPPERCASE as SAS 9.4 writes it (BUG-sha256hexcase)
         if (args.len < 1 or args.len > 2) return badArity(ev, name, "1 or 2", args.len);
         var d: [32]u8 = undefined;
-        std.crypto.hash.sha2.Sha256.hash(try toStr(ev, args[0]), &d, .{});
-        return .{ .str = try hexEncode(ev, &d) };
+        const msg = (try hexMessage(ev, try toStr(ev, args[0]), if (args.len > 1) args[1] else null)) orelse return domErrChar(ev, name);
+        std.crypto.hash.sha2.Sha256.hash(msg, &d, .{});
+        return .{ .str = try hexEncodeUpper(ev, &d) };
     }
     if (eqi(name, "sha256hmachex")) { // HMAC-SHA256(key,msg) as hex
         if (args.len != 2) return badArity(ev, name, "2", args.len);
@@ -280,7 +288,7 @@ pub fn dispatch(ev: *eval.Evaluator, name: []const u8, args: []const Value) eval
         const msg = try toStr(ev, args[1]);
         var d: [32]u8 = undefined;
         std.crypto.auth.hmac.sha2.HmacSha256.create(&d, msg, key);
-        return .{ .str = try hexEncode(ev, &d) };
+        return .{ .str = try hexEncodeUpper(ev, &d) }; // SAS 9.4: uppercase
     }
     if (eqi(name, "hashing")) { // HASHING(method, message [,flag]) → hex digest
         if (args.len < 2 or args.len > 3) return badArity(ev, name, "2 or 3", args.len);
@@ -291,7 +299,8 @@ pub fn dispatch(ev: *eval.Evaluator, name: []const u8, args: []const Value) eval
         // mode verbatim — "If method is invalid, the returned digest is blank,
         // and a note, warning, or error message is issued stating that the
         // argument is invalid." — so this is doc-mandated, not house consistency.
-        const n = hashDigest(method, try toStr(ev, args[1]), &buf) orelse return domErrChar(ev, name);
+        const hmsg = (try hexMessage(ev, try toStr(ev, args[1]), if (args.len > 2) args[2] else null)) orelse return domErrChar(ev, name);
+        const n = hashDigest(method, hmsg, &buf) orelse return domErrChar(ev, name);
         return .{ .str = try hexEncodeUpper(ev, buf[0..n]) }; // SAS HASHING → UPPERCASE hex (doc p.975)
     }
     if (eqi(name, "hashing_hmac")) { // HASHING_HMAC(method, key, message [,flag]) → hex
@@ -302,7 +311,8 @@ pub fn dispatch(ev: *eval.Evaluator, name: []const u8, args: []const Value) eval
         // BUG-charfnsmissingtype: unknown method → blank CHARACTER, never `.`
         // BUG-charfnsnodomerr: loud, on p.979's own sentence — identical wording
         // to HASHING's ("a note, warning, or error message is issued").
-        const n = hmacDigest(method, key, try toStr(ev, args[2]), &buf) orelse return domErrChar(ev, name);
+        const hmsg = (try hexMessage(ev, try toStr(ev, args[2]), if (args.len > 3) args[3] else null)) orelse return domErrChar(ev, name);
+        const n = hmacDigest(method, key, hmsg, &buf) orelse return domErrChar(ev, name);
         return .{ .str = try hexEncodeUpper(ev, buf[0..n]) }; // SAS → UPPERCASE hex, matches HASHING_TERM
     }
     // ── character classification: position of first char in/not-in a class
@@ -486,6 +496,17 @@ pub fn dispatch(ev: *eval.Evaluator, name: []const u8, args: []const Value) eval
     if (eqi(name, "substr")) return try substr(ev, name, args);
     if (eqi(name, "ksubstr") or eqi(name, "ksubstrb")) return try fns.ksubstr(ev, name, args);
     if (eqi(name, "index")) {
+        // BUG-searchblanks: verbatim, like FIND — `index("cat","t ")` is 0; a
+        // variable operand arrives padded to its declared width (eval.zig
+        // paddedSearchArg), so `index(s,"t ")` on $6 'cat' is 3, as in SAS.
+        if (args.len != 2) return badArity(ev, name, "2", args.len);
+        const s = try toStr(ev, args[0]);
+        const sub = try toStr(ev, args[1]);
+        if (sub.len == 0) return numVal(0);
+        const p = std.mem.indexOf(u8, s, sub);
+        return numVal(@floatFromInt(if (p) |i| i + 1 else 0));
+    }
+    if (eqi(name, "__contains")) {
         if (args.len != 2) return badArity(ev, name, "2", args.len);
         // A blank-only excerpt is searched verbatim: the blanks are the thing
         // looked for, so neither operand is trimmed (`index("ab cd", " ")` = 3).
@@ -600,17 +621,24 @@ pub fn dispatch(ev: *eval.Evaluator, name: []const u8, args: []const Value) eval
     }
     if (eqi(name, "dequote")) {
         if (args.len != 1) return badArity(ev, name, "1", args.len);
-        const s = std.mem.trim(u8, try toStr(ev, args[0]), " ");
-        if (s.len >= 2 and (s[0] == '"' or s[0] == '\'') and s[s.len - 1] == s[0]) {
+        // GAP-pdvpadrest (SAS 9.4): only a value that STARTS with a quotation mark
+        // is dequoted, up to the matching mark, and what follows is dropped
+        // (dequote('"ab" cd') is `ab`); any other value comes back whole, blanks
+        // included (lengthc(dequote(w)) is 10 for a $10 w, dequote(' "ab"') keeps
+        // its quotes).
+        const s = try toStr(ev, args[0]);
+        if (s.len >= 2 and (s[0] == '"' or s[0] == '\'')) {
             const qc = s[0];
-            const inner = s[1 .. s.len - 1];
             var out: std.ArrayList(u8) = .empty;
-            var i: usize = 0;
-            while (i < inner.len) : (i += 1) {
-                try out.append(ev.arena, inner[i]);
-                if (inner[i] == qc and i + 1 < inner.len and inner[i + 1] == qc) i += 1; // collapse doubled
+            var i: usize = 1;
+            while (i < s.len) : (i += 1) {
+                if (s[i] == qc) {
+                    if (i + 1 < s.len and s[i + 1] == qc) {
+                        i += 1; // a doubled mark is one
+                    } else return .{ .str = out.items };
+                }
+                try out.append(ev.arena, s[i]);
             }
-            return .{ .str = out.items };
         }
         return .{ .str = s };
     }
@@ -748,11 +776,10 @@ pub fn dispatch(ev: *eval.Evaluator, name: []const u8, args: []const Value) eval
             for (mods) |m| switch (std.ascii.toLower(m)) {
                 'i' => ci = true,
                 't' => trim = true,
-                'o', ' ' => {}, // o: process-once hint, no effect here; blanks ignored
-                else => {
-                    ev.diags.report(.err, 0, "{s}() modifier '{c}' is not supported yet", .{ name, m }) catch {};
-                    return Value.missing;
-                },
+                // o: SAS 9.4 takes it without a warning and still reads both
+                // arguments at every call (COUNT has no list to keep); blanks ignored
+                'o', ' ' => {},
+                else => fns.warnBadModifier(ev, name, m), // SAS 9.4: WARNING, ignored
             };
         }
         if (trim) {
@@ -796,12 +823,11 @@ pub fn dispatch(ev: *eval.Evaluator, name: []const u8, args: []const Value) eval
                 } else switch (std.ascii.toLower(m)) {
                     'i' => ci = true,
                     't' => trim = true,
-                    'v', 'k' => invert = true, // count chars NOT in the set (SAS uses k, like FINDC)
-                    'o', ' ' => {}, // o: process-once hint, no effect here; blanks ignored
-                    else => { // NOTE-findcunknownmod: fail loud like SCAN/COUNTW/FINDW (D-002)
-                        ev.diags.report(.err, 0, "{s}() modifier '{c}' is not supported yet", .{ name, m }) catch {};
-                        return Value.missing;
-                    },
+                    // v counts chars NOT in the set. K is FINDC's letter: COUNTC
+                    // warns about it and ignores it (SAS 9.4).
+                    'v' => invert = true,
+                    'o', ' ' => {}, // o: kept from the first call (eval.zig freezeOnce); blanks ignored
+                    else => fns.warnBadModifier(ev, name, m), // SAS 9.4: WARNING, ignored
                 }
             }
         }
@@ -882,12 +908,9 @@ pub fn dispatch(ev: *eval.Evaluator, name: []const u8, args: []const Value) eval
                     'i' => ci = true,
                     't' => trim = true,
                     'b' => backward = true,
-                    'k' => complement = true, // find a char NOT in the set (BUG-findckmod)
-                    'o', ' ' => {}, // o: process-once hint, no effect here; blanks ignored
-                    else => { // NOTE-findcunknownmod: fail loud like SCAN/COUNTW/FINDW (D-002)
-                        ev.diags.report(.err, 0, "{s}() modifier '{c}' is not supported yet", .{ name, m }) catch {};
-                        return Value.missing;
-                    },
+                    'k', 'v' => complement = true, // find a char NOT in the set (BUG-findckmod); V is the same
+                    'o', ' ' => {}, // o: kept from the first call (eval.zig freezeOnce); blanks ignored
+                    else => fns.warnBadModifier(ev, name, m), // SAS 9.4: WARNING, ignored
                 }
             },
         };
@@ -952,13 +975,17 @@ pub fn dispatch(ev: *eval.Evaluator, name: []const u8, args: []const Value) eval
         var list: []const u8 = word_delims;
         var mods: []const u8 = "";
         var start: usize = 0; // 0-based offset of the search window
+        var neg_start = false; // a negative startpos reads backward
         var nstr: usize = 0;
+        var pos_raw: usize = 0; // |startpos| when one was given
         for (args[2..]) |arg| switch (arg) {
             .num => |x| {
-                if (!isMiss(x)) {
-                    const p = toInt(x) orelse return numVal(0); // huge → beyond the string
-                    start = if (p <= 1) 0 else @min(@as(usize, @intCast(p - 1)), s.len);
-                }
+                // SAS 9.4: a missing startpos gives a missing result.
+                if (isMiss(x)) return Value.missing;
+                const p = toInt(x) orelse return numVal(0); // huge → beyond the string
+                neg_start = p < 0;
+                pos_raw = @intCast(@abs(p));
+                start = if (p <= 1) 0 else @min(@as(usize, @intCast(p - 1)), s.len);
             },
             .str => |v| {
                 nstr += 1;
@@ -970,33 +997,117 @@ pub fn dispatch(ev: *eval.Evaluator, name: []const u8, args: []const Value) eval
             s = std.mem.trimEnd(u8, s, " ");
             w = std.mem.trimEnd(u8, w, " ");
         }
-        if (w.len == 0 or start >= s.len) return numVal(0);
-        // A blank-only word is no token: it is found where it stands with a
-        // delimiter (or the string's edge) on each side. Under `e` it has no
-        // word number.
-        if (std.mem.trimEnd(u8, w, " ").len == 0) {
-            if (spec.word_number) return numVal(0);
-            var p = start;
-            while (p + w.len <= s.len) : (p += 1) {
-                const before = p == 0 or spec.set[s[p - 1]];
-                const after = p + w.len == s.len or spec.set[s[p + w.len]];
-                if (before and after and std.mem.eql(u8, s[p .. p + w.len], w)) return numVal(@floatFromInt(p + 1));
+        // r: the leading and trailing DELIMITERS of the word argument are dropped
+        // (SAS 9.4: findw('a,bb,c', ',bb,', ',', 'r') is 3; blanks only when blank
+        // is a delimiter).
+        if (spec.strip) {
+            var lo: usize = 0;
+            var hi: usize = w.len;
+            while (lo < hi and spec.set[w[lo]]) lo += 1;
+            while (hi > lo and spec.set[w[hi - 1]]) hi -= 1;
+            w = w[lo..hi];
+        }
+        // A word with nothing left (r or t took it all) is the zero-length word
+        // that m makes of consecutive or edge delimiters, and no word otherwise
+        // (SAS 9.4: findw('a,,b',',',',','mr') is 3, findw('a,b,',',',',','mr') 5).
+        if (w.len == 0 and !spec.keep_empty) return numVal(0);
+        // b, or a negative startpos, reads backward: a word must END at or before
+        // |startpos| (default, and startpos 0: the end). With b, a positive
+        // startpos beyond the string finds nothing; a negative one beyond it
+        // starts at the end (SAS 9.4).
+        const backward = spec.backward or neg_start;
+        var limit: usize = s.len; // backward: the window is s[0..limit]
+        if (backward and pos_raw != 0) {
+            if (!neg_start and pos_raw > s.len) return numVal(0);
+            limit = @min(pos_raw, s.len);
+        }
+        if (!backward and start >= s.len) return numVal(0);
+        // Is s[i] a delimiter? Under q the quote state runs through the window in
+        // the search direction (wordTokens); outside the window it is plain set
+        // membership. A word is bounded by a delimiter or an edge of the STRING,
+        // never by the window: findw('abc def','bc',' ',2) is 0.
+        const cut = try ev.arena.alloc(bool, s.len);
+        for (s, 0..) |ch, i| cut[i] = spec.set[ch];
+        if (spec.quotes) {
+            var lo = if (backward) 0 else start;
+            var hi = if (backward) limit else s.len;
+            // A word cut by the start position is passed over before quotes are
+            // read (SAS 9.4: in `x "a b" a b` a search from 7, the closing quote,
+            // still finds the last `b` at 11).
+            if (!backward and lo > 0 and !spec.set[s[lo - 1]]) {
+                while (lo < hi and !spec.set[s[lo]]) lo += 1;
+            }
+            if (backward and hi < s.len and !spec.set[s[hi]]) {
+                while (hi > lo and !spec.set[s[hi - 1]]) hi -= 1;
+            }
+            var open: u8 = 0;
+            for (0..hi - lo) |n| {
+                const i = if (backward) hi - 1 - n else lo + n;
+                const ch = s[i];
+                if (ch == '"' or ch == '\'') {
+                    if (open == 0) open = ch else if (open == ch) open = 0;
+                    cut[i] = false;
+                } else if (open != 0) cut[i] = false;
+            }
+        }
+        const Ctx = struct {
+            s: []const u8,
+            w: []const u8,
+            cut: []const bool,
+            ci: bool,
+            /// `w` stands at offset `p`, with a delimiter or a string edge on each side.
+            fn at(c: @This(), p: usize) bool {
+                if (p + c.w.len > c.s.len) return false;
+                const seg = c.s[p .. p + c.w.len];
+                if (!(if (c.ci) std.ascii.eqlIgnoreCase(seg, c.w) else std.mem.eql(u8, seg, c.w))) return false;
+                return (p == 0 or c.cut[p - 1]) and (p + c.w.len == c.s.len or c.cut[p + c.w.len]);
+            }
+        };
+        const ctx: Ctx = .{ .s = s, .w = w, .cut = cut, .ci = spec.ci };
+        if (!spec.word_number) {
+            // The position: the word may hold delimiters or be blank (FINDW's
+            // definition of a word, unlike SCAN's), it only has to be bounded.
+            if (backward) {
+                if (w.len > limit) return numVal(0);
+                var p = limit - w.len + 1;
+                while (p > 0) : (p -= 1) if (ctx.at(p - 1)) return numVal(@floatFromInt(p));
+            } else {
+                var p = start;
+                while (p + w.len <= s.len) : (p += 1) if (ctx.at(p)) return numVal(@floatFromInt(p + 1));
             }
             return numVal(0);
         }
-        // ponytail: `e` word numbers are relative to the search window.
-        const win = s[start..];
-        var i: usize = 0;
-        var wnum: usize = 0;
-        while (i < win.len) {
-            while (i < win.len and spec.set[win[i]]) i += 1;
-            const ws = i;
-            while (i < win.len and !spec.set[win[i]]) i += 1;
-            if (i == ws) break;
-            wnum += 1;
-            const tok = win[ws..i];
-            const hit = if (spec.ci) std.ascii.eqlIgnoreCase(tok, w) else std.mem.eql(u8, tok, w);
-            if (hit) return numVal(@floatFromInt(if (spec.word_number) wnum else start + ws + 1));
+        // e: the number of complete words scanned up to the one found. Words are
+        // SCAN's (no delimiter inside; under m every delimiter bounds a field); a
+        // word cut by the window edge is neither counted nor a candidate. The
+        // searched word is tried where a scanned word starts (backward: where one
+        // ends), so a word of delimiters only has no number.
+        const lo: usize = if (backward) 0 else start;
+        const hi: usize = if (backward) limit else s.len;
+        var bounds: std.ArrayList([2]usize) = .empty; // [start, end) of each word
+        if (spec.keep_empty) {
+            var a = lo;
+            for (lo..hi) |i| if (cut[i]) {
+                try bounds.append(ev.arena, .{ a, i });
+                a = i + 1;
+            };
+            try bounds.append(ev.arena, .{ a, hi });
+        } else {
+            var i = lo;
+            while (i < hi) {
+                while (i < hi and cut[i]) i += 1;
+                const a = i;
+                while (i < hi and !cut[i]) i += 1;
+                if (i > a) try bounds.append(ev.arena, .{ a, i });
+            }
+        }
+        var words = bounds.items;
+        if (words.len > 0 and !backward and lo > 0 and !cut[lo - 1] and words[0][0] == lo) words = words[1..];
+        if (words.len > 0 and backward and hi < s.len and !cut[hi] and words[words.len - 1][1] == hi) words = words[0 .. words.len - 1];
+        for (0..words.len) |k| {
+            const b = words[if (backward) words.len - 1 - k else k];
+            const p = if (backward) (if (b[1] >= w.len) b[1] - w.len else continue) else b[0];
+            if (ctx.at(p)) return numVal(@floatFromInt(k + 1));
         }
         return numVal(0);
     }
@@ -1239,6 +1350,25 @@ fn constant1(e: *eval.Evaluator, cn: []const u8) !Value {
     return (try dispatch(e, "constant", &.{.{ .str = cn }})) orelse error.NotMine;
 }
 
+/// The message of SHA256HEX / HASHING under its flag argument. A nonzero flag
+/// (SAS 9.4, measured for 1 and 2: hashing('SHA256','abcd',1) is the digest of
+/// the two bytes AB CD) says the message is hexadecimal text; trailing blanks are not part of it.
+/// Null: not hexadecimal, which SAS cannot hash either.
+fn hexMessage(ev: *eval.Evaluator, msg: []const u8, flag: ?Value) eval.Error!?[]const u8 {
+    const f = flag orelse return msg;
+    const fv = toNum(f);
+    if (isMiss(fv) or fv == 0) return msg;
+    const text = std.mem.trimEnd(u8, msg, " ");
+    if (text.len % 2 != 0) return null;
+    const out = try ev.arena.alloc(u8, text.len / 2);
+    for (out, 0..) |*o, k| {
+        const hi = std.fmt.charToDigit(text[2 * k], 16) catch return null;
+        const lo = std.fmt.charToDigit(text[2 * k + 1], 16) catch return null;
+        o.* = hi * 16 + lo;
+    }
+    return out;
+}
+
 test "GAP-constmissing: CONSTANT's documented names + EXACTINT nbytes (doc p.555-559)" {
     var h = Harness{ .arena = std.heap.ArenaAllocator.init(std.testing.allocator) };
     defer h.deinit();
@@ -1356,16 +1486,16 @@ test "NOTE-findcunknownmod: COUNT/COUNTC/FINDC fail loud on an unknown modifier 
         }
     }.f;
 
-    // unknown letters were silently ignored (else => {}) — the requested
-    // character class never applied. Now: .err naming the letter + missing,
-    // the wordSpec policy (D-002).
-    try t.expect((try dispatch(&e, "count", &.{ sv("aAaA"), sv("a"), sv("q") })).?.isMissing());
-    try t.expect((try dispatch(&e, "countc", &.{ sv("abc123"), sv(""), sv("z") })).?.isMissing());
-    try t.expect((try dispatch(&e, "findc", &.{ sv("abc"), sv("b"), sv("q") })).?.isMissing());
+    // SAS 9.4: an invalid modifier letter is a WARNING and is ignored, the call
+    // still returns its value (count('abcabc','b','z') is 2).
+    try t.expectEqual(@as(f64, 2), (try dispatch(&e, "count", &.{ sv("aAaA"), sv("a"), sv("q") })).?.num);
+    try t.expectEqual(@as(f64, 0), (try dispatch(&e, "countc", &.{ sv("abc123"), sv(""), sv("z") })).?.num);
+    try t.expectEqual(@as(f64, 2), (try dispatch(&e, "findc", &.{ sv("abc"), sv("b"), sv("q") })).?.num);
     try t.expectEqual(@as(usize, 3), h.diags.count());
-    try t.expect(std.mem.indexOf(u8, h.diags.list.items[0].message, "count() modifier 'q' is not supported yet") != null);
-    try t.expect(std.mem.indexOf(u8, h.diags.list.items[1].message, "countc() modifier 'z' is not supported yet") != null);
-    try t.expect(std.mem.indexOf(u8, h.diags.list.items[2].message, "findc() modifier 'q' is not supported yet") != null);
+    try t.expect(std.mem.indexOf(u8, h.diags.list.items[0].message, "the COUNT function or routine, the modifier \"Q\" not valid") != null);
+    try t.expect(std.mem.indexOf(u8, h.diags.list.items[1].message, "the COUNTC function or routine, the modifier \"Z\" not valid") != null);
+    try t.expect(std.mem.indexOf(u8, h.diags.list.items[2].message, "the FINDC function or routine, the modifier \"Q\" not valid") != null);
+    try t.expect(!h.diags.hasErrors());
 
     // the honored letters (+ 'o' no-op) keep working, no new diags.
     try t.expectEqual(@as(f64, 4), (try dispatch(&e, "count", &.{ sv("aAaA"), sv("a"), sv("io") })).?.num);

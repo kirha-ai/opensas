@@ -600,7 +600,7 @@ fn queuePlot(cx: proc.ProcCtx, s: Spec, input: Input, values: []const f64, kind:
         else => {
             const message = "PROC NPAR1WAY: graph unavailable ({s})";
             if (s.plots_only or s.plot_requests[@intFromEnum(kind)]) return proc.failGap(cx.diags, 0, message, .{@errorName(err)});
-            return proc.missingDefaultGraph(cx.diags, 0, message, .{@errorName(err)});
+            return proc.missingDefaultGraph(cx, 0, message, .{@errorName(err)});
         },
     };
     var object = try graph_kinds.object(cx.arena, kind, s.by_number, variable);

@@ -6,7 +6,7 @@
    missing is a BLANK CHARACTER, not the numeric `.` this golden used to show
    (BUG-scanmissingtype). The vtype line below pins the type, so the assertion
    is STRONGER than the `bad=.` it replaces, not weaker.
-   expect-rc: 1 */
+   (GAP-scanmore: the bad letter is now a warning, rc 0 — see below.) */
 data _null_;
   kn = compress('a b!c@d',,'kn');
   kl = compress('AbCdEf',,'kl');
@@ -21,8 +21,8 @@ data _null_;
       / "rp=" rp / "rs=" rs / "rd=" rd;
 run;
 
-/* unknown modifier letter errors loudly (stderr ERROR, non-zero exit) and
-   yields missing — never silently ignored (D-002). */
+/* an invalid modifier letter is a WARNING and is ignored (SAS 9.4: "In a call to the
+   COMPRESS function or routine, the modifier \"Z\" not valid."); the call still runs. */
 data _null_;
   bad = compress('abc',,'kz');
   badt = vtype(bad);

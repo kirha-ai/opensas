@@ -1339,8 +1339,13 @@ test "GAP-graphodsoutput SurvivalPlot= Stratum length and fail-loud shapes" {
         try expectEqual(@as(f64, 6), ds.rows.items[0][ds.indexOf("AtRisk").?].num);
     }
     // Shapes without a SAS run stop the step instead of creating a data set.
+    // Noninteger weights have a SAS run now (GAP-lifetestmore).
+    {
+        const r = try plotData(&fx, "proc lifetest data=pl noprint; time t*c(1); strata s3; weight w;");
+        try expectEqual(@as(u8, 0), r.rc);
+        try expect(r.ds != null);
+    }
     for ([_][]const u8{
-        "proc lifetest data=pl noprint; time t*c(1); strata s3; weight w;",
         "proc lifetest data=pl noprint; time t*c(1); strata s3 h;",
     }) |source| {
         const r = try plotData(&fx, source);
@@ -1350,17 +1355,17 @@ test "GAP-graphodsoutput SurvivalPlot= Stratum length and fail-loud shapes" {
     }
 }
 
-/// Two strata under a 120-long character variable and a 13-character name.
+/// Two strata under a 120-long character variable and a 13-character name with an underscore (SAS splits it over header lines; GAP-lifetestwide).
 fn wideStrata(a: A) !*Dataset {
     const ds = try a.create(Dataset);
     ds.* = Dataset.init(a, "wide");
     _ = try ds.addColumn("t", .num);
     _ = try ds.addColumn("c", .num);
     _ = try ds.addColumn("w120", .char);
-    _ = try ds.addColumn("treatmentarms", .char);
+    _ = try ds.addColumn("treatment_arms", .char);
     _ = try ds.addColumn("c3", .char);
     ds.setLen("w120", 120);
-    ds.setLen("treatmentarms", 3);
+    ds.setLen("treatment_arms", 3);
     ds.setLen("c3", 3);
     const rows = [_]struct { f64, f64, []const u8 }{ .{ 1, 1, "a" }, .{ 2, 0, "a" }, .{ 3, 1, "a" }, .{ 2, 1, "b" }, .{ 4, 1, "b" }, .{ 5, 0, "b" } };
     for (rows) |r| try ds.appendRow(&.{ .{ .num = r[0] }, .{ .num = r[1] }, .{ .str = r[2] }, .{ .str = r[2] }, .{ .str = r[2] } });
@@ -1379,7 +1384,7 @@ test "BUG-lifetestlisting character STRATA widths follow the length and wide lay
     // have no verified layout.
     for ([_][]const u8{
         "proc lifetest data=wide notable; time t*c(0); strata w120;",
-        "proc lifetest data=wide notable; time t*c(0); strata treatmentarms;",
+        "proc lifetest data=wide notable; time t*c(0); strata treatment_arms;",
     }) |source| {
         const r = try fx.outcome(source);
         try expectEqual(@as(u8, 2), r.rc);

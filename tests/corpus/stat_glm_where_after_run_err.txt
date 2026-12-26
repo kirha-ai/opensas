@@ -1,0 +1,4 @@
+# corpus assertions
+row Number of Observations Used 20
+stderr-count 1 ERROR
+stderr-count 1 The procedure has disabled changes to the WHERE clause that is currently in effect.

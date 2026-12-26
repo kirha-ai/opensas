@@ -31,6 +31,12 @@ Variables      2
 #  Variable  Type  Len  Format  Informat  Label
 1  id        Num     8
 2  x         Num     8  AGREL.
+
+  Sort Information
+
+Sortedby       id
+Validated      YES
+Character Set  ASCII
                           The CONTENTS Procedure
 
 Data Set Name  d
@@ -42,3 +48,9 @@ Variables      2
 #  Variable  Type  Len  Format  Informat  Label
 1  id        Num     8
 2  x         Num     8  AGREL.
+
+  Sort Information
+
+Sortedby       id
+Validated      YES
+Character Set  ASCII

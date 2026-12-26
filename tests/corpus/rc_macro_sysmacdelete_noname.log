@@ -1,0 +1,6 @@
+ERROR: Open code statement recursion detected.
+ERROR: Open code statement recursion detected.
+WARNING: Extraneous argument text on %SYSMACDELETE call ignored:  DATA _NULL_
+ERROR: Invalid macro name ;.  It should be a valid SAS identifier no longer than 32 characters.
+WARNING: Attempt to delete macro definition for ; failed.  Macro definition not found.
+ERROR(expanded L9): Statement is not valid or it is used out of proper order: put (open code)
