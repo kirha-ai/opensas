@@ -4199,23 +4199,51 @@ pub fn runTranspose(cx: ProcCtx, toks: []const Token) diag.Error!void {
     }
 
     // value-column names: ID values (appearance order), else prefix+1..maxgroup.
-    // name_index maps the case-folded output-column name → its position, built ONCE
-    // so dedup here + the fill-loop lookup below are O(1), not a linear scan of the
-    // accumulated names per row (PERF-transposewide; mirrors exec.zig's folded sets).
+    // Keep every observation for BY and COPY. A missing ID has no value
+    // column, even when the whole group is missing (BUG-transposemissingid).
     var val_names: std.ArrayList([]const u8) = .empty;
-    var val_labels: std.ArrayList([]const u8) = .empty; // IDLABEL text per ID column, parallel to val_names (empty without IDLABEL)
-    var name_index: std.StringHashMapUnmanaged(usize) = .empty;
+    var val_labels: std.ArrayList([]const u8) = .empty;
+    const id_cols = try arena.alloc(?usize, if (has_id) rows.len else 0);
     if (has_id) {
-        // ID columns name every transposed output column — a bad index would
-        // mislabel the whole transpose, silently (TASTE-asserts).
         for (idIdx.items) |ii| assert(ii < ds.columns.items.len);
-        for (rows) |r| {
-            const txt = try transIdName(arena, prefix, prefix_set, suffix, delimiter, ds.columns.items, r, idIdx.items);
-            const key = try std.ascii.allocLowerString(arena, txt);
-            if (name_index.contains(key)) continue;
-            try name_index.put(arena, key, val_names.items.len);
-            try val_names.append(arena, txt);
-            if (idlabel_idx) |ilx| try val_labels.append(arena, try cellText(arena, r[ilx]));
+        // A column is shared across BY groups. Only a repeat in the
+        // same group overwrites a value, once per ID, regardless of VAR count.
+        const IdColumn = struct { col: usize, group_start: usize };
+        var name_index: std.StringHashMapUnmanaged(IdColumn) = .empty;
+        var omitted: usize = 0;
+        for (groups.items) |g| {
+            next_row: for (g[0]..g[1]) |irow| {
+                const r = rows[irow];
+                for (idIdx.items) |ii| if (isFreqMissing(r[ii])) {
+                    id_cols[irow] = null;
+                    omitted += 1;
+                    continue :next_row;
+                };
+                const txt = try transIdName(arena, prefix, prefix_set, suffix, delimiter, ds.columns.items, r, idIdx.items);
+                const entry = try name_index.getOrPut(arena, try std.ascii.allocLowerString(arena, txt));
+                if (!entry.found_existing) {
+                    entry.value_ptr.* = .{ .col = val_names.items.len, .group_start = g[0] };
+                    try val_names.append(arena, txt);
+                    if (idlabel_idx) |ilx| try val_labels.append(arena, try cellText(arena, r[ilx]));
+                } else if (entry.value_ptr.group_start == g[0]) {
+                    if (!let_last)
+                        return diags.fail(error.ParseError, 0, "PROC TRANSPOSE: The ID value \"{s}\" occurs twice in the same BY group.", .{txt});
+                    // LET keeps the last value in the fill loop, with a warning.
+                    const scope = if (byIdx.items.len == 0) "input data set" else "same BY group";
+                    try diags.warnStatus(0, "The ID value \"{s}\" occurs twice in the {s}.", .{ txt, scope });
+                } else {
+                    entry.value_ptr.group_start = g[0];
+                }
+                id_cols[irow] = entry.value_ptr.col;
+            }
+        }
+        if (omitted > 0) {
+            const single = idIdx.items.len == 1;
+            if (omitted == rows.len) {
+                try diags.warnStatus(0, "{s}", .{if (single) "All values of the ID variable are missing." else "An ID variable is missing in every observation, all observations omitted."});
+            } else {
+                try diags.warnStatus(0, "{d} observations omitted due to {s}.", .{ omitted, if (single) "missing ID values" else "missing values in the ID variables" });
+            }
         }
     } else {
         var maxg: usize = 0;
@@ -4295,23 +4323,6 @@ pub fn runTranspose(cx: ProcCtx, toks: []const Token) diag.Error!void {
     const ncol = val_names.items.len;
     const nlabel: usize = @intFromBool(any_label);
     for (groups.items) |g| {
-        // SAS errors when an ID value repeats within a BY group: two rows would map
-        // to the same output column, silently keeping only the last (data loss,
-        // BUG-transposedupid). Fail loud instead — unless LET is given, which is
-        // SAS's explicit "keep the LAST value, no error" (GAP-transposelet); the
-        // fill loop's later write already wins, so LET just skips this check.
-        // A per-group folded seen-set makes this O(group), not the former O(group²)
-        // pairwise scan (PERF-transposewide); keyed on the composed column name so
-        // multi-ID collisions (BUG-transposemultiid) are detected together.
-        if (has_id and !let_last) {
-            var seen: std.StringHashMapUnmanaged(void) = .empty;
-            for (g[0]..g[1]) |ra| {
-                const txt = try transIdName(arena, prefix, prefix_set, suffix, delimiter, ds.columns.items, rows[ra], idIdx.items);
-                const gop = try seen.getOrPut(arena, try std.ascii.allocLowerString(arena, txt));
-                if (gop.found_existing)
-                    return diags.fail(error.ParseError, 0, "PROC TRANSPOSE: The ID value \"{s}\" occurs twice in the same BY group.", .{txt});
-            }
-        }
         // COPY (SAS 9.4 runs): the k-th output row of a BY group carries the
         // COPY values of the group's k-th observation, so the group has as
         // many rows as the longer of the VAR list and its observations; rows
@@ -4341,15 +4352,7 @@ pub fn runTranspose(cx: ProcCtx, toks: []const Token) diag.Error!void {
             if (any_label) cells[off + 1] = if (ds.columns.items[vi].label) |l| .{ .str = l } else missingOf(.char); // _LABEL_ (blank when that var has none)
             var r = g[0];
             while (r < g[1]) : (r += 1) {
-                // The lookup name must be decorated EXACTLY as in val_names above —
-                // the former raw-value lookup silently fell back to the positional
-                // index for any PREFIX=/_ name, which maps a LET-deduped row to the
-                // WRONG column (or past the cells) once dupes collapse val_names.
-                // O(1) via the folded name_index built once (PERF-transposewide).
-                const pos: usize = if (has_id)
-                    name_index.get(try std.ascii.allocLowerString(arena, try transIdName(arena, prefix, prefix_set, suffix, delimiter, ds.columns.items, rows[r], idIdx.items))) orelse (r - g[0])
-                else
-                    (r - g[0]);
+                const pos = if (has_id) id_cols[r] orelse continue else r - g[0];
                 cells[off + 1 + nlabel + pos] = rows[r][vi];
             }
             try out.appendRow(cells);

@@ -571,7 +571,8 @@ fn listCharValue(pdv: *Pdv, slot: usize, informat: ?[]const u8, tok: []const u8)
     // BUG-inputcharperiod: the $w. informat (and bare `$` list input) reads a
     // field that is a single period as a blank (missing) value; only
     // $CHARw. keeps the period verbatim.
-    if (std.mem.eql(u8, field, ".") and !eqi(name, "char")) return "";
+    const period_field = if (name.len == 0) std.mem.trimEnd(u8, field, " ") else field;
+    if (!eqi(name, "char") and std.mem.eql(u8, period_field, ".")) return "";
     if (w > 0) return if (field.len > w) field[0..w] else field;
     return field;
 }
@@ -1759,21 +1760,22 @@ pub fn writeCsv(a: std.mem.Allocator, ds: *const Dataset) diag.Error![]const u8 
     return writeCsvImpl(a, ds, .internal);
 }
 
-/// PROC EXPORT (dbms=csv) differs from the internal writer in two policies, never
+/// PROC EXPORT (dbms=csv) differs from the internal writer in three policies, never
 /// in mechanism (D-001): a missing numeric writes an EMPTY field (`,,`) — a "."
-/// there would be read back as data by a strict reader (BUG-exportmissing) — and
-/// an ATTACHED format is PRESERVED (GH#25): live SAS 9.4 EFI exports
+/// there would be read back as data by a strict reader (BUG-exportmissing) — an
+/// ATTACHED format is PRESERVED (GH#25): live SAS 9.4 EFI exports
 /// `format d yymmdd10.;` as `2024-02-15`, never the day count; BEST12. is only
-/// the DEFAULT for numerics with NO format. This variant is ONLY for the EXPORT
+/// the DEFAULT for numerics with NO format — and a char value loses its LEADING
+/// and TRAILING blanks (GH#112). This variant is ONLY for the EXPORT
 /// code path — the libname TARGET engine keeps the internal rendering (D-001:
 /// scope to the caller, never the shared writer).
 pub fn writeCsvExport(a: std.mem.Allocator, ds: *const Dataset) diag.Error![]const u8 {
     return writeCsvImpl(a, ds, .exporting);
 }
 
-/// Which caller is serializing. The impl below forks on this for exactly the two
+/// Which caller is serializing. The impl below forks on this for exactly the three
 /// documented policy differences (missing rendering, BUG-exportmissing; attached
-/// formats, GH#25) — everything else is byte-identical for both callers, per
+/// formats, GH#25; char blank trimming, GH#112) — everything else is byte-identical for both callers, per
 /// D-001's "scope any behavior change to the caller".
 const CsvVariant = enum { internal, exporting };
 
@@ -1865,9 +1867,17 @@ fn writeCsvImpl(a: std.mem.Allocator, ds: *const Dataset, variant: CsvVariant) d
             switch (v) {
                 // An all-blank char value is character-missing → empty field (SDTM
                 // convention). GH#60 makes a quoted `''` a single blank, so `x=""`
-                // must still export empty, not " ". Values with content are written
-                // verbatim (padding like " A " is preserved for round-trip fidelity).
-                .str => |s| if (std.mem.trim(u8, s, " ").len != 0) try appendCsvField(a, &buf, s),
+                // must still export empty, not " ". The INTERNAL libname CSV writes
+                // a value with content verbatim (padding like " A " survives the
+                // readCsv round trip). GH#112 (EXPORT ONLY — D-001): EFI writes a
+                // char value through list `put`, which drops its LEADING and
+                // TRAILING blanks — live SAS 9.4 exports '  ab' as `ab`, ' a b '
+                // as `a b`, and a value stored with trailing blanks (the result of
+                // `r = substr(r, 5)`) as its text, unquoted.
+                .str => |s| {
+                    const t = std.mem.trim(u8, s, " ");
+                    if (t.len != 0) try appendCsvField(a, &buf, if (variant == .exporting) t else s);
+                },
                 .num => |x| if (!std.math.isNan(x)) {
                     if (fmt) |f| {
                         // Render exactly as `put v f;` does (the same format.apply
@@ -3038,7 +3048,9 @@ test "CSV round-trip: header, quoting, char/num missing" {
     const text = try writeCsv(a, &ds);
     try std.testing.expectEqualStrings("name,age\n\" A \",40\n,.\n", text); // missing num → "."
     const exp = try writeCsvExport(a, &ds);
-    try std.testing.expectEqualStrings("name,age\n\" A \",40\n,\n", exp); // EXPORT → empty (,,)
+    // EXPORT → empty (,,); GH#112: EXPORT drops leading/trailing blanks, so the
+    // field is bare `A` while the internal writer above keeps `" A "`.
+    try std.testing.expectEqualStrings("name,age\nA,40\n,\n", exp);
 
     // parse it back: `name` stays character, `age` is inferred numeric (BUG-csvnumtype)
     const back = try readCsv(a, text, "d2");
