@@ -1,4 +1,4 @@
-NOTE: Invalid argument to function MORT.
-NOTE: Invalid argument to function MORT.
-NOTE: Invalid argument to function MORT.
+NOTE: Invalid argument to function MORT(100000,500,0.1,.) at line 6 column 7.
+NOTE: Invalid argument to function MORT(1000,.,-2,12) at line 8 column 7.
+NOTE: Invalid argument to function MORT(1000,.,0.01,-5) at line 9 column 7.
 x=. y=438.78578504 z=. w=.

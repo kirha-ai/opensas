@@ -25,7 +25,10 @@ log-row SCAN n=2 p=4 l=2 _ERROR_=0
 log-row SCANQ n=2 p=4 l=2 _ERROR_=0
 log-row LAG _N_=3 p=3 l=6 q=3 m=6
 log-row LAG _N_=5 p=3 l=6 q=3 m=6
-stderr-count 6 Argument 2 to function SCAN is invalid.
-stderr-count 4 Argument 2 to function SCANQ is invalid.
-stderr-count 2 Invalid argument to function SCAN.
-stderr-count 2 Invalid argument to function SCANQ.
+stderr-count 6 Argument 2 to function SCAN(
+stderr-count 4 Argument 2 to function SCANQ(
+stderr-count 2 Invalid argument to function SCAN('aa bb',
+stderr-count 2 Invalid argument to function SCANQ('aa bb',
+stderr-count 1 NOTE: Argument 2 to function SCAN('aa bb',0,.,.) at line 8 column 8 is invalid.
+stderr-count 1 NOTE: Invalid argument to function SCANQ('aa bb',2147483648,99,99) at line 12 column 8.
+stderr-count 1 NOTE: Argument 2 to function SCAN('a,bb|ccc',0,.,.,'|       ') at line 35 column 8 is invalid.

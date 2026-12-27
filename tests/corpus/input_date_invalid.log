@@ -1,6 +1,6 @@
-NOTE: Invalid argument to function INPUT.
-NOTE: Invalid argument to function INPUT.
-NOTE: Invalid argument to function INPUT.
+NOTE: Invalid argument to function INPUT at line 4 column 7.
+NOTE: Invalid argument to function INPUT at line 6 column 7.
+NOTE: Invalid argument to function INPUT at line 7 column 7.
 d31feb=.
 d29feb20=21974
 d29feb21=.

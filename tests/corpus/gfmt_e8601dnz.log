@@ -1,12 +1,12 @@
 a1=1852588800
-NOTE: Invalid argument to function INPUT.
+NOTE: Invalid argument to function INPUT at line 16 column 8.
 a2=.
-NOTE: Invalid argument to function INPUT.
+NOTE: Invalid argument to function INPUT at line 18 column 8.
 a3=.
 a4=1852645980
 a5=2052636780
 a6=2052672780
-NOTE: Invalid argument to function INPUT.
+NOTE: Invalid argument to function INPUT at line 26 column 8.
 a7=.
 a1=1852588800 a2=. a3=. a4=1852645980 a5=2052636780 a6=2052672780 a7=. _ERROR_=1 _N_=1
 s1=1852588800

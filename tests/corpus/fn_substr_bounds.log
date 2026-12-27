@@ -1,5 +1,5 @@
-NOTE: Invalid second argument to function SUBSTR.
-NOTE: Invalid third argument to function SUBSTR.
-NOTE: Invalid second argument to function SUBSTR.
+NOTE: Invalid second argument to function SUBSTR at line 5 column 7.
+NOTE: Invalid third argument to function SUBSTR at line 6 column 7.
+NOTE: Invalid second argument to function SUBSTR at line 7 column 7.
 a=bcde  b=bc  c=[  ] d=cde  e= 
 s=abcde a=bcde b=bc c=  d=cde e=  _ERROR_=1 _N_=1

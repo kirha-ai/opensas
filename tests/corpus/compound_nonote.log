@@ -1,4 +1,4 @@
-NOTE: Invalid argument to function COMPOUND.
-NOTE: Invalid argument to function COMPOUND.
-NOTE: Invalid argument to function COMPOUND.
+NOTE: Invalid argument to function COMPOUND(1000,.,-0.05,12) at line 8 column 13.
+NOTE: Invalid argument to function COMPOUND(-1000,.,0.05,12) at line 10 column 13.
+NOTE: Invalid argument to function COMPOUND(1000,.,0.05,-2) at line 11 column 13.
 badrate=. future=1225.6785391 badamt=. badn=. zeroamt=0

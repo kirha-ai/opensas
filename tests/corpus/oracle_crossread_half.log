@@ -1,5 +1,5 @@
-NOTE: Invalid argument to function INPUT.
-NOTE: Invalid argument to function INPUT.
+NOTE: Invalid argument to function INPUT at line 4 column 9.
+NOTE: Invalid argument to function INPUT at line 5 column 9.
 FUNC_EDA=[. ] FUNC_EDN=[. ] BEXT=[21442 ] BPACK=[21442 ]
 FUNC_ERR=1
 eda=. edn=. bex=21442 bpk=21442 _ERROR_=1 _N_=1

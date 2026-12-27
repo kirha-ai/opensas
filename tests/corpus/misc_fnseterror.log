@@ -1,7 +1,7 @@
-NOTE: Invalid second argument to function SUBSTR.
+NOTE: Invalid second argument to function SUBSTR at line 7 column 7.
 caught-pos
 a=[  ]
-NOTE: Invalid third argument to function SUBSTR.
+NOTE: Invalid third argument to function SUBSTR at line 12 column 7.
 caught-len
 b=[ello ]
 NOTE: log: argument out of domain (result set to missing)

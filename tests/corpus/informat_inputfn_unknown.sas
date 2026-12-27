@@ -4,8 +4,8 @@
    could not be loaded." and then STILL returned 2025 (plausible-but-wrong).
    Language Reference: Concepts p.518 "How SAS Handles Invalid Data" (pdf idx 535):
    a value requiring an informat that is not available is INVALID — set the
-   value to MISSING, print the invalid-data NOTE (stderr; no "at line N column
-   M" tail: ast.Call nodes carry no source span, GH#78 precedent), and set
+   value to MISSING, print the invalid-data NOTE (stderr, with the call's "at
+   line N column M" tail: NOTE-fnargnoteposition), and set
    _ERROR_ to 1. The INPUT STATEMENT path already did all four (io.zig
    checkInputInformats + noteInvalidNum, pinned by informat_unknown_halts /
    informat_char_unknown); this fixture pins the function-path twin. A blank /

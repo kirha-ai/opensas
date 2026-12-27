@@ -1,33 +1,33 @@
 Z1 "ab"        _ERROR_=0
 Z2 ""          _ERROR_=0
-NOTE: Invalid second argument to function SUBSTR.
+NOTE: Invalid second argument to function SUBSTR at line 13 column 8.
 Z3 ""          _ERROR_=1
-NOTE: Invalid third argument to function SUBSTR.
+NOTE: Invalid third argument to function SUBSTR at line 14 column 8.
 Z4 "ab"        _ERROR_=1
 Z5 "b   |"     _ERROR_=0
-NOTE: Invalid third argument to function SUBSTR.
+NOTE: Invalid third argument to function SUBSTR at line 16 column 8.
 Z6 "ab"        _ERROR_=1
 Z7 "  |"       _ERROR_=0
 Z8 "x   |"     _ERROR_=0
-NOTE: Invalid second argument to function SUBSTR.
+NOTE: Invalid second argument to function SUBSTR at line 19 column 8.
 Z9 ""          _ERROR_=1
-NOTE: Invalid second argument to function SUBSTR.
+NOTE: Invalid second argument to function SUBSTR at line 20 column 9.
 Z10 ""          _ERROR_=1
 Z11 "ell"       _ERROR_=0
 L1 "ab  XY"    _ERROR_=0
-NOTE: Invalid third argument to function SUBSTR.
+NOTE: Invalid third argument to function SUBSTR at line 23 column 3.
 L2 "ab  XY"    _ERROR_=1
 L3 "wxyQ"      _ERROR_=0
-NOTE: Invalid second argument to function SUBSTR.
+NOTE: Invalid second argument to function SUBSTR at line 25 column 13.
 L4 "ab"      _ERROR_=1
-NOTE: Invalid second argument to function SUBSTR.
+NOTE: Invalid second argument to function SUBSTR at line 26 column 13.
 L5 "ab"      _ERROR_=1
-NOTE: Invalid third argument to function SUBSTR.
+NOTE: Invalid third argument to function SUBSTR at line 27 column 13.
 L6 "ab"      _ERROR_=1
-NOTE: Invalid third argument to function SUBSTR.
+NOTE: Invalid third argument to function SUBSTR at line 28 column 13.
 L7 "ab"      _ERROR_=1
 L8 "ab   X"  _ERROR_=0
 L9 "ab XYZ"  _ERROR_=0
-NOTE: Invalid third argument to function SUBSTR.
+NOTE: Invalid third argument to function SUBSTR at line 31 column 13.
 L10 "ab"      _ERROR_=1
 L11 "abQ"     _ERROR_=0
