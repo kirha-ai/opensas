@@ -63,11 +63,29 @@ pub const OFrozen = std.AutoHashMapUnmanaged(usize, []const ?[]const u8);
 pub var o_statement: ?*OFrozen = null;
 pub var o_statement_arena: std.mem.Allocator = undefined;
 
+/// NOTE-fnargnoteposition: the function call being dispatched. SAS 9.4 ends
+/// an invalid-argument NOTE with the call's place and, for most functions,
+/// shows the argument values: `Invalid argument to function MORT(1,2,3,4) at
+/// line 14 column 7.` — the line and the 1-based column of the function NAME.
+/// `exprs` is empty when an OF list changed the argument count.
+pub const FnSite = struct {
+    line: usize,
+    col: usize,
+    exprs: []const ast.Expr,
+    args: []const Value,
+};
+
 pub const Evaluator = struct {
     arena: std.mem.Allocator,
     pdv: *pdv_mod.Pdv,
     diags: *diag.Diagnostics,
     call_fn: ?CallFn = null,
+    /// Set by evalCall around the dispatch (and by exec.zig for a CALL
+    /// routine); functions.zig's invalid-argument NOTEs read it.
+    fn_site: ?FnSite = null,
+    /// A WHERE expression is being evaluated: SAS prints no place for a
+    /// function call there (it logs a WARNING about the clause instead).
+    where_clause: bool = false,
     /// PROC SQL: `||` accepts only character operands (SAS 9.4: "ERROR: Concatenation (||)
     /// requires character operands."); the DATA step converts numerics (BUG-missingrender).
     strict_concat: bool = false,
@@ -590,6 +608,10 @@ pub const Evaluator = struct {
             const saved_replay = self.o_replay;
             self.o_replay = replay;
             defer self.o_replay = saved_replay;
+            // Set only now: the arguments' own calls have already run.
+            const saved_site = self.fn_site;
+            self.fn_site = .{ .line = c.line, .col = c.col, .exprs = if (argv.items.len == c.args.len) c.args else &.{}, .args = argv.items };
+            defer self.fn_site = saved_site;
             const result = try f(self, c.name, argv.items);
             if (literal_prxparse and result == .num and !result.isMissing())
                 try self.prx_literal_ids.put(self.stateArena(), site, @intFromFloat(result.num));
@@ -901,6 +923,11 @@ pub const Evaluator = struct {
         const first_after_source = [_][]const u8{ "index", "__contains", "indexc", "find", "findc", "findw", "count", "countc", "tranwrd", "transtrn" };
         for (first_after_source) |n| if (std.ascii.eqlIgnoreCase(name, n)) return 1;
         return if (std.ascii.eqlIgnoreCase(name, "translate")) 2 else null;
+    }
+
+    /// A character value at its variable's full length (see concatStr).
+    pub fn paddedText(self: *Evaluator, e: *const ast.Expr, v: Value) Error![]const u8 {
+        return self.concatStr(e, v);
     }
 
     fn concatStr(self: *Evaluator, e: *const ast.Expr, v: Value) Error![]const u8 {

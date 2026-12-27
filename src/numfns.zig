@@ -299,7 +299,7 @@ pub fn dispatch(ev: *eval.Evaluator, name: []const u8, args: []const Value) eval
         // -> invalid-argument NOTE + missing (was silent NaN->missing).
         // ponytail: SAS also sets _ERROR_=1; NOTE only (MISC-fnseterror gap, same as MORT).
         if ((!isMiss(a) and a < 0) or (!isMiss(f) and f < 0) or r < 0 or (!isMiss(n) and n < 0)) {
-            note(ev, "Invalid argument to function COMPOUND.", .{});
+            fns.invalidArgNote(ev, "COMPOUND", true);
             return Value.missing;
         }
         if (isMiss(a)) return numVal(f / std.math.pow(f64, 1 + r, n));

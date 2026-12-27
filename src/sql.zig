@@ -6963,6 +6963,10 @@ fn sqlDispatch(ev: *eval.Evaluator, name: []const u8, args: []const Value) eval.
         // SQL (the user's code is wrong), so this is "invalid", never the
         // rc-2 "not supported" a downstream agent routes on (D-009).
         return ev.diags.fail(error.ParseError, 0, "PROC SQL: {s}() is invalid here — LAG/DIF are DATA-step functions (SQL has no observation order)", .{name});
+    // SAS prints no "at line N column M" for a function called in PROC SQL
+    // (`Invalid argument to function SQRT. Missing values may be generated.`),
+    // so the DATA step's call site is dropped here (NOTE-fnargnoteposition).
+    ev.fn_site = null;
     return functions.dispatch(ev, name, args);
 }
 

@@ -5923,7 +5923,7 @@ pub const Executor = struct {
         // dispatch made `where upcase(x)="Y"` silently misfilter: the function
         // reported "not supported" into the discarded sink and returned missing,
         // so char compares passed EVERY row and numeric compares dropped all.
-        var ev: eval.Evaluator = .{ .arena = a, .pdv = &pdv, .diags = self.diags, .call_fn = self.ev.call_fn };
+        var ev: eval.Evaluator = .{ .arena = a, .pdv = &pdv, .diags = self.diags, .call_fn = self.ev.call_fn, .where_clause = true };
         const out = try a.create(Dataset);
         out.* = Dataset.init(a, src.name);
         try out.columns.appendSlice(a, src.columns.items);
@@ -7696,10 +7696,21 @@ pub const Executor = struct {
         // zero and returns the same 0/0 as a word past the end.
         const outside = nf < std.math.minInt(i32) or nf > std.math.maxInt(i32);
         if (outside or !std.math.isFinite(nf) or nf != @trunc(nf) or (!scanq and nf == 0)) {
-            if (outside)
-                try self.diags.note(0, "Invalid argument to function {s}.", .{routine})
-            else
-                try self.diags.note(0, "Argument 2 to function {s} is invalid.", .{routine});
+            // NOTE-fnargnoteposition: SAS shows the routine's argument
+            // values and the place of its name: `Argument 2 to function
+            // SCAN('aa bb',0,.,.) at line 8 column 8 is invalid.` The two
+            // output variables print as the call leaves them: unchanged for
+            // a count outside 32 bits, missing otherwise.
+            var shown: std.ArrayList(Value) = .empty;
+            try shown.append(self.arena, .{ .str = s0 });
+            try shown.append(self.arena, .{ .num = nf });
+            for (c.args[2..4]) |*oa| try shown.append(self.arena, if (outside and oa.* == .variable) self.pdv.get(oa.variable) orelse Value.missing else Value.missing);
+            if (c.args.len >= 5) try shown.append(self.arena, .{ .str = list });
+            if (c.args.len >= 6) try shown.append(self.arena, .{ .str = mods });
+            const saved_site = self.ev.fn_site;
+            self.ev.fn_site = .{ .line = c.line, .col = c.col, .exprs = c.args, .args = shown.items };
+            defer self.ev.fn_site = saved_site;
+            if (outside) fns.invalidArgNote(self.ev, routine, true) else fns.argNNote(self.ev, 2, routine);
             try self.ev.setError();
             // SAS leaves position and length unchanged when the count is
             // outside the signed 32-bit range; the other invalid counts set
@@ -8039,6 +8050,13 @@ pub const Executor = struct {
     /// `substr(v, pos <, len>) = value;` — splice `value` into `v`'s char value at
     /// [pos, pos+len), leaving the rest untouched (BUG-substrlvalue). A position
     /// past the string, or a non-positive pos/len, is a no-op (as SAS, with a NOTE).
+    fn substrAssignNote(self: *Executor, sa: ast.SubstrAssign, ordinal: []const u8) void {
+        const saved_site = self.ev.fn_site;
+        self.ev.fn_site = .{ .line = sa.line, .col = sa.col, .exprs = &.{}, .args = &.{} };
+        defer self.ev.fn_site = saved_site;
+        fns.substrArgNote(self.ev, ordinal);
+    }
+
     fn runSubstrAssign(self: *Executor, sa: ast.SubstrAssign) Error!void {
         var cur = self.curText(sa.target);
         const stored_len = cur.len;
@@ -8063,7 +8081,7 @@ pub const Executor = struct {
         // <= 0, or running past the declared width (an exact fit is valid).
         const pf = toF64(try self.ev.eval(sa.pos));
         if (std.math.isNan(pf) or pf < 1 or pf > @as(f64, @floatFromInt(cur.len))) {
-            self.diags.note(0, "Invalid second argument to function SUBSTR.", .{}) catch {};
+            self.substrAssignNote(sa, "second");
             try self.ev.setError();
             return;
         }
@@ -8072,7 +8090,7 @@ pub const Executor = struct {
         const n: usize = if (sa.len) |le| blk: {
             const lf = toF64(try self.ev.eval(le));
             if (std.math.isNan(lf) or lf < 1 or @floor(lf) > @as(f64, @floatFromInt(avail))) {
-                self.diags.note(0, "Invalid third argument to function SUBSTR.", .{}) catch {};
+                self.substrAssignNote(sa, "third");
                 try self.ev.setError();
                 return;
             }

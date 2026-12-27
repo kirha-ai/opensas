@@ -2312,7 +2312,12 @@ fn checkDecimalRangeMin(spec_text: []const u8, d: usize, lo: usize, hi: usize) v
     }
 }
 
+/// Set when an informat failed to load; the INPUTN/INPUTC NOTE names
+/// argument 2 then (functions.zig clears it before each read).
+pub var informat_missed: bool = false;
+
 pub fn informatNotFound(name: []const u8, is_char: bool) void {
+    informat_missed = true;
     if (g_nofmterr) return;
     if (isDocumentedInformat(name, is_char)) diag.markGap(); // D-009 §5f — write-side twin above
     g_fmt_error = true;

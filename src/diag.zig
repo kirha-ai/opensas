@@ -72,6 +72,10 @@ pub const Diagnostics = struct {
     /// macro.zig so the reported line is the ORIGINAL source line; heavy, do it only
     /// if a study actually needs exact macro line numbers, not just "not a lie".
     expansion_space: bool = false,
+    /// Set while CALL EXECUTE's queued text runs: its token lines and columns
+    /// count from the start of the generated fragment, not the program, so
+    /// a NOTE that prints a source place leaves it out (NOTE-fnargnoteposition).
+    generated_text: bool = false,
     /// F7: `options nonotes;` suppresses log NOTEs; `options notes;` re-enables.
     /// Set by main's OPTIONS branch — `report` drops `.note` diagnostics while set
     /// (warnings/errors always record). Production clinical runs rely on NONOTES.

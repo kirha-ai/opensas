@@ -324,15 +324,18 @@ pub fn interpret(a: std.mem.Allocator, out: *std.ArrayList(u8), diags: *sas.diag
     // NOTE-chunkrelativelineno: chunks tile src contiguously, so track the
     // source line each chunk starts at (1 + newlines before it).
     var chunk_line: usize = 1;
+    var chunk_col: usize = 0;
     for (chunks) |chunk| {
         if (ctx.ended) break; // ENDSAS in an earlier chunk ended the session
         ctx.line_off = chunk_line - 1;
+        ctx.col_off = chunk_col;
         var mit = lib.macro_vars.iterator();
         while (mit.next()) |e| try session.seedVar(e.key_ptr.*, e.value_ptr.*);
 
         const remainder = try session.expandExec(chunk, &ctx, interleaveStep);
         try runExpanded(&ctx, remainder);
         chunk_line += std.mem.count(u8, chunk, "\n");
+        chunk_col = if (std.mem.lastIndexOfScalar(u8, chunk, '\n')) |nl| chunk.len - nl - 1 else chunk_col + chunk.len;
     }
     // STAT-PLAN-004: a PROC PLAN left open at the end of the program.
     try sas.plan.finish(diags);
@@ -364,6 +367,8 @@ const StepCtx = struct {
     // diagnostic after the first top-level `run;` was reported CHUNK-RELATIVE
     // (a typo on source line 9 came out as L3).
     line_off: usize = 0,
+    /// Columns before the current chunk on its first source line.
+    col_off: usize = 0,
 };
 
 /// The doc's step-halt NOTE, shared verbatim by the FAILING step (GH#3
@@ -397,6 +402,18 @@ fn pendingYearcutoff(toks: []const Token) ?i64 {
     return found;
 }
 
+/// Chunk-relative token places back to source places: every line moves by the
+/// chunk's first line, and a token on the chunk's FIRST line also moves by
+/// the columns before the chunk on that line (a chunk can start after an
+/// earlier step's `run;` on the same line — NOTE-fnargnoteposition).
+fn shiftToSource(ctx: *StepCtx, toks: []Token) void {
+    if (ctx.line_off == 0 and ctx.col_off == 0) return;
+    for (toks) |*t| {
+        if (t.line == 1 and t.col > 0) t.col += ctx.col_off;
+        t.line += ctx.line_off;
+    }
+}
+
 /// Run one slice of already-expanded source: tokenize, split into steps, execute
 /// each (or apply a global statement), then feed any CALL SYMPUT vars it created
 /// back into the macro session.
@@ -412,9 +429,7 @@ fn runExpanded(ctx: *StepCtx, text: []const u8) sas.diag.Error!void {
     // absolute source lines. Only when NO macro pass transformed the source:
     // with transformation the number is a post-expansion offset, honestly
     // marked `(expanded Lnn)` by GH#17 — shifting that would mislabel twice.
-    if (!ctx.diags.expansion_space and ctx.line_off > 0) {
-        for (toks) |*t| t.line += ctx.line_off;
-    }
+    if (!ctx.diags.expansion_space) shiftToSource(ctx, toks);
     // BUG-yearcutoffflushorder: a global OPTIONS statement flushes TOGETHER
     // WITH the step it precedes (one run;/quit; blob out of rawSegments), but a
     // '…'d date LITERAL in the step resolves during THIS tokenize — before the
@@ -440,9 +455,7 @@ fn runExpanded(ctx: *StepCtx, text: []const u8) sas.diag.Error!void {
             sas.format.setYearCutoff(n);
             var junk = sas.diag.Diagnostics.init(a);
             toks = try sas.lexer.tokenize(a, text, &junk);
-            if (!ctx.diags.expansion_space and ctx.line_off > 0) {
-                for (toks) |*t| t.line += ctx.line_off;
-            }
+            if (!ctx.diags.expansion_space) shiftToSource(ctx, toks);
         }
     }
     toks = try coalesceLibrefs(a, toks, ctx.librefs.items);
@@ -618,13 +631,19 @@ fn runExpanded(ctx: *StepCtx, text: []const u8) sas.diag.Error!void {
     // itself be an interleaveStep flush mid-chunk, and the chunk's later steps
     // still need the offset.
     const saved_off = ctx.line_off;
+    const saved_col_off = ctx.col_off;
     ctx.line_off = 0;
+    ctx.col_off = 0;
+    const saved_gen = ctx.diags.generated_text;
+    ctx.diags.generated_text = true;
+    defer ctx.diags.generated_text = saved_gen;
     while (ctx.lib.execute_queue.items.len > 0) {
         if (ctx.ended) break; // ENDSAS ended the session: queued code never runs
         const qtext = ctx.lib.execute_queue.orderedRemove(0);
         try runExpanded(ctx, qtext);
     }
     ctx.line_off = saved_off;
+    ctx.col_off = saved_col_off;
     var mit = ctx.lib.macro_vars.iterator();
     while (mit.next()) |e| try ctx.session.seedVar(e.key_ptr.*, e.value_ptr.*);
 }

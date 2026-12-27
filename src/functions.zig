@@ -1042,13 +1042,13 @@ pub fn dispatch(ev: *eval.Evaluator, name: []const u8, args: []const Value) eval
             } else false;
             if ((r.invalid or nested_bad) and in.lvl < 2) {
                 if (in.lvl == 0) {
-                    const fname = if (eqi(in.base, "inputn")) "INPUTN" else if (eqi(in.base, "inputc")) "INPUTC" else "INPUT";
-                    note(ev, "Invalid argument to function {s}.", .{fname});
+                    inputArgNote(ev, in.base, 1);
                 }
                 try ev.setError();
             }
             return r.value;
         }
+        format.informat_missed = false;
         const v = readInformat(spec, s);
         // GH#5 + GH#4a ISS-inputfninvalid — ONE invalid-data rule for the whole
         // family, covering BOTH classes: the informat did not LOAD (readInformat
@@ -1067,9 +1067,9 @@ pub fn dispatch(ev: *eval.Evaluator, name: []const u8, args: []const Value) eval
         // invalid-data NOTE is readNumeric's own when it emitted one (the
         // embedded-blank plain-w.d class — format.read_noted, one NOTE per
         // invalid value, io.zig's dedupe); else it is this block's
-        // "Invalid argument to function INPUT." ponytail: ast.Call carries no
-        // source span, so the NOTE omits SAS's "at line N column M" tail rather
-        // than freeze a 0/0 (GH#78 precedent); readNumeric's own NOTE prints
+        // "Invalid argument to function INPUT at line N column M."
+        // (invalidArgNote; SAS shows no argument values for INPUT);
+        // readNumeric's own NOTE prints
         // from format.zig regardless of the modifiers — io.zig's noteInvalidNum
         // gates only ITS note too, so both paths leak it alike under `?`/`??`.
         // The invalid-data judgment applies to the field the informat actually
@@ -1091,8 +1091,7 @@ pub fn dispatch(ev: *eval.Evaluator, name: []const u8, args: []const Value) eval
                     // case (and the in-file NOTE family — MORT/SAVING/COMPOUND
                     // — spells it that way too), so derive it from the base
                     // instead of echoing the (possibly desugared) name.
-                    const fname = if (eqi(in.base, "inputn")) "INPUTN" else if (eqi(in.base, "inputc")) "INPUTC" else "INPUT";
-                    note(ev, "Invalid argument to function {s}.", .{fname});
+                    inputArgNote(ev, in.base, if (format.informat_missed) 2 else 1);
                 }
                 try ev.setError();
             }
@@ -1405,7 +1404,7 @@ pub fn substr(ev: *eval.Evaluator, name: []const u8, args: []const Value) eval.E
     // `substr('hello',-1,3)` alike. SUBSTRN differs: it starts at char 1 with the
     // length reduced, silently.
     if (posf < 1) {
-        note(ev, "Invalid second argument to function SUBSTR.", .{});
+        substrArgNote(ev, "second");
         try ev.setError();
         return .{ .str = "" };
     }
@@ -1414,7 +1413,7 @@ pub fn substr(ev: *eval.Evaluator, name: []const u8, args: []const Value) eval.E
     // NOTE-substrpastend: a position PAST the end is invalid in SAS 9.4 too — same
     // NOTE + _ERROR_=1 as the nonpositive-position branch above, value still blank.
     if (posf > @as(f64, @floatFromInt(s.len))) {
-        note(ev, "Invalid second argument to function SUBSTR.", .{});
+        substrArgNote(ev, "second");
         try ev.setError();
         return .{ .str = "" };
     }
@@ -1432,7 +1431,7 @@ pub fn substr(ev: *eval.Evaluator, name: []const u8, args: []const Value) eval.E
                 // p.1535). Was: return "" (BUG-substrneglen, silent-wrong). `take`
                 // is already `avail` (the remainder), so just emit the NOTE.
                 // MISC-fnseterror: SAS also sets _ERROR_=1 alongside the NOTE.
-                note(ev, "Invalid third argument to function SUBSTR.", .{});
+                substrArgNote(ev, "third");
                 try ev.setError();
             } else if (lenf > @as(f64, @floatFromInt(avail))) {
                 // NOTE-substrlenpastend: a positive length that runs PAST the end
@@ -1440,7 +1439,7 @@ pub fn substr(ev: *eval.Evaluator, name: []const u8, args: []const Value) eval.E
                 // the nonpositive-length branch above, value still the clamped
                 // remainder. Strict `>`: an exact fit (lenf == avail) is valid.
                 // Mirrors NOTE-substrpastend (2410a3b) for the position arg.
-                note(ev, "Invalid third argument to function SUBSTR.", .{});
+                substrArgNote(ev, "third");
                 try ev.setError();
                 take = avail;
             } else take = @intFromFloat(lenf); // lenf < avail <= s.len, no overflow
@@ -1461,7 +1460,7 @@ pub fn ksubstr(ev: *eval.Evaluator, name: []const u8, args: []const Value) eval.
     const posf = toNum(args[1]);
     if (isMiss(posf)) return .{ .str = "" };
     if (posf < 1 or posf > @as(f64, @floatFromInt(s.len))) {
-        note(ev, "Argument 2 to function {s} is invalid.", .{up});
+        argNNote(ev, 2, up);
         try ev.setError();
         return .{ .str = "" };
     }
@@ -1474,7 +1473,7 @@ pub fn ksubstr(ev: *eval.Evaluator, name: []const u8, args: []const Value) eval.
             if (lenf < 1) {
                 // SAS logs an ERROR here yet runs the step on
                 ev.diags.recoverableErr(0, "Argument three to {s} is invalid. The value must be greater than zero.", .{up}) catch {};
-                note(ev, "Argument 3 to function {s} is invalid.", .{up});
+                argNNote(ev, 3, up);
                 try ev.setError();
                 return .{ .str = "" };
             }
@@ -4230,7 +4229,7 @@ fn specWithWidth(ev: *eval.Evaluator, name: []const u8, spec: []const u8, extra:
         if (!(wv >= 1) or wv > 32767 or (!wide and wv >= 33) or
             (!sp.is_char and !format.numWidthInRange(sp.name, @intFromFloat(@trunc(@max(wv, 0))))))
         {
-            try ev.diags.note(0, "Argument 3 to function {s} is invalid.", .{up});
+            argNNote(ev, 3, up);
             try ev.setError();
             return null;
         }
@@ -4240,7 +4239,7 @@ fn specWithWidth(ev: *eval.Evaluator, name: []const u8, spec: []const u8, extra:
         const dv = toNum(extra[1]);
         if (!isMiss(dv)) {
             if (!(dv >= 0) or (w > 0 and @trunc(dv) >= @as(f64, @floatFromInt(w)))) {
-                try ev.diags.note(0, "Argument 4 to function {s} is invalid.", .{up});
+                argNNote(ev, 4, up);
                 try ev.setError();
                 return null;
             }
@@ -6029,6 +6028,86 @@ pub fn note(ev: *eval.Evaluator, comptime fmt: []const u8, args: anytype) void {
     ev.diags.report(.note, 0, fmt, args) catch {}; // best-effort; line 0 (no AST line)
 }
 
+/// NOTE-fnargnoteposition: what SAS 9.4 M9 adds to an invalid-argument NOTE
+/// about the call that raised it — the argument values and the place:
+///   NOTE: Invalid argument to function MORT(1000,.,-2,12) at line 5 column 7.
+///   NOTE: Argument 2 to function KSUBSTR('abc',5) at line 9 column 8 is invalid.
+///   NOTE: Invalid argument to function INPUT at line 4 column 7.
+/// The column is the 1-based column of the function NAME. A number prints as
+/// BEST12., a character value quoted (`'` doubled) at its variable's length,
+/// and only its first 12 characters when longer: `'xxxxxxxxxxxx'[12 of 301
+/// characters shown]`. INPUT and SUBSTR show no values.
+/// Both parts are EMPTY when the place is not known, so the NOTE keeps its
+/// short text (`Invalid argument to function MORT.`): a call the parser
+/// synthesized, %SYSFUNC, a WHERE expression and PROC SQL (SAS prints no
+/// place in those two either: SQL logs `Invalid argument to function SQRT.
+/// Missing values may be generated.`), CALL EXECUTE text, and any program the macro processor changed. ponytail: in that last case
+/// SAS still prints a place (the line of the macro call, and a column inside
+/// the generated text) but opensas has only post-expansion offsets
+/// (GH#17 `expansion_space`), and a wrong place is worse than none.
+pub const FnSiteText = struct { args: []const u8 = "", pos: []const u8 = "" };
+
+pub fn fnSiteText(ev: *eval.Evaluator) FnSiteText {
+    const site = ev.fn_site orelse return .{};
+    if (site.line == 0 or site.col == 0 or ev.in_sysfunc or ev.where_clause or ev.diags.expansion_space or ev.diags.generated_text) return .{};
+    return fnSiteRender(ev, site) catch .{};
+}
+
+fn fnSiteRender(ev: *eval.Evaluator, site: eval.FnSite) eval.Error!FnSiteText {
+    const a = ev.arena;
+    var out: std.ArrayList(u8) = .empty;
+    try out.append(a, '(');
+    for (site.args, 0..) |v, i| {
+        if (i > 0) try out.append(a, ',');
+        switch (v) {
+            .num => |x| try out.appendSlice(a, try format.bestNumW(a, x, 12)),
+            .str => {
+                const full = if (i < site.exprs.len) try ev.paddedText(&site.exprs[i], v) else v.str;
+                const shown = if (full.len == 0) " " else full[0..@min(full.len, 12)];
+                try out.append(a, '\'');
+                for (shown) |ch| {
+                    if (ch == '\'') try out.append(a, '\'');
+                    try out.append(a, ch);
+                }
+                try out.append(a, '\'');
+                if (full.len > 12) try out.print(a, "[12 of {d} characters shown]", .{full.len});
+            },
+        }
+    }
+    try out.append(a, ')');
+    return .{
+        .args = out.items,
+        .pos = try std.fmt.allocPrint(a, " at line {d} column {d}", .{ site.line, site.col }),
+    };
+}
+
+/// The invalid-data NOTE of the INPUT family. SAS 9.4 M9 words the two
+/// run-time variants by argument number — data the informat cannot read is
+/// `Argument 1 to function INPUTN('abc','4.') at line 7 column 7 is invalid.`,
+/// an informat that does not load is Argument 2 — and INPUT plainly.
+fn inputArgNote(ev: *eval.Evaluator, base: []const u8, n: usize) void {
+    if (eqi(base, "inputn")) return argNNote(ev, n, "INPUTN");
+    if (eqi(base, "inputc")) return argNNote(ev, n, "INPUTC");
+    invalidArgNote(ev, "INPUT", false);
+}
+
+/// `Invalid argument to function NAME[(values)][ at line L column C].`
+pub fn invalidArgNote(ev: *eval.Evaluator, name: []const u8, values: bool) void {
+    const st = fnSiteText(ev);
+    note(ev, "Invalid argument to function {s}{s}{s}.", .{ name, if (values) st.args else "", st.pos });
+}
+
+/// `Argument N to function NAME[(values) at line L column C] is invalid.`
+pub fn argNNote(ev: *eval.Evaluator, n: usize, name: []const u8) void {
+    const st = fnSiteText(ev);
+    note(ev, "Argument {d} to function {s}{s}{s} is invalid.", .{ n, name, st.args, st.pos });
+}
+
+/// `Invalid second|third argument to function SUBSTR[ at line L column C].`
+pub fn substrArgNote(ev: *eval.Evaluator, ordinal: []const u8) void {
+    note(ev, "Invalid {s} argument to function SUBSTR{s}.", .{ ordinal, fnSiteText(ev).pos });
+}
+
 // ── tests ────────────────────────────────────────────────────────────────
 
 const t = std.testing;
@@ -6172,13 +6251,14 @@ test "GH#5 ISS-informatfallback: INPUT() on an unloaded informat reads MISSING +
     try t.expect(std.mem.indexOf(u8, h.diags.list.items[0].message, "Invalid argument to function INPUT") != null);
     try t.expect(std.mem.indexOf(u8, format.g_test_last_err, "The informat zzznotreal was not found") != null);
 
-    // The INPUTN twin NOTEs under its own name (real SAS names the function
-    // invoked), same missing + _ERROR_=1.
+    // The INPUTN twin NOTEs under its own name and names the argument (SAS
+    // 9.4: an informat that does not load is argument 2), same missing +
+    // _ERROR_=1.
     try h.pdv.set("_error_", .{ .num = 0 });
     const rn = try dispatch(&e, "inputn", &.{ strV("2025"), strV("zzznotreal.") });
     try t.expect(rn.isMissing());
     try t.expectEqual(@as(f64, 1), h.pdv.get("_error_").?.num);
-    try t.expect(std.mem.indexOf(u8, h.diags.list.items[1].message, "Invalid argument to function INPUTN") != null);
+    try t.expectEqualStrings("Argument 2 to function INPUTN is invalid.", h.diags.list.items[1].message);
 
     // A blank / `.` / special-missing source is a LEGITIMATE missing: NO NOTE
     // and NO _ERROR_ (io.zig noteInvalidNum's guard, mirrored). The loud
@@ -9087,4 +9167,36 @@ test "BUG-intervalnames: the interval names SAS 9.4 M9 takes, and the retail cal
     try t.expectEqual(@as(f64, -130), try intnxValue("r445qtr2.3", 0, 0, .begin));
     try t.expectEqual(@as(f64, 14), try intckValue("r445mon", d, 22355, false));
     try t.expectEqual(@as(f64, 13), try intckValue("r445mon", d, 22355, true));
+}
+
+test "NOTE-fnargnoteposition: an invalid-argument NOTE shows the call's values and place when it is known" {
+    var h = Harness{ .arena = std.heap.ArenaAllocator.init(t.allocator) };
+    defer h.deinit();
+    h.prime();
+    var e = h.ev();
+    const args = [_]Value{ .{ .num = -1.0 / 3.0 }, .{ .str = "it's" }, .{ .str = "abcdefghijklm" }, Value.missing, .{ .str = "" } };
+    // no call site (a direct dispatch): the short text
+    invalidArgNote(&e, "MORT", true);
+    try t.expectEqualStrings("Invalid argument to function MORT.", h.diags.list.items[0].message);
+    e.fn_site = .{ .line = 7, .col = 12, .exprs = &.{}, .args = &args };
+    invalidArgNote(&e, "MORT", true);
+    try t.expectEqualStrings("Invalid argument to function MORT(-0.333333333,'it''s','abcdefghijkl'[12 of 13 characters shown],.,' ') at line 7 column 12.", h.diags.list.items[1].message);
+    invalidArgNote(&e, "INPUT", false);
+    try t.expectEqualStrings("Invalid argument to function INPUT at line 7 column 12.", h.diags.list.items[2].message);
+    argNNote(&e, 2, "KSUBSTR");
+    try t.expect(std.mem.endsWith(u8, h.diags.list.items[3].message, ",' ') at line 7 column 12 is invalid."));
+    substrArgNote(&e, "third");
+    try t.expectEqualStrings("Invalid third argument to function SUBSTR at line 7 column 12.", h.diags.list.items[4].message);
+    // a place that cannot be trusted is left out, never printed wrong
+    h.diags.expansion_space = true;
+    argNNote(&e, 3, "PUTN");
+    try t.expectEqualStrings("Argument 3 to function PUTN is invalid.", h.diags.list.items[5].message);
+    h.diags.expansion_space = false;
+    e.where_clause = true;
+    substrArgNote(&e, "second");
+    try t.expectEqualStrings("Invalid second argument to function SUBSTR.", h.diags.list.items[6].message);
+    e.where_clause = false;
+    e.fn_site.?.col = 0; // a synthesized call
+    invalidArgNote(&e, "SAVING", true);
+    try t.expectEqualStrings("Invalid argument to function SAVING.", h.diags.list.items[7].message);
 }

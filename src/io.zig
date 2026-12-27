@@ -3137,7 +3137,7 @@ fn applyWhere(a: std.mem.Allocator, ds: *Dataset, opt_toks: []const lex.Token, r
     }
 
     var pdv = Pdv.init(a);
-    var ev: eval.Evaluator = .{ .arena = a, .pdv = &pdv, .diags = diags, .call_fn = &functions.dispatch };
+    var ev: eval.Evaluator = .{ .arena = a, .pdv = &pdv, .diags = diags, .call_fn = &functions.dispatch, .where_clause = true };
 
     var kept: std.ArrayList([]const Value) = .empty;
     var kept_obs: std.ArrayList(usize) = .empty;

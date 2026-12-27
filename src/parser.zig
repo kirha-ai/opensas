@@ -976,7 +976,8 @@ pub const Parser = struct {
     // ── individual statements ───────────────────────────────────────────────
 
     fn parseAssign(self: *Parser) Error!ast.Stmt {
-        const target = self.p.advance().text; // known `.name`
+        const target_tok = self.p.advance(); // known `.name`
+        const target = target_tok.text;
         // SUBSTR pseudo-variable: `substr(var, pos <, len>) = value;` overwrites a
         // slice of `var` in place (BUG-substrlvalue).
         if (self.p.check(.lparen) and eqi(target, "substr")) {
@@ -989,7 +990,7 @@ pub const Parser = struct {
             _ = try self.p.expect(.eq, "'=' in SUBSTR assignment");
             const value = try self.p.parseExpr();
             _ = try self.p.expect(.semicolon, "';'");
-            return .{ .substr_assign = .{ .target = v, .pos = pos, .len = len, .value = value } };
+            return .{ .substr_assign = .{ .target = v, .pos = pos, .len = len, .value = value, .line = target_tok.line, .col = target_tok.col } };
         }
         // BUG-arraynameassign: an array name without a subscript is not a
         // variable. SAS 9.4: `array r[3] r1-r3; r = 1;` is

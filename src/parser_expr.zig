@@ -984,6 +984,8 @@ pub const Parser = struct {
             .name = call_name,
             .args = try args.toOwnedSlice(self.arena),
             .qq = qq,
+            .line = name_tok.line,
+            .col = name_tok.col,
         } });
     }
 

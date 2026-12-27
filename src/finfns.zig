@@ -48,7 +48,7 @@ pub fn dispatch(ev: *eval.Evaluator, name: []const u8, args: []const Value) eval
             (isMiss(a) and p <= 0) or
             (isMiss(n) and (a <= 0 or p <= 0 or a * r >= p)))
         {
-            note(ev, "Invalid argument to function MORT.", .{});
+            fns.invalidArgNote(ev, "MORT", true);
             return Value.missing;
         }
         const pw = std.math.pow(f64, 1 + r, n);
@@ -73,7 +73,7 @@ pub fn dispatch(ev: *eval.Evaluator, name: []const u8, args: []const Value) eval
             (isMiss(f) and p <= 0) or
             (isMiss(n) and (f <= 0 or p <= 0 or f * r >= p)))
         {
-            note(ev, "Invalid argument to function SAVING.", .{});
+            fns.invalidArgNote(ev, "SAVING", true);
             return Value.missing;
         }
         const pw = std.math.pow(f64, 1 + r, n);
