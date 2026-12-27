@@ -39,6 +39,12 @@ pub fn resetPerRun() void {
     assigned = .empty;
 }
 
+/// Whether an OPEN handle holds a data set and its current row.
+pub fn anyOpen() bool {
+    for (opens.items) |o| if (o.open) return true;
+    return false;
+}
+
 fn arena() std.mem.Allocator {
     if (g_arena == null) g_arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
     return g_arena.?.allocator();
@@ -169,6 +175,13 @@ fn loadFromDisk(name: []const u8) ?*Dataset {
     return ds;
 }
 
+fn has(name: []const u8) bool {
+    const lib = bound orelse return false;
+    if (lib.has(name)) return true;
+    const dot = std.mem.lastIndexOfScalar(u8, name, '.') orelse return false;
+    return lib.has(name[dot + 1 ..]);
+}
+
 fn find(name: []const u8) ?*Dataset {
     const lib = bound orelse return null;
     if (lib.find(name)) |ds| return ds; // handles `work.` + one-level names
@@ -200,7 +213,7 @@ const miss = std.math.nan(f64);
 /// EXIST(member): 1 if the data set is in the library or on disk under a bound
 /// libref (BUG-existdisk), else 0.
 pub fn exist(name: []const u8) f64 {
-    if (find(name) != null) return 1;
+    if (has(name)) return 1;
     return if (diskPath(name) != null) 1 else 0;
 }
 

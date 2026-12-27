@@ -18,6 +18,7 @@
 const std = @import("std");
 const Value = @import("value.zig").Value;
 const VarType = @import("pdv.zig").VarType;
+const Pack = @import("rowpack.zig").Pack;
 
 /// `format` is the display format a `format` statement attached to this
 /// variable (null = default rendering); PROC PRINT applies it. Optional +
@@ -52,6 +53,13 @@ pub const Dataset = struct {
     /// file's own times.
     crdate: ?f64 = null,
     modate: ?f64 = null,
+    /// Where appended rows go when it is not `arena`: the session's row heap
+    /// (rowpack.zig), which is freed between steps.
+    row_arena: ?std.mem.Allocator = null,
+    /// The packed rows, and whether they are the only copy: then `rows` has the
+    /// right length and an invalid pointer until `Library.find` unpacks it.
+    pack: ?*Pack = null,
+    parked: bool = false,
 
     pub fn stamp(self: *Dataset) void {
         const now = nowDatetime();
@@ -126,14 +134,28 @@ pub const Dataset = struct {
     /// column, in order); char bytes are duped so the row outlives its source.
     pub fn appendRow(self: *Dataset, values: []const Value) !void {
         std.debug.assert(values.len == self.columns.items.len);
-        const cells = try self.arena.alloc(Value, values.len);
-        for (values, 0..) |v, i| {
-            cells[i] = switch (v) {
-                .num => v,
-                .str => |s| .{ .str = try self.arena.dupe(u8, s) },
-            };
-        }
-        try self.rows.append(self.arena, cells);
+        const cells = try self.rowAllocator().dupe(Value, values);
+        try self.appendCells(cells);
+    }
+
+    pub fn rowAllocator(self: *const Dataset) std.mem.Allocator {
+        return self.row_arena orelse self.arena;
+    }
+
+    /// `appendRow` for a row already allocated from `rowAllocator()`: the
+    /// Dataset takes `cells` and replaces each text with its own copy. A text
+    /// equal to the one above it shares that copy.
+    pub fn appendCells(self: *Dataset, cells: []Value) !void {
+        const a = self.rowAllocator();
+        const above: []const Value = if (self.rows.getLastOrNull()) |r| (if (r.len == cells.len) r else &.{}) else &.{};
+        for (cells, 0..) |*c, i| switch (c.*) {
+            .num => {},
+            .str => |s| c.* = if (above.len > 0 and above[i] == .str and std.mem.eql(u8, above[i].str, s))
+                above[i]
+            else
+                .{ .str = try a.dupe(u8, s) },
+        };
+        try self.rows.append(a, cells);
     }
 
     pub fn rowCount(self: *const Dataset) usize {

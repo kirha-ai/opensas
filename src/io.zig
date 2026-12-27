@@ -1398,11 +1398,11 @@ pub fn seedColumns(ds: *Dataset, pdv: *const Pdv) std.mem.Allocator.Error!void {
 /// value from the PDV by name (missing-of-type if the variable is absent).
 /// `appendRow` dupes any char bytes, so the row outlives this PDV state.
 pub fn snapshot(ds: *Dataset, pdv: *const Pdv) std.mem.Allocator.Error!void {
-    const cells = try ds.arena.alloc(Value, ds.columns.items.len);
+    const cells = try ds.rowAllocator().alloc(Value, ds.columns.items.len);
     for (ds.columns.items, 0..) |col, i| {
         cells[i] = pdv.get(col.name) orelse missingOf(col.type);
     }
-    try ds.appendRow(cells);
+    try ds.appendCells(cells);
 }
 
 /// Resolve each column of `ds` to its PDV slot, ONCE per source

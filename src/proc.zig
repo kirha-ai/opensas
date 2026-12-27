@@ -38,6 +38,7 @@ const ast = @import("ast.zig");
 const listing_center = @import("listing_center.zig");
 const means_listing = @import("means_listing.zig");
 const io = @import("io.zig"); // reuse the DATA-step WHERE / dataset-option evaluator
+const rowpack = @import("rowpack.zig");
 const dsfns = @import("dsfns.zig"); // libref→dir map for on-disk member deletes
 
 const Token = lex.Token;
@@ -422,7 +423,9 @@ pub fn runSort(cx: ProcCtx, toks: []const Token) diag.Error!void {
     // data=x(where=/keep=/drop=/rename=) and a `where …;` statement filter rows/cols
     // BEFORE sorting instead of being skipped. Returns `raw` itself when nothing
     // filters (byte-identical path). A WHERE may sit before OR after BY.
-    const src = try procInput(arena, raw, toks, diags);
+    // A filtered copy lives in row memory; `keep` below makes it a member.
+    const rows_a = lib.rowAllocator();
+    var src = try procInput(rows_a, raw, toks, diags);
 
     // OUT= produces a sorted copy (sharing the immutable row slices) and leaves the
     // source untouched; otherwise we sort in place — and if input options produced a
@@ -438,11 +441,15 @@ pub fn runSort(cx: ProcCtx, toks: []const Token) diag.Error!void {
         o.ds_type = src.ds_type; // STAT-DATASET-001: SORT OUT= keeps TYPE= (SAS 9.4 run: CORR stays CORR)
         o.label = src.label; // GH#68: and the data set label (SAS 9.4: a FREQ OUT= sorted with OUT= compares with no label difference)
         for (src.columns.items) |c| try o.columns.append(arena, c); // full struct: keep format/informat/label (GH#49)
-        try o.rows.appendSlice(arena, src.rows.items);
+        o.row_arena = rows_a;
+        try o.rows.appendSlice(rows_a, src.rows.items);
         if (!out_null) try lib.put(out_name.?, o);
         break :blk o;
     } else blk: {
-        if (src != raw) try lib.put(raw.name, src); // filtered copy → persist in place
+        if (src != raw) {
+            src = try rowpack.keep(arena, src);
+            try lib.put(raw.name, src); // filtered copy → persist in place
+        }
         break :blk src;
     };
 
@@ -572,7 +579,7 @@ pub fn runSort(cx: ProcCtx, toks: []const Token) diag.Error!void {
                 else
                     sameKey(rows[w - 1], rows[r], keys.items);
                 if (is_dup) {
-                    if (dupout_name != null) try dups.append(arena, rows[r]);
+                    if (dupout_name != null) try dups.append(rows_a, rows[r]);
                 } else {
                     rows[w] = rows[r];
                     w += 1;
@@ -588,10 +595,11 @@ pub fn runSort(cx: ProcCtx, toks: []const Token) diag.Error!void {
             const d = try arena.create(Dataset);
             d.* = Dataset.init(arena, dn);
             for (target.columns.items) |c| try d.columns.append(arena, c); // full struct: keep format/informat/label
-            try d.rows.appendSlice(arena, dups.items);
+            d.row_arena = rows_a;
+            try d.rows.appendSlice(rows_a, dups.items);
             try lib.put(dn, d);
             // dupout=X(keep=/drop=/rename=) — same option path as out= (F4).
-            try applyOutOptions(arena, d, toks, diags, "dupout");
+            try applyOutOptions(rows_a, d, toks, diags, "dupout");
         }
     }
 
@@ -612,7 +620,7 @@ pub fn runSort(cx: ProcCtx, toks: []const Token) diag.Error!void {
 
     // OUT=X(keep=/drop=/rename=) applied AFTER the sort, so a BY variable that
     // keep= excludes is still present while sorting (BUG-procoutkeep).
-    if (out_name != null) try applyOutOptions(arena, target, toks, diags, "out");
+    if (out_name != null) try applyOutOptions(rows_a, target, toks, diags, "out");
 }
 
 /// Equal on EVERY column — the NODUPREC "exact duplicate row" test.
@@ -7980,7 +7988,7 @@ pub fn runContents(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) di
     if (in_name) |n| if (contentsAllLib(n)) |prefix| {
         if (noprint) return;
         var members: std.ArrayList(*Dataset) = .empty;
-        for (lib.names.items, 0..) |nm, k| if (memberInLib(nm, prefix)) try members.append(arena, lib.sets.items[k]);
+        for (lib.names.items, 0..) |nm, k| if (memberInLib(nm, prefix)) try members.append(arena, lib.at(k));
         // SAS 9.4M9 (STAT-CONTENTS-001 dev3 probes): DATA=_ALL_ lists the
         // Position tables in member-name order, not creation order.
         const sorted = try arena.dupe(*Dataset, members.items);
@@ -7992,7 +8000,7 @@ pub fn runContents(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) di
         if (try contentsRouted(cx, out, sorted, varnum, short, false, position_opt)) return;
         var any = false;
         for (lib.names.items, 0..) |nm, k| if (memberInLib(nm, prefix)) {
-            try printOneContents(arena, out, lib.sets.items[k], varnum, short);
+            try printOneContents(arena, out, lib.at(k), varnum, short);
             any = true;
         };
         if (!any) unsupported("PROC CONTENTS: no members in the library");
@@ -13037,8 +13045,7 @@ pub fn decodeProcBy(arena: std.mem.Allocator, encoded: []const []const u8) error
 }
 
 pub fn lastDataset(lib: *Library) ?*Dataset {
-    const n = lib.sets.items.len;
-    return if (n == 0) null else lib.sets.items[n - 1];
+    return lib.last();
 }
 
 pub fn eqi(a: []const u8, b: []const u8) bool {

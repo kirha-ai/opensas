@@ -5,6 +5,7 @@ pub const diag = @import("diag.zig");
 pub const ast = @import("ast.zig");
 pub const pdv = @import("pdv.zig");
 pub const dataset = @import("dataset.zig");
+pub const rowpack = @import("rowpack.zig");
 pub const sashelp = @import("sashelp.zig");
 pub const lexer = @import("lexer.zig");
 pub const parser_expr = @import("parser_expr.zig");
@@ -341,6 +342,7 @@ test {
     _ = @import("ast.zig");
     _ = @import("pdv.zig");
     _ = @import("dataset.zig");
+    _ = @import("rowpack.zig");
     _ = @import("lexer.zig");
     _ = @import("parser_expr.zig");
     _ = @import("parser.zig");

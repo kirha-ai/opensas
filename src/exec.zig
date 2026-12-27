@@ -30,6 +30,7 @@ const pdv_mod = @import("pdv.zig");
 const Pdv = pdv_mod.Pdv;
 const missingOf = pdv_mod.missingOf;
 const Dataset = @import("dataset.zig").Dataset;
+const Heap = @import("rowpack.zig").Heap;
 const eval = @import("eval.zig");
 const io = @import("io.zig");
 const format = @import("format.zig");
@@ -178,6 +179,9 @@ pub const Library = struct {
     readonly_refs: []const []const u8 = &.{},
     /// The run's reporter, so `put` can emit the SAS read-only ERROR. Set by main.
     diags: ?*diag.Diagnostics = null,
+    /// The run's row heap (rowpack.zig). Set by main; without one (unit tests)
+    /// rows stay in the run arena and are never packed.
+    heap: ?*Heap = null,
 
     /// Next DATAn member name (see `datan`).
     pub fn nextDataN(self: *Library) ![]const u8 {
@@ -298,15 +302,49 @@ pub const Library = struct {
         self.index.put(self.arena, key, self.sets.items.len - 1) catch {};
     }
 
+    /// Whether a member exists, without unpacking its rows.
+    pub fn has(self: *Library, name: []const u8) bool {
+        return self.member(name) != null;
+    }
+
+    /// The member at `i`, with its rows in memory.
+    pub fn at(self: *Library, i: usize) *Dataset {
+        const ds = self.sets.items[i];
+        if (ds.parked) self.heap.?.unpark(ds) catch @panic("out of memory");
+        return ds;
+    }
+
+    pub fn last(self: *Library) ?*Dataset {
+        const n = self.sets.items.len;
+        return if (n == 0) null else self.at(n - 1);
+    }
+
+    /// For rows, and for copies of data sets that only this step reads.
+    pub fn rowAllocator(self: *const Library) std.mem.Allocator {
+        return if (self.heap) |h| h.allocator() else self.arena;
+    }
+
+    /// Start a step: pack the data sets and free the rows of earlier steps when
+    /// those take more than the limit. Nothing may hold a row across this call.
+    pub fn parkRows(self: *Library) Error!void {
+        const h = self.heap orelse return;
+        // ponytail: an OPEN handle (%SYSFUNC(OPEN)) keeps rows in use, so nothing
+        // is packed until the program closes it.
+        if (h.overLimit() and !dsfns.anyOpen()) try h.park(self.arena, self.sets.items);
+    }
+
     pub fn find(self: *Library, name: []const u8) ?*Dataset {
+        return self.at(self.member(name) orelse return null);
+    }
+
+    fn member(self: *Library, name: []const u8) ?usize {
         const s = stripWork(name);
-        if (self.slotOf(s)) |i| return self.sets.items[i];
+        if (self.slotOf(s)) |i| return i;
         // Index miss: genuinely absent, OR an in-place PROC DATASETS rename added a
         // name the index never saw. Fall back to the authoritative scan so a renamed
         // member stays findable (dd_change_delete). SET/JOIN/PROC inputs hit the
         // index, so this scan runs only for the rare absent/renamed lookup.
-        if (self.scanSlot(s)) |i| return self.sets.items[i];
-        return null;
+        return self.scanSlot(s);
     }
 
     /// Verified O(1) index probe against the WORK-stripped name `s`. Reindexes first
@@ -5386,7 +5424,7 @@ pub const Executor = struct {
     /// io.applyObsSlice — the MODIFY commit's filtered-row → master-row map.
     fn applyWhereStmt(self: *Executor, src: *Dataset, obs_out: ?*?[]const usize) Error!*Dataset {
         const e = self.where_expr orelse return src;
-        const a = self.arena;
+        const a = self.lib.rowAllocator();
         // A WHERE variable must exist on the source — eval maps an unknown name
         // to missing, which silently filtered EVERY row; SAS errors
         // "Variable X is not on file" (BUG-wherevar). Error reported inside;
@@ -5493,23 +5531,25 @@ pub const Executor = struct {
             // bound the read (BUG-globalobs). Slice a COPY — the library dataset
             // must stay whole for later reads.
             if (!io.globalObsActive()) return self.stampPhys(try self.finishResolve(ds, &.{}, where_first, srcobs), ds.rowCount());
+            const rows_a = self.lib.rowAllocator();
             const copy = try self.arena.create(Dataset);
-            copy.* = Dataset.init(self.arena, ds.name);
+            copy.* = Dataset.init(rows_a, ds.name);
             copy.sortseq_linguistic = ds.sortseq_linguistic;
-            try copy.columns.appendSlice(self.arena, ds.columns.items);
-            try copy.rows.appendSlice(self.arena, ds.rows.items);
-            try io.applyDatasetOptionsObs(self.arena, copy, &.{}, self.diags, true, where_first, srcobs, &.{}); // INPUT
+            try copy.columns.appendSlice(rows_a, ds.columns.items);
+            try copy.rows.appendSlice(rows_a, ds.rows.items);
+            try io.applyDatasetOptionsObs(rows_a, copy, &.{}, self.diags, true, where_first, srcobs, &.{}); // INPUT
             return self.stampPhys(try self.finishResolve(copy, &.{}, where_first, srcobs), ds.rowCount());
         }
         const src = self.lib.find(ref0.name) orelse return null;
         const opts = ref0.opts;
+        const rows_a = self.lib.rowAllocator();
         const copy = try self.arena.create(Dataset);
-        copy.* = Dataset.init(self.arena, src.name);
+        copy.* = Dataset.init(rows_a, src.name);
         copy.sortseq_linguistic = src.sortseq_linguistic;
-        try copy.columns.appendSlice(self.arena, src.columns.items);
-        try copy.rows.appendSlice(self.arena, src.rows.items);
+        try copy.columns.appendSlice(rows_a, src.columns.items);
+        try copy.rows.appendSlice(rows_a, src.rows.items);
         const toks = self.lexOpts(opts) catch |e| return if (e == error.OutOfMemory) error.OutOfMemory else copy;
-        try io.applyDatasetOptionsObs(self.arena, copy, toks, self.diags, true, where_first, srcobs, &.{}); // INPUT: DKRICOND=ERROR (GH#71)
+        try io.applyDatasetOptionsObs(rows_a, copy, toks, self.diags, true, where_first, srcobs, &.{}); // INPUT: DKRICOND=ERROR (GH#71)
         return self.stampPhys(try self.finishResolve(copy, toks, where_first, srcobs), src.rowCount());
     }
 

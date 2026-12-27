@@ -533,3 +533,16 @@ header or function comment), with its guard and its check.
   wrap at their LRECL. Do not settle this value against SAS Studio, whose
   interactive default is shorter. A program that PUTs longer lines and wants
   them whole says `options linesize=max;`.
+
+- D-037 **ROWS LIVE IN THE SESSION'S ROW HEAP; A STEP KEEPS NO POINTER TO THEM**
+  [files: src/rowpack.zig, src/dataset.zig, src/exec.zig, src/main.zig]
+  Before a DATA or PROC step, when live rows take more than 256 MB, every data
+  set of the library is packed by column and the row heap is freed
+  (`Library.parkRows`). So: (a) reach a member through `Library.find`, `at` or
+  `last`, which unpack it, and use `has` to ask only whether it exists; never
+  read rows through `lib.sets.items`. (b) Whatever outlives the step (a format,
+  a macro variable, a name computed from a value) copies its text to the run
+  arena. (c) New rows and step-only copies go to `lib.rowAllocator()`; rows in
+  the run arena still work, but that memory stays until the program ends.
+  `OPENSAS_ROW_LIMIT_MB=0` packs before every step: run the corpus with it after
+  a change here.
