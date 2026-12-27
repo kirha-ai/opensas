@@ -99,6 +99,12 @@ header or function comment), with its guard and its check.
   handling path (and any required diagnostic) is updated in the same change;
   never keep a private keyword list. Goal: legal globals must neither hard-error
   nor silently lose their effects. Check: parser.zig D-014 layering test.
+  Amendment (BUG-formatglobalstmt, BUG-globalstmtloops): a PROC statement loop
+  takes this arm through `parser.midStepGlobalEnd` (built on
+  `isMidStepSkippable`), not its own keyword list. PROC SQL is the exception:
+  `main.segments` does not hoist out of it, so it RUNS OPTIONS, FILENAME and ODS
+  where they stand through `sql.global_hook`, and skips only LIBNAME and the
+  inert set; with no hook installed the statement fails loud.
 
 - D-022 **X AND `ODS <destination>` ARE INERT BY DESIGN — AND THE TWO THAT ARE
   OBSERVABLE FROM OUTSIDE THE SESSION CARRY A NOTE, SO D-002 HAS AN EXPLICIT
