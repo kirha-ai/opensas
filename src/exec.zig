@@ -8243,7 +8243,7 @@ pub const Executor = struct {
         hashSortEntries(h); // ordered: hash writes rows in key order (BUG-hashordered)
         if (h.ordered != .none) try self.hashReindex(h); // sort moved slots (PERF-hashscan)
         const ds = try self.arena.create(Dataset);
-        ds.* = Dataset.init(self.arena, dsname);
+        ds.* = Dataset.init(self.arena, try self.arena.dupe(u8, dsname)); // a computed name dies with the row
         const first = if (h.entries.items.len > 0) h.entries.items[0] else null;
         // SAS .output() writes ONLY the DEFINEDATA variables; a key is written only
         // when it is also defined as data (BUG-hashoutputkeys) — keys are not dumped
