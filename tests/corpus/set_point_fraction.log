@@ -1,0 +1,13 @@
+p=0.5 i=1 _ERROR_=0
+p=3.999 i=3 _ERROR_=0
+p=2.5 i=2 _ERROR_=0
+p=0.0001 i=1 _ERROR_=0
+NOTE: SET POINT= invalid observation number -0.5: x has 3 observations
+p=-0.5 i=. _ERROR_=1
+NOTE: SET POINT= invalid observation number -0.0001: x has 3 observations
+p=-0.0001 i=. _ERROR_=1
+NOTE: SET POINT= invalid observation number 4.2: x has 3 observations
+p=4.2 i=. _ERROR_=1
+p=1E-20 i=1 _ERROR_=0
+p=3.0000001 i=3 _ERROR_=0
+p=1.9999999 i=1 _ERROR_=0

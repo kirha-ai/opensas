@@ -44,7 +44,9 @@ pub const Counts = struct {
                 1 => '.',
                 else => @as(u8, @intCast(rank - 2)) + 'A',
             };
-            try self.row(a, out, &table, &.{code}, Value.specialMissing(code), count);
+            // the ordinary missing prints as OPTIONS MISSING= says (SAS 9.4 M9: X)
+            const shown: u8 = if (code == '.') @import("../io.zig").global_missing else code;
+            try self.row(a, out, &table, &.{shown}, Value.specialMissing(code), count);
         }
         // M9 encodes the labeled total as numeric zero in the output dataset.
         if (distinct > 1) try self.row(a, out, &table, "Total", b.n(0), self.missing);

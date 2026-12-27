@@ -1,0 +1,2 @@
+UNSUPPORTED: PROC SQL: DESCRIBE VIEW is not supported
+NOTE: SQL view WORK.V has been defined.

@@ -1,0 +1,112 @@
+--- log ls=20, set a
+fter this PUT
+123456 123456 123456
+123456 abcdefghij
+123456
+abcdefghijklmnopqrst
+uvwxyzABCDEFGHIJKLMN
+OPQRSTUVWXYZ
+a=123456
+b=abcdefghij
+a=123456
+b=abcdefghij
+                 xyz
+k
+
+q
+              123456
+123456
+123456
+--- next step: back at 64
+123456 123456 123456 123456 123456 123456 123456 123456 123456
+123456 123456 123456 123456 123456 123456
+123456 123456 123456 123456 123456 123456 123456 123456 123456
+123456 123456 123456 123456 123456 123456
+--- linesize=200 above the system option
+123456 123456 123456 123456 123456 123456 123456 123456 123456 123456 123456 123456 123456 123456 123456 123456 123456 123456 123456 123456 123456 123456 123456 123456 123456 123456 123456 123456
+123456 123456 123456
+--- a branch that ne
+ver runs
+123456 123456 123456
+123456 123456 123456
+--- ls=20 then ls=30: 30 for b
+oth
+123456 123456 123456 123456
+123456 123456
+123456 123456 123456 123456
+123456 123456
+--- linesize=20 ls=30 in one s
+tatement
+123456 123456 123456 123456
+123456 123456
+--- ls=10,
+ the small
+est
+xyzxyzxyzx
+yzxyz
+--- error dump at ls=30
+s=abcdefghijklmnopqrst
+t=abcdefghijklmnopqrst
+u=abcdefghijklmnopqrst
+v=abcdefghijklmnopqrst
+_ERROR_=1 _N_=1
+--- narrower than the system option
+123456 123456 123456 123456 123456 123456 123456 123456 123456
+123456 123456 123456 123456
+WARNING: LINESIZE=256 overrides LINESIZE value given for FILE LOG.
+--- log ls=300 is 256
+abcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdef
+ghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghij
+--- print ls=20 leaves the log at 64
+123456 123456 123456 123456 123456 123456 123456 123456 123456
+123456 123456 123456
+123456 123456 123456 123456 123456 123456 123456 123456 123456
+123456 123456 123456
+WARNING: LINESIZE=256 overrides LINESIZE value given for FILE PRINT.
+f1 [123456 123456 123456]
+f1 [123456 abcdefghij]
+f1 [123456]
+f1 [abcdefghijklmnopqrst]
+f1 [uvwxyzABCDEFGHIJKLMN]
+f1 [OPQRSTUVWXYZ]
+f1 []
+f1 [q]
+f1 [              123456]
+f1 [123456]
+f1 [123456]
+--- lrecl=30 ls=20: wraps
+ at 20; the log ls=25 ser
+ves PUTLOG
+123456 123456 123456
+123456 123456 123456
+123456 123456
+f2 [123456 123456 123456]
+f2 [123456 123456 123456]
+--- lrecl=10 ls=20: wrapped at 20, then cut to 10
+WARNING: Truncated record.
+between
+WARNING: Truncated record.
+WARNING: Truncated record.
+f3 [123456 123]
+f3 [          ]
+f3 [short]
+f3 [abcdefghij]
+--- FILENAME lrecl=15, FILE ls=20
+WARNING: Truncated record.
+WARNING: Truncated record.
+f4 [123456 123456 1]
+f4 [123456 abcdefgh]
+f4 [123456]
+--- ls=20, ls=40, none: 40 for all three
+f5 [123456 123456 123456 123456 123456]
+f5 [123456]
+f5 [123456 123456 123456 123456 123456]
+f5 [123456 123456 123456]
+f5 [123456 123456 123456 123456 123456]
+f5 [123456 123456 123456]
+--- log ls=20 leaves
+ the file alone; ls=
+32767 on a file
+123456 123456 123456
+123456
+len=83

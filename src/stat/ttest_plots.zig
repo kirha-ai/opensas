@@ -86,7 +86,7 @@ pub fn validate(cx: proc.ProcCtx, s: decl.Spec) diag.Error!void {
     const o = s.options.plots;
     if (!active(cx) or o.none or s.options.plots_none or s.summary != null) return;
     const unsupported = "TTEST default SummaryPanel graphics are not implemented; explicit PLOTS(ONLY)=INTERVAL or QQ is supported";
-    if (!o.explicit) return proc.missingDefaultGraph(cx.diags, s.line, unsupported, .{});
+    if (!o.explicit) return proc.missingDefaultGraph(cx, s.line, unsupported, .{});
     if (!o.only) return proc.failGap(cx.diags, s.line, unsupported, .{});
     if (s.crossover != null or s.options.distribution != .normal) return proc.failGap(cx.diags, s.line, "TTEST crossover/lognormal graphics are not implemented", .{});
     for (o.requests) |request| switch (request) {

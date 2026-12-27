@@ -1,0 +1,11 @@
+n[1]=m1 nobs=0 sb= 
+n[2]=m2 nobs=0 sb= 
+n[3]=s1 nobs=3 sb=a
+n[4]=s2 nobs=3 sb=aa DESCENDING b
+s3 [  ]
+NOTE: No observations in data set WORK.E.
+%nosuchmac(1)
+a,b,c
+2,y,1
+1,x,2
+2,x,3

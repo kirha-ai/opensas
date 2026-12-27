@@ -1,0 +1,3 @@
+NOTE: SQL view WORK.V has been defined.
+ERROR: Unable to create WORK.T.VIEW because WORK.T.DATA already exists.
+ERROR: SQL view was not defined due to errors.

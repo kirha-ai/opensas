@@ -15,11 +15,11 @@ S1 34
 S2 28
 ;
 run;
-libname w "tests/corpus/includes/flm";
+libname w ".zig-cache/corpus-scratch/flm";
 proc copy in=work out=w;
   select src;
 run;
-libname f "tests/corpus/includes/flm/src.sas7bdat";
+libname f ".zig-cache/corpus-scratch/flm/src.sas7bdat";
 data back;
   set f.src;
 run;

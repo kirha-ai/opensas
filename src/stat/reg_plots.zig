@@ -108,5 +108,5 @@ pub fn check(cx: proc.ProcCtx, spec: reg.Spec, limit: Limit, groups: anytype, pr
             missing = missing or (heat_maps and !limit.only);
         }
     };
-    if (missing) try proc.missingDefaultGraph(cx.diags, 0, "PROC REG: default ODS graphics are not implemented; use ODS GRAPHICS OFF or PLOTS=NONE", .{});
+    if (missing) try proc.missingDefaultGraph(cx, 0, "PROC REG: default ODS graphics are not implemented; use ODS GRAPHICS OFF or PLOTS=NONE", .{});
 }

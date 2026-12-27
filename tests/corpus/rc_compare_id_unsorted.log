@@ -1,12 +1,14 @@
 NOTE(expanded L3): The file WORK._O (memtype=DATA) was not found, but appears on a DELETE statement.
-WARNING(expanded L2): The data set _c is not sorted by the ID variables. Observations will be matched using NOTSORTED logic with the assumption that the observations correspond one-to-one.
+WARNING(expanded L2): The data set WORK._C is not sorted by the ID variables. Observations will be matched using NOTSORTED logic with the assumption that the observations correspond one-to-one.
+NOTE: At observation 2 the current and previous ID values are:
 ERROR(expanded L2): The ID variable values do not match at observation 2 in the base data set _b and observation 2 in the comparison data set _c.
 WARNING: The data set WORK._O may be incomplete.  When this step was stopped there were 2 observations and 4 variables.
 NOTE: The SAS System stopped processing this step because of errors.
 S late 32960 exists=1
 R late BASE 1 k=1 v=10
 R late COMPARE 1 k=2 v=20
-WARNING(expanded L2): The data set _b is not sorted by the ID variables. Observations will be matched using NOTSORTED logic with the assumption that the observations correspond one-to-one.
+WARNING(expanded L2): The data set WORK._B is not sorted by the ID variables. Observations will be matched using NOTSORTED logic with the assumption that the observations correspond one-to-one.
+NOTE: At observation 3 the current and previous ID values are:
 ERROR(expanded L2): The ID variable values do not match at observation 3 in the base data set _b and observation 5 in the comparison data set _c.
 WARNING: The data set WORK._O may be incomplete.  When this step was stopped there were 10 observations and 4 variables.
 NOTE: The SAS System stopped processing this step because of errors.
@@ -21,8 +23,10 @@ R mid BASE 2 k=5 v=50
 R mid COMPARE 4 k=5 v=50
 R mid DIF 2 k=5 v=0
 R mid PERCENT 2 k=5 v=0
-WARNING(expanded L2): The data set _b is not sorted by the ID variables. Observations will be matched using NOTSORTED logic with the assumption that the observations correspond one-to-one.
-WARNING(expanded L2): The data set _c is not sorted by the ID variables. Observations will be matched using NOTSORTED logic with the assumption that the observations correspond one-to-one.
+WARNING(expanded L2): The data set WORK._B is not sorted by the ID variables. Observations will be matched using NOTSORTED logic with the assumption that the observations correspond one-to-one.
+NOTE: At observation 3 the current and previous ID values are:
+WARNING(expanded L2): The data set WORK._C is not sorted by the ID variables. Observations will be matched using NOTSORTED logic with the assumption that the observations correspond one-to-one.
+NOTE: At observation 3 the current and previous ID values are:
 ERROR(expanded L2): The ID variable values do not match at observation 4 in the base data set _b and observation 4 in the comparison data set _c.
 WARNING: The data set WORK._O may be incomplete.  When this step was stopped there were 12 observations and 4 variables.
 NOTE: The SAS System stopped processing this step because of errors.
@@ -39,8 +43,10 @@ R afterx BASE 3 k=2 v=20
 R afterx COMPARE 3 k=2 v=20
 R afterx DIF 3 k=2 v=0
 R afterx PERCENT 3 k=2 v=0
-WARNING(expanded L2): The data set _b is not sorted by the ID variables. Observations will be matched using NOTSORTED logic with the assumption that the observations correspond one-to-one.
-WARNING(expanded L2): The data set _c is not sorted by the ID variables. Observations will be matched using NOTSORTED logic with the assumption that the observations correspond one-to-one.
+WARNING(expanded L2): The data set WORK._B is not sorted by the ID variables. Observations will be matched using NOTSORTED logic with the assumption that the observations correspond one-to-one.
+NOTE: At observation 2 the current and previous ID values are:
+WARNING(expanded L2): The data set WORK._C is not sorted by the ID variables. Observations will be matched using NOTSORTED logic with the assumption that the observations correspond one-to-one.
+NOTE: At observation 2 the current and previous ID values are:
 ERROR(expanded L2): The ID variable values do not match at observation 2 in the base data set _b and observation 2 in the comparison data set _c.
 WARNING: The data set WORK._O may be incomplete.  When this step was stopped there were 4 observations and 4 variables.
 NOTE: The SAS System stopped processing this step because of errors.
@@ -49,8 +55,10 @@ R both1 BASE 1 k=3 v=30
 R both1 COMPARE 1 k=3 v=30
 R both1 DIF 1 k=3 v=0
 R both1 PERCENT 1 k=3 v=0
-WARNING(expanded L2): The data set _b is not sorted by the ID variables. Observations will be matched using NOTSORTED logic with the assumption that the observations correspond one-to-one.
-WARNING(expanded L2): The data set _c is not sorted by the ID variables. Observations will be matched using NOTSORTED logic with the assumption that the observations correspond one-to-one.
+WARNING(expanded L2): The data set WORK._B is not sorted by the ID variables. Observations will be matched using NOTSORTED logic with the assumption that the observations correspond one-to-one.
+NOTE: At observation 2 the current and previous ID values are:
+WARNING(expanded L2): The data set WORK._C is not sorted by the ID variables. Observations will be matched using NOTSORTED logic with the assumption that the observations correspond one-to-one.
+NOTE: At observation 2 the current and previous ID values are:
 ERROR(expanded L2): The ID variable values do not match at observation 2 in the base data set _b and observation 2 in the comparison data set _c.
 WARNING: The data set WORK._O may be incomplete.  When this step was stopped there were 4 observations and 4 variables.
 WARNING: Data set WORK._O was not replaced because this step was stopped.

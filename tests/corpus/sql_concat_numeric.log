@@ -1,0 +1,4 @@
+NOTE: Numeric values have been converted to character values at the places given by: (Line):(Column).
+c=1x
+ERROR: Concatenation (||) requires character operands.
+NOTE: The SAS System stopped processing this step because of errors.

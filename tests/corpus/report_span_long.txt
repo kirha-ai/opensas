@@ -1,0 +1,109 @@
+S1
+  A much
+  longer
+  spanning
+  header
+  text
+  here
+  g
+  a
+  a
+  b
+  b
+S2
+     A much
+     longer
+   spanning
+     header
+  text here
+          k
+          7
+S3
+  A much longer spanning header text here
+  g                 k
+  a                 1
+  a                 2
+  b                 1
+  b                 3
+S4
+               A much
+               longer
+             spanning
+               header
+            text here
+  g                 k          x
+  a                 1         10
+  a                 2         20
+  b                 1         30
+  b                 3         40
+S5
+            A much longer spanning header text here
+  g                 k          x
+  a                 1         10
+  a                 2         20
+  b                 1         30
+  b                 3         40
+S6
+  A much
+  longer
+  spanning
+  header
+  text
+  here
+  g                 k          x
+  a                 1         10
+  a                 2         20
+  b                 1         30
+  b                 3         40
+S7
+                          A much
+                          longer
+                        spanning
+                          header
+                       text here
+  g                 k          x
+  a                 1         10
+  a                 2         20
+  b                 1         30
+  b                 3         40
+S8
+    -A much
+     longer
+   spanning
+     header
+       text
+      here-
+          k          x
+          7        100
+S9
+     Twelve
+      chars
+          k          x
+          7        100
+S10
+  Exactly 9
+          k          x
+          7        100
+S11
+                  Ten
+               chars.
+  g                 k          x
+  a                 1         10
+  a                 2         20
+  b                 1         30
+  b                 3         40
+S12
+  Nine
+  char
+  g                 x
+  a                10
+  a                20
+  b                30
+  b                40
+S13
+  Elevench
+  g      k          x
+  a      1         10
+  a      2         20
+  b      1         30
+  b      3         40

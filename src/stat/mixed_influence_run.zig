@@ -55,7 +55,7 @@ pub fn validate(cx: proc.ProcCtx, s: anytype, m: anytype) diag.Error!void {
     if (s.options.method != .reml) return proc.failGap(cx.diags, options.line, "PROC MIXED: influence for this estimation method is not implemented", .{});
     for (options.effect) |ci| if (std.mem.indexOfScalar(usize, m.matrix.classes, ci) == null) return cx.diags.fail(error.ParseError, options.line, "PROC MIXED: INFLUENCE EFFECT requires CLASS variables", .{});
     if (options.iterations > 0 and (m.has_random or m.has_repeated)) return proc.failGap(cx.diags, options.line, "PROC MIXED: iterative covariance-parameter influence refits are not implemented", .{});
-    if (cx.graphsOnOrDestination() and !s.options.plots_none) try proc.missingDefaultGraph(cx.diags, options.line, "PROC MIXED: influence graphics are not implemented; specify PLOTS=NONE", .{});
+    if (cx.graphsOnOrDestination() and !s.options.plots_none) try proc.missingDefaultGraph(cx, options.line, "PROC MIXED: influence graphics are not implemented; specify PLOTS=NONE", .{});
     if (cx.capture) |capture| if (capture.wants("Influence")) return proc.failGap(cx.diags, options.line, "PROC MIXED: typed Influence output schema is not verified", .{});
 }
 fn number(a: std.mem.Allocator, out: *std.ArrayList(u8), value: ?f64) !void {

@@ -97,6 +97,31 @@ pub const Listing = struct {
         return true;
     }
 
+    /// D-035: would SAS draw one of the graphs `names` under the active
+    /// SELECT/EXCLUDE lists? Names are compared with the last part of each
+    /// listed path. With no names (not measured) only SELECT NONE and EXCLUDE
+    /// ALL are known to drop the graph.
+    pub fn wantsGraph(self: Listing, names: []const []const u8) bool {
+        if (self.overall == .none or self.destination == .none) return false;
+        if (names.len == 0) return true;
+        for (names) |name| {
+            if (wanted(self.overall, name) and wanted(self.destination, name)) return true;
+        }
+        return false;
+    }
+    fn wanted(list: List, name: []const u8) bool {
+        const patterns = switch (list) {
+            .all => return true,
+            .none => return false,
+            .select, .exclude => |patterns| patterns,
+        };
+        for (patterns) |pattern| {
+            const last = if (std.mem.lastIndexOfScalar(u8, pattern, '.')) |dot| pattern[dot + 1 ..] else pattern;
+            if (eq(last, name)) return list == .select;
+        }
+        return list == .exclude;
+    }
+
     pub fn filtered(self: Listing) bool {
         return !self.open or self.overall != .all or self.destination != .all;
     }
@@ -650,3 +675,21 @@ pub const Tables = struct {
         };
     }
 };
+
+test "wantsGraph follows the SELECT and EXCLUDE lists by graph name" {
+    const fit = [_][]const u8{ "FitPlot", "ResidualPlot" };
+    var l: Listing = .{};
+    try std.testing.expect(l.wantsGraph(&fit) and l.wantsGraph(&.{}));
+    l.overall = .none;
+    try std.testing.expect(!l.wantsGraph(&fit) and !l.wantsGraph(&.{}));
+    l.overall = .{ .exclude = &.{"fitplot"} };
+    try std.testing.expect(l.wantsGraph(&fit) and l.wantsGraph(&.{}) and !l.wantsGraph(&.{"FitPlot"}));
+    l.overall = .{ .exclude = &.{ "Reg.MODEL1.Fit.y.FitPlot", "ResidualPlot" } };
+    try std.testing.expect(!l.wantsGraph(&fit));
+    l.overall = .{ .select = &.{"ParameterEstimates"} };
+    try std.testing.expect(!l.wantsGraph(&fit) and l.wantsGraph(&.{}));
+    l.overall = .{ .select = &.{ "ParameterEstimates", "Loess.FitPlot" } };
+    try std.testing.expect(l.wantsGraph(&fit));
+    l.destination = .none;
+    try std.testing.expect(!l.wantsGraph(&fit));
+}

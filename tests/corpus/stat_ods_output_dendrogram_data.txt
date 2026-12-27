@@ -1,0 +1,216 @@
+# corpus assertions
+# Rows of the SAS 9.4 listing of this program: PROC CONTENTS metadata and the BEST16 values of each
+# ODS OUTPUT data set, in order. Long decimals carry a last-digit tolerance.
+row MEMLABEL NAME TYPE LENGTH FORMAT FORMATL FORMATD LABEL
+row Horizontal Dendrogram of Cluster Analysis Results Name 2 8 0 0 Name of Observation or Cluster
+row Horizontal Dendrogram of Cluster Analysis Results Parent 2 8 0 0 Parent of Observation or Cluster
+row Horizontal Dendrogram of Cluster Analysis Results Height 1 8 0 0 Average Distance Between Clusters
+row Obs Name Parent Height
+row 1 b CL5 0
+row 2 e CL5 0
+row 3 c CL4 0
+row 4 f CL4 0
+row 5 a CL3 0
+row 6 CL5 CL3 0.01951081784533~2e-12
+row 7 CL3 CL2 0.20509572749278~2e-12
+row 8 CL4 CL2 0.05853245353599~2e-12
+row 9 CL2 CL1 0.48861518343425~2e-12
+row 10 d CL1 0
+row 11 CL1 1.64192545385615~3e-12
+row MEMLABEL NAME TYPE LENGTH FORMAT FORMATL FORMATD LABEL
+row Criteria for the Number of Clusters PseudoF 1 8 0 0
+row Criteria for the Number of Clusters NumberOfClusters 1 8 0 0
+row Criteria for the Number of Clusters PseudoTSq 1 8 0 0
+row Obs PseudoF NumberOfClusters PseudoTSq
+row 1 3283.41666666667~7e-09 5 .
+row 2 874.977777777778~2e-09 4 .
+row 3 123.990445859873~2e-10 3 147
+row 4 28.8859956601569~6e-11 2 27.5273885350318~6e-11
+row grp=1
+row MEMLABEL NAME TYPE LENGTH FORMAT FORMATL FORMATD LABEL
+row Horizontal Dendrogram of Cluster Analysis Results grp 1 8 0 0
+row Horizontal Dendrogram of Cluster Analysis Results Name 2 20 0 0 Name of Observation or Cluster
+row Horizontal Dendrogram of Cluster Analysis Results Parent 2 20 0 0 Parent of Observation or Cluster
+row Horizontal Dendrogram of Cluster Analysis Results Height 1 8 0 0 Semi-Partial R-Squared
+row Obs grp Name Parent Height
+row 1 1 south-station CL4 0
+row 2 1 mid-station CL4 0
+row 3 1 east-station CL3 0
+row 4 1 west-station CL3 0
+row 5 1 north-station CL2 0
+row 6 1 CL4 CL2 0.01821493624772~2e-12
+row 7 1 CL2 CL1 0.1183970856102~2e-12
+row 8 1 CL3 CL1 0.04098360655738~2e-12
+row 9 1 CL1 0.8224043715847~2e-12
+row 10 2 south-station CL4 0
+row 11 2 west-station CL4 0
+row 12 2 north-station CL3 0
+row 13 2 east-station CL3 0
+row 14 2 CL3 CL2 0.01184834123223~2e-12
+row 15 2 CL4 CL2 0.00296208530806~2e-12
+row 16 2 CL2 CL1 0.3332345971564~2e-12
+row 17 2 mid-station CL1 0
+row 18 2 CL1 0.65195497630332~2e-12
+row MEMLABEL NAME TYPE LENGTH FORMAT FORMATL FORMATD LABEL
+row Criteria for the Number of Clusters grp 1 8 0 0
+row Criteria for the Number of Clusters PseudoF 1 8 0 0
+row Criteria for the Number of Clusters NumberOfClusters 1 8 0 0
+row Criteria for the Number of Clusters PseudoTSq 1 8 0 0
+row Obs grp PseudoF NumberOfClusters PseudoTSq
+row 1 1 17.9666666666667~4e-11 4 .
+row 2 1 15.8923076923077~3e-11 3 .
+row 3 1 13.8923076923077~3e-11 2 6.5
+row 4 2 112.2 4 .
+row 5 2 66.52 3 .
+row 6 2 5.61957446808511~1e-11 2 45
+row MEMLABEL NAME TYPE LENGTH FORMAT FORMATL FORMATD LABEL
+row Horizontal Dendrogram of Cluster Analysis Results Name 2 8 0 0 Name of Observation or Cluster
+row Horizontal Dendrogram of Cluster Analysis Results Parent 2 8 0 0 Parent of Observation or Cluster
+row Horizontal Dendrogram of Cluster Analysis Results Height 1 8 0 0 Distance Between Cluster Centroids
+row Obs Name Parent Height
+row 1 1 CL11 0
+row 2 2 CL11 0
+row 3 3 CL10 0
+row 4 5 CL10 0
+row 5 6 CL9 0
+row 6 7 CL9 0
+row 7 CL11 CL8 0.14505592599436~2e-12
+row 8 4 CL8 0
+row 9 8 CL7 0
+row 10 9 CL7 0
+row 11 11 CL6 0
+row 12 12 CL6 0
+row 13 CL8 CL5 0.34479399996718~2e-12
+row 14 CL10 CL5 0.29371586411179~2e-12
+row 15 CL9 CL4 0.3339438198713~2e-12
+row 16 CL7 CL4 0.41537695851103~2e-12
+row 17 CL5 CL3 0.4229761600843~2e-12
+row 18 10 CL3 0
+row 19 CL4 CL2 0.44532405527079~2e-12
+row 20 CL6 CL2 0.41537695851103~2e-12
+row 21 CL3 CL1 0.63055128625853~2e-12
+row 22 CL2 CL1 0.69044563752129~2e-12
+row 23 CL1 1.11935083971793~2e-12
+row MEMLABEL NAME TYPE LENGTH FORMAT FORMATL FORMATD LABEL
+row Criteria for the Number of Clusters PseudoF 1 8 0 0
+row Criteria for the Number of Clusters NumberOfClusters 1 8 0 0
+row Criteria for the Number of Clusters PseudoTSq 1 8 0 0
+row Obs PseudoF NumberOfClusters PseudoTSq
+row 1 52.1783333333334~1e-10 11 .
+row 2 22.5570079883806~5e-11 10 .
+row 3 18.4753605769231~4e-11 9 .
+row 4 16.0865639936272~3e-11 8 7.53333333333333~2e-11
+row 5 15.8370535714286~3e-11 7 .
+row 6 17.0720388349515~3e-11 6 .
+row 7 14.9630221653879~3e-11 5 4.84591029023747~1e-11
+row 8 16.2773323670185~3e-11 4 2.79259259259259~6e-12
+row 9 17.8872323552736~4e-11 3 3.81275221953188~8e-12
+row 10 21.5881168177241~4e-11 2 5.95972050965886~1e-11
+row MEMLABEL NAME TYPE LENGTH FORMAT FORMATL FORMATD LABEL
+row Horizontal Dendrogram of Cluster Analysis Results Name 2 20 0 0 Name of Observation or Cluster
+row Horizontal Dendrogram of Cluster Analysis Results Parent 2 20 0 0 Parent of Observation or Cluster
+row Horizontal Dendrogram of Cluster Analysis Results Height 1 8 0 0 Minimum Distance Between Clusters
+row Obs Name Parent Height
+row 1 south-station CL4 0
+row 2 west-station CL4 0
+row 3 north-station CL3 0
+row 4 east-station CL3 0
+row 5 CL3 CL2 0.24390243902439~2e-12
+row 6 CL4 CL2 0.1219512195122~2e-12
+row 7 CL2 CL1 0.73170731707317~2e-12
+row 8 mid-station CL1 0
+row 9 CL1 1.21951219512195~2e-12
+row MEMLABEL NAME TYPE LENGTH FORMAT FORMATL FORMATD LABEL
+row Horizontal Dendrogram of Cluster Analysis Results Name 2 8 0 0 Name of Observation or Cluster
+row Horizontal Dendrogram of Cluster Analysis Results Parent 2 8 0 0 Parent of Observation or Cluster
+row Horizontal Dendrogram of Cluster Analysis Results Height 1 8 0 0 Average Distance Between Clusters
+row Obs Name Parent Height
+row 1 z CL5 0
+row 2 z CL5 0
+row 3 c CL4 0
+row 4 f CL4 0
+row 5 a CL3 0
+row 6 CL5 CL3 0.01951081784533~2e-12
+row 7 CL3 CL2 0.20509572749278~2e-12
+row 8 CL4 CL2 0.05853245353599~2e-12
+row 9 CL2 CL1 0.48861518343425~2e-12
+row 10 d CL1 0
+row 11 CL1 1.64192545385615~3e-12
+row MEMLABEL NAME TYPE LENGTH FORMAT FORMATL FORMATD LABEL
+row Horizontal Dendrogram of Cluster Analysis Results Name 2 45 0 0 Name of Variable or Cluster
+row Horizontal Dendrogram of Cluster Analysis Results Parent 2 45 0 0 Parent of Variable or Cluster
+row Horizontal Dendrogram of Cluster Analysis Results Proportion 1 8 0 0 Proportion of Variance Explained
+row Obs Name Parent Proportion
+row 1 Clus1 0.35255282012283~2e-12
+row 2 Clus2 Clus1 0.59411654386999~2e-12
+row 3 Clus4 Clus2 0.80540341894134~2e-12
+row 4 Clus6 Clus4 0.91647126539826~2e-12
+row 5 Clus8 Clus6 0.98457287484901~2e-12
+row 6 Clus3 Clus1 0.98457287484901~2e-12
+row 7 Clus5 Clus2 0.98457287484901~2e-12
+row 8 a Clus5 1
+row 9 Second variable with a fairly long label text Clus5 1
+row 10 c Clus8 1
+row 11 d Clus8 1
+row 12 e Clus3 1
+row 13 f Clus3 1
+row 14 h Clus4 1
+row 15 Kay Clus6 1
+row g=0
+row MEMLABEL NAME TYPE LENGTH FORMAT FORMATL FORMATD LABEL
+row Horizontal Dendrogram of Cluster Analysis Results g 1 8 0 0
+row Horizontal Dendrogram of Cluster Analysis Results Name 2 45 0 0 Name of Variable or Cluster
+row Horizontal Dendrogram of Cluster Analysis Results Parent 2 45 0 0 Parent of Variable or Cluster
+row Horizontal Dendrogram of Cluster Analysis Results Proportion 1 8 0 0 Proportion of Variance Explained
+row Obs g Name Parent Proportion
+row 1 0 Clus1 0.3572945720379~2e-12
+row 2 0 Clus3 Clus1 0.64229798000369~2e-12
+row 3 0 Clus4 Clus3 0.81707388030926~2e-12
+row 4 0 Clus2 Clus1 0.91627901242764~2e-12
+row 5 0 Clus5 Clus3 0.9823214795531~2e-12
+row 6 0 Clus8 Clus2 0.99367144693943~2e-12
+row 7 0 Clus6 Clus4 0.99367144693943~2e-12
+row 8 0 Kay Clus2 1
+row 9 0 h Clus4 1
+row 10 0 f Clus6 1
+row 11 0 e Clus6 1
+row 12 0 d Clus8 1
+row 13 0 c Clus8 1
+row 14 0 Second variable with a fairly long label text Clus5 1
+row 15 0 a Clus5 1
+row 16 1 Clus1 0.38431663923023~2e-12
+row 17 1 Clus3 Clus1 0.63638599788351~2e-12
+row 18 1 Clus4 Clus3 0.81845155145692~2e-12
+row 19 1 Clus2 Clus1 0.91000491776373~2e-12
+row 20 1 Clus5 Clus3 0.98715081814514~2e-12
+row 21 1 Clus8 Clus2 0.99562680071035~2e-12
+row 22 1 Clus6 Clus4 0.99562680071035~2e-12
+row 23 1 Kay Clus2 1
+row 24 1 h Clus4 1
+row 25 1 f Clus6 1
+row 26 1 e Clus6 1
+row 27 1 d Clus8 1
+row 28 1 c Clus8 1
+row 29 1 Second variable with a fairly long label text Clus5 1
+row 30 1 a Clus5 1
+row MEMLABEL NAME TYPE LENGTH FORMAT FORMATL FORMATD LABEL
+row Horizontal Dendrogram of Cluster Analysis Results Name 2 8 0 0 Name of Variable or Cluster
+row Horizontal Dendrogram of Cluster Analysis Results Parent 2 8 0 0 Parent of Variable or Cluster
+row Horizontal Dendrogram of Cluster Analysis Results Proportion 1 8 0 0 Proportion of Variance Explained
+row Obs Name Parent Proportion
+row 1 Clus1 0.37372421724946~2e-12
+row 2 Clus2 Clus1 0.65141183408043~2e-12
+row 3 Clus4 Clus2 0.78042660816138~2e-12
+row 4 Clus6 Clus4 0.91334340502409~2e-12
+row 5 Clus3 Clus1 0.99117381582495~2e-12
+row 6 Clus8 Clus6 0.99875313448867~2e-12
+row 7 a Clus4 1
+row 8 c Clus8 1
+row 9 e Clus3 1
+row 10 f Clus3 1
+row 11 h Clus2 1
+row 12 Kay Clus6 1
+row 13 d Clus8 1
+stderr-count 0 ERROR
+stderr-count 1 The DENDROGRAM will not be drawn because the NODEID values are not unique.
+stderr-count 0 was not created

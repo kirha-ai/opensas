@@ -38,6 +38,7 @@ const by = @import("by_groups.zig");
 const lists = @import("variable_lists.zig");
 const dendrogram = @import("dendrogram.zig");
 const plots = @import("cluster_plots.zig");
+const dendrogram_ods = @import("dendrogram_ods.zig");
 const A = std.mem.Allocator;
 const Out = std.ArrayList(u8);
 const eq = std.ascii.eqlIgnoreCase;
@@ -637,31 +638,54 @@ fn repeatedNode(a: A, leaves: []const []const u8) error{OutOfMemory}!bool {
     return false;
 }
 
-fn criteriaGraph(cx: proc.ProcCtx, l0: usize, h: History, group: ?usize) diag.Error!bool {
+fn criteriaGraph(cx: proc.ProcCtx, l0: usize, s: Spec, rep: []const Value, h: History, group: ?usize) diag.Error!bool {
     // The graph's value axes start at zero (viewmin=0); non-Euclidean
     // distances can make the statistics negative.
     for (h.merges) |m| if (m.sprsq < -1e-9) {
-        try proc.missingDefaultGraph(cx.diags, l0, "PROC CLUSTER: the PsfAndPsTSqPlot of a history with a negative within-cluster increase is not verified against SAS output (STAT-CLUSTER-008)", .{});
+        try proc.missingDefaultGraph(cx, l0, "PROC CLUSTER: the PsfAndPsTSqPlot of a history with a negative within-cluster increase is not verified against SAS output (STAT-CLUSTER-008)", .{});
         return false;
     };
-    return plots.graph(cx, l0, try plots.points(cx.arena, h.merges), group);
+    const data = try plots.points(cx.arena, h.merges);
+    if (data.len > 0) if (cx.capture) |capture| if (capture.wants("PsfAndPsTSqPlot")) try publishCriteria(cx, capture, s, rep, data);
+    return plots.graph(cx, l0, data, group);
 }
 
-fn dendrogramGraph(cx: proc.ProcCtx, l0: usize, s: Spec, leaves: []const []const u8, h: History, group: ?usize) diag.Error!void {
+/// ODS OUTPUT PsfAndPsTSqPlot= (SAS 9.4 runs, with and without BY; corpus
+/// stat_ods_output_dendrogram_data): the BY variables, then PseudoF,
+/// NumberOfClusters and PseudoTSq without labels, one row per plotted
+/// generation, labelled like the graph.
+fn publishCriteria(cx: proc.ProcCtx, capture: *@import("../ods.zig").Capture, s: Spec, rep: []const Value, data: []const plots.Point) diag.Error!void {
+    var t = try @import("ods_table.zig").Builder.init(cx.arena, s.input.ds, s.by_cols, rep);
+    t.ds.label = "Criteria for the Number of Clusters";
+    try t.num("PseudoF", null);
+    try t.num("NumberOfClusters", null);
+    try t.num("PseudoTSq", null);
+    for (data) |p| try t.row(&.{ .{ .num = p.f }, .{ .num = @floatFromInt(p.ncl) }, .{ .num = p.t2 } });
+    try capture.publish(cx.arena, cx.diags, "PsfAndPsTSqPlot", &t.ds);
+}
+
+fn dendrogramGraph(cx: proc.ProcCtx, l0: usize, s: Spec, rep: []const Value, leaves: []const []const u8, h: History, group: ?usize) diag.Error!void {
     const a = cx.arena;
     const session = cx.graphics.?;
     const order = group orelse 1;
     if (s.id) |ci| if (s.input.ds.columns.items[ci].format) |spec| if (!plainCharFormat(spec))
-        return proc.missingDefaultGraph(cx.diags, l0, "PROC CLUSTER: the dendrogram of a formatted ID variable is not implemented (STAT-CLUSTER-008)", .{});
+        return proc.missingDefaultGraph(cx, l0, "PROC CLUSTER: the dendrogram of a formatted ID variable is not implemented (STAT-CLUSTER-008)", .{});
     // SAS leaves the branch of a blank identifier out of the picture.
     for (leaves) |l| if (std.mem.trim(u8, l, " ").len == 0)
-        return proc.missingDefaultGraph(cx.diags, l0, "PROC CLUSTER: the dendrogram with a blank ID value is not implemented (STAT-CLUSTER-008)", .{});
+        return proc.missingDefaultGraph(cx, l0, "PROC CLUSTER: the dendrogram with a blank ID value is not implemented (STAT-CLUSTER-008)", .{});
+    const t = try tree(a, leaves, s.method, h);
+    // SAS creates the data set also when the repeated NODEID value keeps the
+    // picture away. ponytail: an ID variable with a format is not verified
+    // (length and text of Name); that request stays a loud gap.
+    const id_len: ?usize = if (s.id) |ci| (if (s.input.ds.columns.items[ci].format == null) s.input.ds.columns.items[ci].len orelse 8 else null) else 8;
+    const published = dendrogram.farthest(t, 0) != null and id_len != null;
+    if (published) if (cx.capture) |capture| if (capture.wants("Dendrogram"))
+        try dendrogram_ods.publish(cx, capture, s.input.ds, s.by_cols, rep, try dendrogram_ods.clusterNodes(a, t), .{ .leaf = "Observation", .value = "Height", .value_label = axisLabel(s.method), .len = id_len.? });
     if (try repeatedNode(a, leaves)) {
         try cx.diags.warnStatus(l0, "The DENDROGRAM will not be drawn because the NODEID values are not unique.", .{});
         return dendrogram.queue(a, session, order, .Cluster, group, try dendrogram.empty(a));
     }
-    const t = try tree(a, leaves, s.method, h);
-    const far = dendrogram.farthest(t, 0) orelse return proc.missingDefaultGraph(cx.diags, l0, "PROC CLUSTER: a dendrogram without positive, nonmissing cluster heights is not verified against SAS output", .{});
+    const far = dendrogram.farthest(t, 0) orelse return proc.missingDefaultGraph(cx, l0, "PROC CLUSTER: a dendrogram without positive, nonmissing cluster heights is not verified against SAS output", .{});
     try dendrogram.queue(a, session, order, .Cluster, group, try dendrogram.render(a, t, .{ .label = axisLabel(s.method), .leaf = 0 }, far));
 }
 
@@ -742,9 +766,9 @@ pub fn run(cx: proc.ProcCtx, out: *Out, t: []const lex.Token) diag.Error!void {
             };
             const group: ?usize = if (s.by_cols.len > 0) histories.items.len else null;
             // SAS 9.4: single linkage has no pseudo statistics, so no graph.
-            if (pseudo and try criteriaGraph(cx, l0, h, group) and group != null)
+            if (pseudo and try criteriaGraph(cx, l0, s, grp.rows[0], h, group) and group != null)
                 try by.reportNote(a, cx.diags, ds, grp.rows[0], s.by_cols);
-            if (leaves.len > dendrogram.max_points) try too_many.append(a, leaves.len) else try dendrogramGraph(cx, l0, s, leaves, h, group);
+            if (leaves.len > dendrogram.max_points) try too_many.append(a, leaves.len) else try dendrogramGraph(cx, l0, s, grp.rows[0], leaves, h, group);
         }
     }
     if (s.method != .single) try cx.diags.note(l0, "Input distances have been squared.", .{});
@@ -780,6 +804,7 @@ pub fn run(cx: proc.ProcCtx, out: *Out, t: []const lex.Token) diag.Error!void {
 
 test {
     _ = @import("cluster_plots.zig");
+    _ = @import("dendrogram_ods.zig");
     _ = @import("cluster_tests.zig");
 }
 

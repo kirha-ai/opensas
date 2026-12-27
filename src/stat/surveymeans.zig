@@ -33,6 +33,7 @@ pub const Population = union(enum) {
 
 pub const Spec = struct {
     input: proc.ProcInput,
+    plots_none: bool = false,
     /// Analysis variables in VAR order (all eligible numeric ones by default).
     vars: []const usize = &.{},
     /// Numeric variables analysed as categorical (CLASS statement).
@@ -255,6 +256,11 @@ pub fn parse(cx: proc.ProcCtx, t: []const lex.Token) diag.Error!Spec {
             } else return cx.diags.fail(error.ParseError, t[i].line, "PROC SURVEYMEANS: VARMETHOD={s} is not a valid variance estimation method", .{v});
             s.varmethod_set = true;
             i += 3;
+        } else if (oneOf(word, &.{ "plots", "plot" }) and proc.plotsNone(t, i) != null) {
+            // SAS 9.4 run: PLOTS=NONE draws no graph and changes no table;
+            // with ODS Graphics off it says nothing.
+            s.plots_none = true;
+            i = proc.plotsNone(t, i).?;
         } else if (oneOf(word, &later_options)) {
             return gap(cx, t[i].line, "option {s} is not implemented", .{word});
         } else return invalid(cx, t, i);
@@ -1604,10 +1610,10 @@ pub fn run(cx: proc.ProcCtx, out: *Out, t: []const lex.Token) diag.Error!void {
 /// A continuous analysis variable draws SummaryPanel
 /// by default (and DomainPlot with DOMAIN); categorical analyses draw none.
 fn defaultGraphs(cx: proc.ProcCtx, s: Spec) diag.Error!void {
-    if (!cx.graphsOn()) return;
+    if (s.plots_none or !cx.graphsOn()) return;
     for (s.vars) |ci| {
         if (s.input.ds.columns.items[ci].type != .num or std.mem.indexOfScalar(usize, s.classes, ci) != null) continue;
-        return proc.missingDefaultGraph(cx.diags, 0, "PROC SURVEYMEANS: the default summary plots under ODS GRAPHICS ON are not implemented; use ODS GRAPHICS OFF", .{});
+        return proc.missingDefaultGraphNamed(cx, 0, &.{ "SummaryPanel", "DomainPlot" }, "PROC SURVEYMEANS: the default summary plots under ODS GRAPHICS ON are not implemented; use PLOTS=NONE or ODS GRAPHICS OFF", .{});
     }
 }
 

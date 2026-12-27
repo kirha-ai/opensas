@@ -1293,9 +1293,9 @@ pub fn run(cx: proc.ProcCtx, out: *std.ArrayList(u8), tokens: []const lex.Token)
         s.input.ds = &ds;
         const result = try analyze(cx, s);
         const graphics_active = !s.noprint and !s.plots_none and cx.graphsOnOrDestination();
-        if (graphics_active and s.influence) try proc.missingDefaultGraph(cx.diags, 0, "PROC LOGISTIC: INFLUENCE plots are not implemented; use PLOTS=NONE or ODS GRAPHICS OFF", .{});
+        if (graphics_active and s.influence) try proc.missingDefaultGraph(cx, 0, "PROC LOGISTIC: INFLUENCE plots are not implemented; use PLOTS=NONE or ODS GRAPHICS OFF", .{});
         const custom_odds = s.clodds != null or s.units_present;
-        if (graphics_active and custom_odds) try proc.missingDefaultGraph(cx.diags, 0, "PROC LOGISTIC: plots for customized odds-ratio intervals are not implemented; use PLOTS=NONE", .{});
+        if (graphics_active and custom_odds) try proc.missingDefaultGraph(cx, 0, "PROC LOGISTIC: plots for customized odds-ratio intervals are not implemented; use PLOTS=NONE", .{});
         var body: std.ArrayList(u8) = .empty;
         if ((s.link != .logit and s.link != .alogit) and (s.odds_requests.len > 0 or s.units_present or s.clodds != null)) return proc.failGap(cx.diags, 0, "PROC LOGISTIC: odds ratios for nonlogit links are not implemented", .{});
         var profile_requested = s.clodds != null and s.clodds.? != .wald;
@@ -1332,7 +1332,7 @@ pub fn run(cx: proc.ProcCtx, out: *std.ArrayList(u8), tokens: []const lex.Token)
                 const g = cx.graphics.?;
                 const unit_values = unitsFor(s, request.variable);
                 if (request.at_variable == null or request.label != null or request.confidence != .wald or unit_values.len != 1 or unit_values[0] != 1 or result.ordinal_fit != null) {
-                    try proc.missingDefaultGraph(cx.diags, 0, "PROC LOGISTIC: plots for these odds-ratio options are not implemented; use PLOTS=NONE", .{});
+                    try proc.missingDefaultGraph(cx, 0, "PROC LOGISTIC: plots for these odds-ratio options are not implemented; use PLOTS=NONE", .{});
                     break :draw;
                 }
                 const title = try std.fmt.allocPrint(a, "Odds Ratios for {s} ({s}% Wald CI)", .{ ds.columns.items[request.variable].name, try number(a, 100 * (1 - s.alpha), "best8.") });

@@ -1,0 +1,28 @@
+in foo
+exist1=1
+exist2=0
+WARNING: Attempt to delete macro definition for FOO failed.  Macro definition not found.
+exist3=0
+WARNING: Extraneous argument text on %SYSMACDELETE call ignored:  O2
+exist4=0 1
+WARNING: Extraneous argument text on %SYSMACDELETE call ignored:  BADOPT
+WARNING: Attempt to delete macro definition for O1 failed.  Macro definition not found.
+exist6=0
+WARNING: Extraneous argument text on %SYSMACDELETE call ignored: ABC
+ERROR: Invalid macro name 1.  It should be a valid SAS identifier no longer than 32 characters.
+ERROR: The value '1'n is not a valid SAS name.
+ERROR: Attempt to delete macro definition for BAZ failed.  Macro is currently executing.
+inside baz
+exist7=1
+ERROR: Attempt to delete macro definition for OUTER failed.  Macro is currently executing.
+in inner
+back in outer
+exist8=1
+ERROR: A link must be established by executing the SIGNON command before you can communicate with UNKNOWN.
+ERROR: A link must be established by executing the SIGNON command before you can communicate with SRV.
+ERROR: %SYSRPUT statement is valid only when OPTION DMR is in effect.
+ERROR: The option SASMSTORE = libref is not set.
+ERROR: An error occurred during the execution of the %COPY statement.
+ERROR: Invalid or missing macro name specified in the %COPY statement, ;.
+ERROR: An error occurred during the execution of the %COPY statement.
+step ran

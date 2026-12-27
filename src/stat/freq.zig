@@ -15,6 +15,8 @@ const var_lists = @import("variable_lists.zig");
 const by_groups = @import("by_groups.zig");
 const bySlices = p.bySlices;
 const cellText = p.cellText;
+// A level as a LISTING shows it: the ordinary missing is OPTIONS MISSING=.
+const levelText = p.levelText;
 const VarSpec = p.VarSpec;
 const parseProcFormat = p.parseProcFormat;
 const groupFormats = p.groupFormats;
@@ -798,6 +800,11 @@ const LevelValueCtx = struct {
     }
 };
 
+fn shownMissing(x: f64) u8 {
+    const c = Value.missingChar(x);
+    return if (c == '.') io.global_missing else c;
+}
+
 const LevelIndex = std.HashMapUnmanaged(Value, usize, LevelValueCtx, std.hash_map.default_max_load_percentage);
 
 const CountedLevel = struct {
@@ -810,8 +817,11 @@ const CountedLevel = struct {
         const r = right.level;
         if (l.missing != r.missing) return l.missing;
         if (l.missing) {
+            // By the character each missing PRINTS as, so OPTIONS
+            // MISSING='X' moves the ordinary missing after .A (SAS 9.4 M9
+            // run: levels A, X, 1, 2).
             if (l.value == .num and r.value == .num)
-                return Value.missingChar(l.value.num) < Value.missingChar(r.value.num);
+                return shownMissing(l.value.num) < shownMissing(r.value.num);
             return cmpValue(l.value, r.value) == .lt;
         }
         return switch (order) {
@@ -1224,12 +1234,12 @@ fn renderOne(a: std.mem.Allocator, out: *std.ArrayList(u8), tab: *Table, req: Re
     const base_label_width: usize = if (req.risk.binomial != null) 3 else 14;
     var label_width: usize = base_label_width;
     for (levels) |l| if (shown(l, req)) {
-        label_width = @max(label_width, (try cellText(a, l.value)).len + 1);
+        label_width = @max(label_width, (try levelText(a, l.value)).len + 1);
     };
     var shift = label_width - base_label_width;
     if (tab.dimensions[0].name.len > 7) shift = @max(shift, tab.dimensions[0].name.len - 7);
     for (levels, 0..) |l, k| if (shown(l, req)) {
-        const needed = (try cellText(a, l.value)).len + (try freqText(a, tab.count(k))).len + 1;
+        const needed = (try levelText(a, l.value)).len + (try freqText(a, tab.count(k))).len + 1;
         if (needed > 16) shift = @max(shift, needed - 16);
     };
     if (!req.nocum) {
@@ -1266,7 +1276,7 @@ fn renderOne(a: std.mem.Allocator, out: *std.ArrayList(u8), tab: *Table, req: Re
             cumulative += tab.count(key);
         }
         const b = try line(a, 72 + shift);
-        putLeft(b, 15, try cellText(a, l.value));
+        putLeft(b, 15, try levelText(a, l.value));
         putRight(b, 30 + shift, try freqText(a, tab.count(key)));
         if (!no_pct) putRight(b, 42 + shift, try pctText(a, tab.pct(key)));
         if (!req.nocum) {
@@ -1294,7 +1304,7 @@ fn renderList(a: std.mem.Allocator, out: *std.ArrayList(u8), tab: *Table, req: R
     var varwidth: usize = if (req.line_numbers) 22 else 14;
     for (tab.dimensions, 0..) |dim, d| {
         widths[d] = @max(4, dim.name.len + 2);
-        for (dim.levels) |l| widths[d] = @max(widths[d], (try cellText(a, l.value)).len + 2);
+        for (dim.levels) |l| widths[d] = @max(widths[d], (try levelText(a, l.value)).len + 2);
         varwidth += widths[d];
     }
     const no_pct = req.nopercent or tab.negative;
@@ -1346,7 +1356,7 @@ fn renderList(a: std.mem.Allocator, out: *std.ArrayList(u8), tab: *Table, req: R
         if (req.line_numbers) putRight(b, 20, try std.fmt.allocPrint(a, "{d}", .{row_number}));
         pos = if (req.line_numbers) 23 else 15;
         for (0..n) |d| {
-            putLeft(b, pos, try cellText(a, tab.level(key, d).value));
+            putLeft(b, pos, try levelText(a, tab.level(key, d).value));
             pos += widths[d];
         }
         putRight(b, freq_right, try freqText(a, tab.count(key)));
@@ -1500,9 +1510,9 @@ fn renderGrid(a: std.mem.Allocator, out: *std.ArrayList(u8), sl: table_model.Sli
     var labelwidth: usize = 9;
     for (stats) |s| labelwidth = @max(labelwidth, statLabel(s).len);
     // SAS wraps the row stub at 16 characters rather than widening the grid.
-    for (rows) |r| labelwidth = @max(labelwidth, @min(16, (try cellText(a, sl.rows()[r].value)).len) + 1);
+    for (rows) |r| labelwidth = @max(labelwidth, @min(16, (try levelText(a, sl.rows()[r].value)).len) + 1);
     var colwidth: usize = 9;
-    for (cols) |c| colwidth = @max(colwidth, (try cellText(a, sl.cols()[c].value)).len + 2);
+    for (cols) |c| colwidth = @max(colwidth, (try levelText(a, sl.cols()[c].value)).len + 2);
     if (req.count_format) |fmt| {
         colwidth = @max(colwidth, (try format.apply(a, .{ .num = 12345.67 }, fmt)).len + 2);
     }
@@ -1531,7 +1541,7 @@ fn renderGrid(a: std.mem.Allocator, out: *std.ArrayList(u8), sl: table_model.Sli
         b[sep0 - 1] = chars[0];
         if (k + 1 == stats.len) {
             for (0..cols.len + 1) |c| b[sep0 - 1 + c * colwidth] = chars[0];
-            for (cols, 0..) |c, j| putLeft(b, sep0 + 1 + j * colwidth, try cellText(a, sl.cols()[c].value));
+            for (cols, 0..) |c, j| putLeft(b, sep0 + 1 + j * colwidth, try levelText(a, sl.cols()[c].value));
             putRight(b, sep0 + cols.len * colwidth + colwidth - 2, "Total");
         }
         try flush(a, out, b);
@@ -1539,7 +1549,7 @@ fn renderGrid(a: std.mem.Allocator, out: *std.ArrayList(u8), sl: table_model.Sli
     if (stats.len == 0) {
         const b = try line(a, width);
         for (0..cols.len + 1) |c| b[sep0 - 1 + c * colwidth] = chars[0];
-        for (cols, 0..) |c, j| putLeft(b, sep0 + 1 + j * colwidth, try cellText(a, sl.cols()[c].value));
+        for (cols, 0..) |c, j| putLeft(b, sep0 + 1 + j * colwidth, try levelText(a, sl.cols()[c].value));
         putRight(b, sep0 + cols.len * colwidth + colwidth - 2, "Total");
         try flush(a, out, b);
     }
@@ -1548,7 +1558,7 @@ fn renderGrid(a: std.mem.Allocator, out: *std.ArrayList(u8), sl: table_model.Sli
     for (rows) |r| {
         const row_missing = !req.missing and sl.rows()[r].missing;
         if (!row_missing) row_cum += sl.row_totals[r];
-        const row_label = try cellText(a, sl.rows()[r].value);
+        const row_label = try levelText(a, sl.rows()[r].value);
         const stub_width = labelwidth - 1;
         const label_lines = (row_label.len + stub_width - 1) / stub_width;
         const line_count = if (stats.len == 0) 0 else @max(stats.len, label_lines);
@@ -1608,8 +1618,8 @@ fn renderCross(a: std.mem.Allocator, out: *std.ArrayList(u8), sl: table_model.Sl
     const cols = try selectedLevels(a, sl.cols(), req);
     var rw: usize = 8;
     var cw: usize = 8;
-    for (rows) |r| rw = @max(rw, (try cellText(a, sl.rows()[r].value)).len + 2);
-    for (cols) |c| cw = @max(cw, (try cellText(a, sl.cols()[c].value)).len + 2);
+    for (rows) |r| rw = @max(rw, (try levelText(a, sl.rows()[r].value)).len + 2);
+    for (cols) |c| cw = @max(cw, (try levelText(a, sl.cols()[c].value)).len + 2);
     const widths = try a.alloc(usize, stats.len);
     var width = 14 + rw + cw;
     for (stats, 0..) |s, k| {
@@ -1648,9 +1658,9 @@ fn renderCross(a: std.mem.Allocator, out: *std.ArrayList(u8), sl: table_model.Sl
         for (cols) |c| {
             if (req.nosparse and sl.count(r, c) == 0) continue;
             const b = try line(a, width);
-            if (first) putLeft(b, 15, try cellText(a, sl.rows()[r].value));
+            if (first) putLeft(b, 15, try levelText(a, sl.rows()[r].value));
             first = false;
-            putLeft(b, 15 + rw, try cellText(a, sl.cols()[c].value));
+            putLeft(b, 15 + rw, try levelText(a, sl.cols()[c].value));
             pos = 14 + rw + cw;
             for (stats, 0..) |s, k| {
                 pos += widths[k];
@@ -1684,7 +1694,7 @@ fn renderCross(a: std.mem.Allocator, out: *std.ArrayList(u8), sl: table_model.Sl
         const b = try line(a, width);
         if (first) putLeft(b, 15, "Total");
         first = false;
-        putLeft(b, 15 + rw, try cellText(a, sl.cols()[c].value));
+        putLeft(b, 15 + rw, try levelText(a, sl.cols()[c].value));
         pos = 14 + rw + cw;
         for (stats, 0..) |s, k| {
             pos += widths[k];

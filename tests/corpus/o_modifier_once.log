@@ -1,0 +1,62 @@
+O1 i=1 r1=2 r2=2 r3=2 r4=1 w=a r6=2 r7=0
+O2 i=1 w=bcbc
+O1 i=2 r1=2 r2=2 r3=3 r4=3 w=a r6=2 r7=0
+O2 i=2 w=bcbc
+O1 i=3 r1=2 r2=2 r3=1 r4=5 w=a r6=2 r7=0
+O2 i=3 w=bcbc
+O3 i=1 m=o r1=5 r2=1 r3=1 r4=7 w=AxBxa r6=1
+O3 i=2 m=oi r1=5 r2=1 r3=2 r4=7 w=AxBxa r6=1
+WARNING: In a call to the COUNT function or routine, the modifier "K" not valid.
+O3 i=3 m=ok r1=5 r2=1 r3=1 r4=7 w=AxBxa r6=1
+O4 i=1 m=io r1=2 r2=2 r3=2 r4=3 w=A r6=3
+O4 i=2 m=o r1=2 r2=2 r3=1 r4=3 w=A r6=3
+WARNING: In a call to the COUNT function or routine, the modifier "K" not valid.
+O4 i=3 m=ko r1=2 r2=2 r3=1 r4=3 w=A r6=3
+O5 i=1 r1=3 r2=3 r3=0
+O5 i=2 r1=1 r2=3 r3=1
+O6 c=c r1=6 r2=1
+O6 c=a r1=6 r2=1
+O7 c=b r1=4 r2=3
+O7 c=a r1=4 r2=3
+O8 c=a m=o r1=2 r2=2 r3=2 r4=2 w=1 r5=2
+O8 c=b m=oi r1=2 r2=2 r3=2 r4=2 w=1 r5=2
+O8 c=C m=o r1=2 r2=2 r3=2 r4=2 w=1 r5=2
+P1 i=1 m=i r1=2 r2=2 r4=3 w=A r6=3 r7=2
+P1c w=ACac
+P1 i=2 m=o r1=5 r2=1 r4=7 w=AxBxa r6=1 r7=1
+P1c w=ABCac
+P1 i=3 m=i r1=5 r2=1 r4=7 w=AxBxa r6=1 r7=2
+P1c w=ABCac
+WARNING: In a call to the COUNT function or routine, the modifier "K" not valid.
+P1 i=4 m=ik r1=5 r2=1 r4=7 w=AxBxa r6=1 r7=2
+P1c w=ABCac
+WARNING: In a call to the FINDC function or routine, the modifier "Z" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "Z" not valid.
+WARNING: In a call to the FINDW function or routine, the modifier "Z" not valid.
+WARNING: In a call to the SCAN function or routine, the modifier "Z" not valid.
+WARNING: In a call to the COUNTW function or routine, the modifier "Z" not valid.
+WARNING: In a call to the COUNT function or routine, the modifier "Z" not valid.
+P2 i=1 r1=2 r2=1 r3=3 w=a r4=2 r5=1
+WARNING: In a call to the COMPRESS function or routine, the modifier "Z" not valid.
+P2c w=ac
+WARNING: In a call to the COUNT function or routine, the modifier "Z" not valid.
+P2 i=2 r1=2 r2=1 r3=3 w=a r4=2 r5=1
+P2c w=ac
+WARNING: In a call to the COUNT function or routine, the modifier "Z" not valid.
+P2 i=3 r1=2 r2=1 r3=3 w=a r4=2 r5=1
+P2c w=ac
+P3 i=1 r1=2 r2=5 r3=2
+P3 i=2 r1=5 r2=5 r3=5
+P3 i=3 r1=8 r2=9 r3=8
+P4 i=1 r1=4 r2=1 r3=2 r4=2
+P4 i=2 r1=4 r2=1 r3=2 r4=2
+P5 i=1 c=a m=i r1=2 r2=2 w=1
+P5 i=2 c=b m=o r1=4 r2=3 w=1a2
+P5 i=3 c=c m=i r1=4 r2=3 w=1a2
+P5 i=4 c=a m=o r1=4 r2=3 w=1a2
+P6 c=a
+P6 c=b
+P6 c=C
+P7 c=a
+P7 c=b
+P7 c=C

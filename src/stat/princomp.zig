@@ -700,7 +700,7 @@ pub fn run(cx: proc.ProcCtx, out: *Out, t: []const lex.Token) diag.Error!void {
         if (plot) |bytes| {
             try scree.queue(a, cx.graphics.?, order, group, bytes);
         } else if (cx.listing == null or cx.listing.?.accepts(try scree.path(a, group))) {
-            try proc.missingDefaultGraph(cx.diags, l0, "PROC PRINCOMP: the default scree plot under ODS GRAPHICS is not implemented for eigenvalues this close together (STAT-PRINCOMP-006)", .{});
+            try proc.missingDefaultGraph(cx, l0, "PROC PRINCOMP: the default scree plot under ODS GRAPHICS is not implemented for eigenvalues this close together (STAT-PRINCOMP-006)", .{});
         }
     }
     try out.appendSlice(a, body.items);

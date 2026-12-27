@@ -1,0 +1,6 @@
+# corpus assertions
+row Number of Observations Read 20
+row Number of Observations Used 20
+row-count 1 Number of Observations Used 20
+stderr-count 2 No data sets qualify for WHERE processing.
+stderr-count 0 ERROR

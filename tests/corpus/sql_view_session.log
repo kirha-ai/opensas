@@ -1,0 +1,19 @@
+NOTE: SQL view WORK.V has been defined.
+NOTE: SQL view WORK.VV has been defined.
+P1 WORK.VV
+P2 0 1 0 0
+NOTE: SQL view WORK.O has been defined.
+NOTE(expanded L4): View WORK.VV has been dropped.
+NOTE: SQL view WORK.V has been defined.
+NOTE: SQL view WORK.W has been defined.
+NOTE: SQL view WORK.U has been defined.
+NOTE: SQL view WORK.UN has been defined.
+WARNING(expanded L14): File WORK.V.DATA does not exist.
+WARNING(expanded L14): Table WORK.V has not been dropped.
+WARNING(expanded L15): File WORK.T.VIEW does not exist.
+WARNING(expanded L15): View WORK.T has not been dropped.
+NOTE(expanded L16): View WORK.V has been dropped.
+NOTE(expanded L16): View WORK.W has been dropped.
+WARNING(expanded L16): File WORK.NOSUCH.VIEW does not exist.
+WARNING(expanded L16): View WORK.NOSUCH has not been dropped.
+P3 0 1

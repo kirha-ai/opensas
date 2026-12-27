@@ -29,6 +29,13 @@ Variables      3
 1  b         Char    4
 3  mv        Num     8
 2  ub        Char    4
+
+   Sort Information
+
+Sortedby       b
+Validated      YES
+Character Set  ASCII
+Sort Option    NODUPKEY
                           The CONTENTS Procedure
 
 Data Set Name  r_plain

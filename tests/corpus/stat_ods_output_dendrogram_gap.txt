@@ -1,0 +1,6 @@
+# corpus assertions
+row 2 a b 2 0.4629
+row 1 CL2 c 3 1.1802
+svg-count 1
+stderr-count 1 WARNING: Output 'Dendrogram' was not created.
+stderr-count 1 ERROR: ODS OUTPUT Dendrogram= for PROC CLUSTER is not implemented; SAS creates this graph data set

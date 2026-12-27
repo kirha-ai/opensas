@@ -1,0 +1,3 @@
+WARNING(L6): File WORK.NOSUCH.DATA does not exist.
+WARNING(L6): Table WORK.NOSUCH has not been dropped.
+exist=0 still runs

@@ -1,0 +1,119 @@
+U1
+                                 The UNIVARIATE Procedure
+
+Variable:  x
+
+                           Moments
+
+N                              1  Sum Weights                    1
+Mean                           4  Sum Observations               4
+Std Deviation                  X  Variance                       X
+Skewness                       X  Kurtosis                       X
+Uncorrected SS                16  Corrected SS                   0
+Coeff Variation                X  Std Error Mean                 X
+
+                    Basic Statistical Measures
+
+      Location                    Variability
+
+Mean                           4  Std Deviation                  X
+Median                         4  Variance                       X
+Mode                           4  Range                          0
+                                  Interquartile Range            0
+
+                    Tests for Location: Mu0=0
+
+Test           -Statistic-    -----p Value------
+
+Student's t    t         X    Pr > |t|       X
+Sign           M       0.5    Pr >= |M| 1.0000
+Signed Rank    S       0.5    Pr >= |S| 1.0000
+
+                    Quantiles (Definition 5)
+
+              100% Max               4
+              99%                    4
+              95%                    4
+              90%                    4
+              75% Q3                 4
+              50% Median             4
+              25% Q1                 4
+              10%                    4
+              5%                     4
+              1%                     4
+              0% Min                 4
+
+                       Extreme Observations
+
+           ----Lowest----        ---Highest---
+
+           Value      Obs        Value      Obs
+
+                   4    1                4    1
+
+Missing Values
+Missing Value  Count  Percent of All Obs  Percent of Missing Obs
+X  1  50.00  100.00
+C1
+The CORR Procedure
+
+2 Variables: x y
+
+Simple Statistics
+Variable N Mean Std Dev Sum Minimum Maximum
+x 1 4.00000 X 4.00000 4.00000 4.00000
+y 1 2.00000 X 2.00000 2.00000 2.00000
+
+Pearson Correlation Coefficients
+Prob > |r| under H0: Rho=0
+Number of Observations
+Variable x y
+x X X
+P X X
+N 1 0
+y X X
+P X X
+N 0 1
+
+C2
+The CORR Procedure
+
+2 Variables: x y
+
+Simple Statistics
+Variable N Mean Std Dev Sum Minimum Maximum
+x 2 5.50000 2.12132 11.00000 4.00000 7.00000
+y 2 2.50000 0.70711 5.00000 2.00000 3.00000
+
+Pearson Correlation Coefficients
+Prob > |r| under H0: Rho=0
+Number of Observations
+Variable x y
+x 1.00000 X
+P X X
+N 2 1
+y X 1.00000
+P X X
+N 1 2
+
+
+M1
+
+The MEANS Procedure
+
+                                                                                            Coeff of
+Variable    N            Mean         Std Dev    t Value    Pr > |t|       Std Error       Variation
+----------------------------------------------------------------------------------------------------
+x           1       4.0000000               X        X         X                   X               X
+y           1       2.0000000               X        X         X                   X               X
+----------------------------------------------------------------------------------------------------
+
+M2
+
+The MEANS Procedure
+
+Variable    N            Mean    t Value    Pr > |t|
+----------------------------------------------------
+x           1            4.00        X         X
+y           1            2.00        X         X
+----------------------------------------------------

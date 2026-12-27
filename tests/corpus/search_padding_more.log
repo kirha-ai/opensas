@@ -1,0 +1,17 @@
+P1 a1=5 a2=4 a3=4 a4=3
+P2 b1=5 b2=4 b3=4 b4=10 b5=5
+P3 c1=6 c2=1 c3=1 c4=1 c5=1 c6=0
+P4 d1=6 d2=8 d3=7 d4=2 d5=0 d6=9
+P5 e1=0 e2=5 e3=6 e4=6 e5=5 e6=4
+P6 g1=4 g2=5 g3=6 g4=4 g5=10
+P7 h1=4 h2=6 h3=4 h4=10
+P8 i1=3 i2=5
+P9 k1=abcd      | k2=abcd| k3=abcd| k4=abcd-x k5=abcd      | k6=d   |
+P10 l1=11 l2=200 l3=11 l4=5
+P11 o1=abcd      | o2=11 o3=11
+Q1 k1=ab      |x  |5 k2=ab      -x k3=ab      x k4=a ab
+Q2 c1=6 c2=2 c3=3 c4=3 c5=7
+Q3 l1=14
+Q1 k1=|   |5 k2=- k3=  k4=a
+Q2 c1=8 c2=3 c3=1 c4=1 c5=8
+Q3 l1=14

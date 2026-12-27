@@ -87,6 +87,7 @@ pub const Spec = struct {
     region: Region = .{},
     assess: bool = false,
     assess_lps: bool = false,
+    assess_plots_none: bool = false,
     assess_vars: []const usize = &.{},
     out: ?[]const u8 = null,
     out_obs: ObsSel = .all,
@@ -472,6 +473,12 @@ pub fn parse(cx: proc.ProcCtx, t: []const lex.Token) diag.Error!Spec {
                         j += 1;
                     }
                     j += 1;
+                } else if (at(t, j, .slash) and (kw(t, j + 1, "plots") or kw(t, j + 1, "plot")) and proc.plotsNone(t, j + 1) == end) {
+                    // SAS 9.4 runs: PLOTS=NONE draws no graph and changes no
+                    // table; with ODS Graphics off it warns.
+                    s.assess_plots_none = true;
+                    if (!cx.graphsOn()) try cx.diags.warn(l, "You must enable ODS graphics before requesting plots.", .{});
+                    j = end;
                 } else if (kw(t, j, "ps") or kw(t, j, "allcov") or at(t, j, .slash)) {
                     return gap(cx.diags, l, "PROC PSMATCH: the ASSESS {s} request is not implemented (STAT-PSMATCH-005)", .{t[j].text});
                 } else return invalid(cx, t, j);
@@ -1306,7 +1313,8 @@ pub fn run(cx: proc.ProcCtx, out: *Out, t: []const lex.Token) diag.Error!void {
     }
     // (S154 Table 101.11): ASSESS draws the
     // standardized mean differences plot by default.
-    if (s.assess and cx.graphsOn()) try proc.missingDefaultGraph(cx.diags, l0, "PROC PSMATCH: the default standardized mean differences plot under ODS GRAPHICS ON is not implemented; use ODS GRAPHICS OFF", .{});
+    // SAS 9.4 run: PLOTS=NONE in the ASSESS statement draws none.
+    if (s.assess and !s.assess_plots_none and cx.graphsOn()) try proc.missingDefaultGraphNamed(cx, l0, &.{"StdDiffPlot"}, "PROC PSMATCH: the default standardized mean differences plot under ODS GRAPHICS ON is not implemented; use ASSESS / PLOTS=NONE or ODS GRAPHICS OFF", .{});
 }
 
 test {

@@ -1,0 +1,42 @@
+NOTE: Invalid argument to function INPUT at line 8 column 18.
+a=. _ERROR_=1 _N_=1
+NOTE: Invalid argument to function INPUT at line 8 column 58.
+b=. _ERROR_=1 _N_=1
+NOTE: Invalid argument to function MORT(-0.333333333,1E15,1.5E-7,_) at line 13 column 7.
+NOTE: Invalid argument to function MORT(1.2345679E12,0.3,110,-1E-6) at line 14 column 7.
+NOTE: Invalid argument to function MORT(100000,500,0.1,.) at line 15 column 7.
+NOTE: Invalid argument to function COMPOUND(-1000,.,0.05,12) at line 16 column 7.
+NOTE: Argument 1 to function INPUTN('it''s        ','4.') at line 17 column 7 is invalid.
+NOTE: Argument 1 to function INPUTN('a"b','4.') at line 17 column 28 is invalid.
+NOTE: Argument 1 to function INPUTN('it''s','4.') at line 17 column 53 is invalid.
+NOTE: Argument 1 to function INPUTN('abcdefghijab'[12 of 200 characters shown],'4.') at line 18 column 7 is invalid.
+NOTE: Argument 1 to function INPUTN('it''s','4.') at line 19 column 7 is invalid.
+NOTE: Argument 1 to function INPUTN('it''s        '[12 of 13 characters shown],'4.') at line 19 column 31 is invalid.
+NOTE: Missing values were generated as a result of performing an operation on missing values.
+NOTE: Argument 1 to function INPUTN('abc','comma',5) at line 20 column 7 is invalid.
+NOTE: Argument 2 to function KSUBSTR('abc',5) at line 21 column 7 is invalid.
+NOTE: Invalid argument to function INPUT at line 22 column 6.
+NOTE: Invalid argument to function INPUT at line 22 column 21.
+NOTE: Missing values were generated as a result of performing an operation on missing values.
+NOTE: Invalid argument to function INPUT at line 23 column 8.
+NOTE: Missing values were generated as a result of performing an operation on missing values.
+NOTE: Invalid argument to function INPUT at line 23 column 40.
+NOTE: Missing values were generated as a result of performing an operation on missing values.
+NOTE: Invalid argument to function INPUT at line 24 column 6.
+NOTE: Invalid argument to function INPUT at line 25 column 11.
+NOTE: Invalid argument to function INPUT at line 26 column 14.
+NOTE: Invalid argument to function INPUT at line 26 column 41.
+NOTE: Invalid second argument to function SUBSTR at line 27 column 20.
+NOTE: Invalid second argument to function SUBSTR at line 28 column 3.
+NOTE: Invalid third argument to function SUBSTR at line 29 column 6.
+NOTE: Invalid second argument to function SUBSTR at line 29 column 30.
+NOTE: Argument 2 to function SCAN('abcdefghijab'[12 of 200 characters shown],0,.,.) at line 30 column 8 is invalid.
+NOTE: Invalid argument to function SCAN('aa bb',2147483648,99,99) at line 31 column 24.
+s=it's e= 
+long=abcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefg
+hijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghij third=0.3333333333 a=. n=. c=  y=. z=. h=  p=99 l=99
+_ERROR_=1 _N_=1
+NOTE: Invalid argument to function INPUT.
+NOTE: Invalid argument to function INPUT.
+NOTE: Invalid argument to function INPUT.
+NOTE: Invalid argument to function INPUT.

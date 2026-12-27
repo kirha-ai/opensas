@@ -1,0 +1,45 @@
+ZF      |              ._    |              ._    |us       |l=7 s=16 1 40 4 4 1E-12 |  |0 | |0 |NNN|      |  |        |        |
+ZF      |              .A    |              .C    |miss     |l=7 s=16 1 40 4 4 1E-12 |  |0 | |0 |NNN|      |  |        |        |
+ZF      |               1    |               1    |one      |l=7 s=16 1 40 4 4 1E-12 |  |0 | |0 |NNN|      |  |        |        |
+ZF      |**OTHER**           |**OTHER**           |o        |l=7 s=16 1 40 4 4 1E-12 |  |0 | |0 |NNN|O     |  |        |        |
+ZP      |LOW                 |HIGH                |009.9    |l=7 s=16 1 40 5 5 1E-12 |  |10 | |0 |PNN|LH    |.,|        |        |
+ZC      |a                   |a                   |A        |l=7 s=16 1 40 1 1 0 |  |0 | |0 |CNN|      |  |        |        |
+AI      |a                   |a                   |      1  |l=7 s=16 1 40 2 2 0 |  |0 | |0 |INN|      |  |        |        |
+AI      |b                   |b                   |   -2.5  |l=7 s=16 1 40 2 2 0 |  |0 | |0 |INN|      |  |        |        |
+AI      |d                   |d                   |.        |l=7 s=16 1 40 2 2 0 |  |0 | |0 |INN|      |  |        |        |
+AI      |na                  |na                  |.A       |l=7 s=16 1 40 2 2 0 |  |0 | |0 |INN|      |  |        |        |
+AI      |u                   |u                   |._       |l=7 s=16 1 40 2 2 0 |  |0 | |0 |INN|      |  |        |        |
+AI      |**OTHER**           |**OTHER**           |_SAME_   |l=7 s=16 1 40 2 2 0 |  |0 | |0 |INN|O     |  |        |        |
+BI      |               .    |               .    |      0  |l=7 s=16 1 40 12 12 0 |  |0 | |0 |INN|UJI   |  |        |        |
+BI      |              .A    |              .Z    |     99  |l=7 s=16 1 40 12 12 0 |  |0 | |0 |INN|UJI   |  |        |        |
+BI      |LOW                 |               0    |_ERROR_  |l=7 s=16 1 40 12 12 0 |  |0 | |0 |INY|UJIL  |  |        |        |
+BI      |               0    |              10    |      5  |l=7 s=16 1 40 12 12 0 |  |0 | |0 |INY|UJI   |  |        |        |
+BI      |              10    |HIGH                |_SAME_   |l=7 s=16 1 40 12 12 0 |  |0 | |0 |INN|UJIH  |  |        |        |
+BI      |**OTHER**           |**OTHER**           |   1E10  |l=7 s=16 1 40 12 12 0 |  |0 | |0 |INN|UJO   |  |        |        |
+BI      |YES                 |YES                 |      1  |l=7 s=16 1 40 12 12 0 |  |0 | |0 |INN|UJ    |  |        |        |
+DI      |q                   |q                   |1.23E11  |l=7 s=16 1 40 1 1 0 |  |0 | |0 |INN|      |  |        |        |
+DI      |r                   |r                   |0.12346  |l=7 s=16 1 40 1 1 0 |  |0 | |0 |INN|      |  |        |        |
+DI      |s                   |s                   |0.00001  |l=7 s=16 1 40 1 1 0 |  |0 | |0 |INN|      |  |        |        |
+DI      |t                   |t                   |   1E15  |l=7 s=16 1 40 1 1 0 |  |0 | |0 |INN|      |  |        |        |
+BJ      |X                   |Z                   | lead    |l=7 s=16 1 40 5 5 0 |  |0 | |0 |JYY|U     |  |        |        |
+BJ      |**OTHER**           |**OTHER**           |_ERROR_  |l=7 s=16 1 40 5 5 0 |  |0 | |0 |JNN|UO    |  |        |        |
+FMTNAME=ZC TYPE=C
+FMTNAME=AI TYPE=I
+FMTNAME=AI TYPE=I
+FMTNAME=AI TYPE=I
+FMTNAME=AI TYPE=I
+FMTNAME=AI TYPE=I
+FMTNAME=AI TYPE=I
+FMTNAME=ZF TYPE=N
+FMTNAME=ZF TYPE=N
+FMTNAME=ZF TYPE=N
+FMTNAME=ZF TYPE=N
+FMTNAME=BJ TYPE=J
+FMTNAME=BJ TYPE=J
+FMTNAME=ZF TYPE=N
+FMTNAME=ZF TYPE=N
+FMTNAME=ZF TYPE=N
+FMTNAME=ZF TYPE=N
+FMTNAME=ZC TYPE=C
+FMTNAME=BJ TYPE=J
+FMTNAME=BJ TYPE=J

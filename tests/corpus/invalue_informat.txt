@@ -1,0 +1,64 @@
+Obs   a   b   c        d
+
+  1   1   1   alpha   12
+  2   2   2   zz      99
+  3   .   2   beta     .
+                          The CONTENTS Procedure
+
+Data Set Name  t1
+Observations   3
+Variables      4
+
+              Alphabetic List of Variables and Attributes
+
+#  Variable  Type  Len  Format  Informat  Label
+1  a         Num     8
+2  b         Num     8
+3  c         Char    5
+4  d         Num     8
+Obs   a   b   c
+
+  1   1   1   a
+  2   2   2   z
+Obs   a   b   c
+
+  1   1   1   alpha
+  2   2   2   beta
+                          The CONTENTS Procedure
+
+Data Set Name  t3
+Observations   2
+Variables      3
+
+              Alphabetic List of Variables and Attributes
+
+#  Variable  Type  Len  Format  Informat  Label
+1  a         Num     8          IV.
+2  b         Num     8          R.
+3  c         Char    5          $C.
+Obs   a   b
+
+  1   1   1
+  2   .   2
+Obs   a   b    c
+
+  1   1   zz   .
+Obs   w     v      u
+
+  1   alp   beta   abcdefg
+  2   zz    zz     x
+                          The CONTENTS Procedure
+
+Data Set Name  t6
+Observations   2
+Variables      3
+
+              Alphabetic List of Variables and Attributes
+
+#  Variable  Type  Len  Format  Informat  Label
+3  u         Char    7
+2  v         Char    5
+1  w         Char    3
+ix  cx
+---------
+ 1  alpha

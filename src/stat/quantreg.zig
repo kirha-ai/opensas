@@ -978,7 +978,7 @@ pub fn run(cx: proc.ProcCtx, out: *Out, t: []const lex.Token) diag.Error!void {
     try out.appendSlice(a, body.items);
     // FitPlot is drawn by default for a single
     // continuous independent variable and no CLASS effect.
-    if (!s.plots_none and singleContinuous(s) and cx.graphsOn()) try proc.missingDefaultGraph(cx.diags, 0, "PROC QUANTREG: the default fit plot under ODS GRAPHICS ON is not implemented; use ODS GRAPHICS OFF or PLOTS=NONE", .{});
+    if (!s.plots_none and singleContinuous(s) and cx.graphsOn()) try proc.missingDefaultGraph(cx, 0, "PROC QUANTREG: the default fit plot under ODS GRAPHICS ON is not implemented; use ODS GRAPHICS OFF or PLOTS=NONE", .{});
 }
 
 test {

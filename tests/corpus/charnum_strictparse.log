@@ -24,7 +24,7 @@ NOTE: Character values have been converted to numeric values at the places given
 dot=5
 NOTE: Character values have been converted to numeric values at the places given by: (Line):(Column).
 neg=-7
-NOTE: Invalid argument to function INPUT.
+NOTE: Invalid argument to function INPUT at line 16 column 13.
 in_hex=.
 in_sci=1000
 hexv=. underv=. binv=. commav=. decv=3.14 sciv=1000 blankv=42 dotv=5 negv=-7 inhex=. insci=1000 _ERROR_=1 _N_=1

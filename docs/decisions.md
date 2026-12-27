@@ -99,6 +99,12 @@ header or function comment), with its guard and its check.
   handling path (and any required diagnostic) is updated in the same change;
   never keep a private keyword list. Goal: legal globals must neither hard-error
   nor silently lose their effects. Check: parser.zig D-014 layering test.
+  Amendment (BUG-formatglobalstmt, BUG-globalstmtloops): a PROC statement loop
+  takes this arm through `parser.midStepGlobalEnd` (built on
+  `isMidStepSkippable`), not its own keyword list. PROC SQL is the exception:
+  `main.segments` does not hoist out of it, so it RUNS OPTIONS, FILENAME and ODS
+  where they stand through `sql.global_hook`, and skips only LIBNAME and the
+  inert set; with no hook installed the statement fails loud.
 
 - D-022 **X AND `ODS <destination>` ARE INERT BY DESIGN — AND THE TWO THAT ARE
   OBSERVABLE FROM OUTSIDE THE SESSION CARRY A NOTE, SO D-002 HAS AN EXPLICIT
@@ -526,11 +532,19 @@ header or function comment), with its guard and its check.
   ruled yet: `--graphics-dir` by itself names an output directory. Control flow
   that must tell a gap from a user error uses `diag.stepGapHit()`, which does
   not count a missing default graph.
+  Nothing is missing where SAS draws nothing (GAP-defaultgraphaudit, SAS 9.4
+  ODS TRACE runs): a step that stops for an error (main holds the step's
+  warnings until it ends, `Diagnostics.endStepGraphs`, so a user error stays
+  exit 1), the procedure's own off switch (`PLOTS=NONE`, read by
+  `proc.plotsNone`), and ODS SELECT/EXCLUDE lists that drop the graph
+  (`proc.missingDefaultGraphNamed` with the graph's ODS names; a call without
+  names knows only `ODS EXCLUDE ALL` and `ODS SELECT NONE`).
 
 - D-036 **PUT WRAPS AT 132 COLUMNS WHEN NO LINESIZE IS SET** [files: src/exec.zig]
   The batch default, applied to PUT to the log and `FILE PRINT` through
   `Executor.putLineSize`. An explicit `LINESIZE=` (or `MAX`) wins; external files
-  wrap at their LRECL. Do not settle this value against SAS Studio, whose
+  wrap at their LRECL. `FILE ... LINESIZE=` replaces either for its destination,
+  for the whole step (measured; rules at `putLineSize`). Do not settle this value against SAS Studio, whose
   interactive default is shorter. A program that PUTs longer lines and wants
   them whole says `options linesize=max;`.
 
@@ -540,3 +554,20 @@ header or function comment), with its guard and its check.
   (stdout). A corpus fixture's `<name>.txt` is checked
   against stdout (absent means stdout must be empty) and `<name>.log` against
   stderr (absent means stderr is not checked).
+
+- D-038 **SLEEP AND CALL SLEEP RETURN AT ONCE** [files: src/exec.zig, src/functions.zig]
+  They evaluate their arguments and return (SLEEP() returns its first argument)
+  without waiting, so DATETIME() and TIME() see no elapsed time where SAS waits.
+  Reasons: test runtime, and wasm cannot block. A real wait is a possible future
+  opt-in (native only), not the default.
+
+- D-039 **A w.d FIELD WITH NO ROOM FOR THE 0 BEFORE THE POINT: THE 16TH DIGIT MAY
+  DIFFER BY ONE** [files: src/format.zig] When w = d+1 (`32.31`, `31.30`; COMMA,
+  DOLLAR, EURO and EUROX alike) SAS 9.4 prints some values below 1 with one unit
+  in the 16th significant digit: 0.05 under `32.31` is
+  `.0500000000000000100000000000000`, where opensas writes zeros after the 5.
+  Measured on 67 values: 13 show it (0.035, 0.047 to 0.061, 0.0005, 0.00005), 0.04,
+  0.045, 0.065, 0.07 and 0.005 do not, and `32.25` to `32.30` and `comma32.30` are
+  clean. It is not the exact expansion of the double (0.05 is 0.0500000000000000027...)
+  and none of about 150 floating-point recipes reproduces it. Accepted difference:
+  do not chase it.

@@ -1,6 +1,6 @@
 NOTE: Invalid argument to function INPUT.
 x=. _ERROR_=1 _N_=1
-WARNING: The variable zz in the DROP, KEEP, or RENAME list has never been referenced
+WARNING: The variable zz in the DROP, KEEP, or RENAME list has never been referenced.
 ERROR: File nosuch does not exist
 NOTE: The SAS System stopped processing this step because of errors.
 ERROR: PROC PRINT with no dataset
@@ -9,7 +9,7 @@ ERROR: PROC SQL: the following columns were not found in the contributing tables
 ERROR: Variable ZZ not found.
 ERROR(expanded L4): Statement is not valid or it is used out of proper order: foo (open code)
 ERROR(expanded L4): system option nosuchopt is not recognized
-WARNING: The variable zz in the DROP, KEEP, or RENAME list has never been referenced
+WARNING: The variable zz in the DROP, KEEP, or RENAME list has never been referenced.
 ERROR: File nosuch does not exist
 WARNING: Data set WORK.D was not replaced because this step was stopped
 NOTE: The SAS System stopped processing this step because of errors.

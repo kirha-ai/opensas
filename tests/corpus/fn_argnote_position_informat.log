@@ -1,0 +1,5 @@
+ERROR: The informat nosuch was not found or could not be loaded.
+ERROR: The informat nosuch was not found or could not be loaded.
+NOTE: Argument 2 to function INPUTN('12','nosuch') at line 7 column 7 is invalid.
+NOTE: Argument 2 to function INPUTN('ab ','nosuch') at line 8 column 30 is invalid.
+n=. w=ab _ERROR_=1 _N_=1

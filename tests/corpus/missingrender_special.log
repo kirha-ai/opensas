@@ -1,0 +1,12 @@
+NOTE: Numeric values have been converted to character values at the places given by: (Line):(Column).
+NOTE: Numeric values have been converted to character values at the places given by: (Line):(Column).
+NOTE: Numeric values have been converted to character values at the places given by: (Line):(Column).
+NOTE: Numeric values have been converted to character values at the places given by: (Line):(Column).
+NOTE: Numeric values have been converted to character values at the places given by: (Line):(Column).
+a=[           .] b=[           A] c=[           5] d=[        3.14] e=[           _]
+NOTE: Numeric values have been converted to character values at the places given by: (Line):(Column).
+la=12
+s1=[               .] s2=[               A] s3=[               _] s4=[               Z]
+s5=[       .] s6=[       A] s7=[       .] s8=[       .]
+x,y,z,w,v,p
+,A,Z,_,5,3.14

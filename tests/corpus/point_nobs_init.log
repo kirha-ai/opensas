@@ -1,0 +1,19 @@
+T1
+p=0 n=3
+T2
+NOTE: SET POINT= invalid observation number 0: x has 3 observations
+p=0 n=3
+T3
+p=0 n=0
+T4
+p=2 n=3 i=2
+T5
+_N_=1 p=0
+_N_=1 p=2 n=3 i=2
+T5
+_N_=2 p=2
+_N_=2 p=2 n=3 i=2
+T5
+_N_=3 p=2
+_N_=3 p=2 n=3 i=2
+T5

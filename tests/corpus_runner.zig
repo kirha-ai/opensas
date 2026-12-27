@@ -33,6 +33,9 @@ const max_file: Io.Limit = .limited(1 << 20);
 /// Cap workers so we don't fork-bomb a laptop / CI runner; corpus is
 /// process-spawn heavy, not CPU-bound inside one opensas.
 const max_workers: usize = 8;
+/// Where writer fixtures put generated members (see `main`). Under the build
+/// cache, so `touchesSharedCorpusFs` already runs them serially.
+const scratch_dir = ".zig-cache/corpus-scratch";
 
 // ponytail: interpreter↔harness contract — a stage that hits something it can't
 // do prints one `UNSUPPORTED: <feature>` line to stderr and bails. The runner
@@ -65,6 +68,16 @@ pub fn main(init: std.process.Init) !void {
 
     var dir = try Io.Dir.cwd().openDir(io, corpus_dir, .{ .iterate = true });
     defer dir.close(io);
+
+    // Writer fixtures (libname round-trips) write their members under
+    // `scratch_dir`, never under the committed `tests/corpus/includes/` tree:
+    // a generated member must not double as a committed reader input (a writer
+    // regression would overwrite it and the reader tests would agree with it).
+    // Wiped before every run so a writer that silently writes NOTHING cannot
+    // pass by reading back the member a previous run left behind.
+    Io.Dir.cwd().deleteTree(io, scratch_dir) catch |e| {
+        std.process.fatal("corpus runner: could not clear {s} ({t})", .{ scratch_dir, e });
+    };
 
     // Collect runnable fixtures on the main thread (SKIP stays ordered). Split
     // shared-FS ("dirty") fixtures from the rest so only the clean set fans out.

@@ -1,4 +1,4 @@
-NOTE: Invalid third argument to function SUBSTR.
+NOTE: Invalid third argument to function SUBSTR at line 7 column 7.
 x=[bc ]
 e1=1
 x=bc e1=1 _ERROR_=1 _N_=1

@@ -786,7 +786,7 @@ pub fn run(cx: proc.ProcCtx, out: *Out, t: []const lex.Token) diag.Error!void {
         if (s.plots_requested) {
             diag.markGap();
             try cx.diags.recoverableErr(l0, message, .{});
-        } else try proc.missingDefaultGraph(cx.diags, l0, message, .{});
+        } else try proc.missingDefaultGraph(cx, l0, message, .{});
     }
 }
 

@@ -1,4 +1,4 @@
-NOTE: Invalid second argument to function SUBSTR.
+NOTE: Invalid second argument to function SUBSTR at line 6 column 7.
 x=[  ]
 e1=1
 x=  e1=1 _ERROR_=1 _N_=1

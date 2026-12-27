@@ -378,7 +378,7 @@ pub fn run(cx: proc.ProcCtx, out: *Out, t: []const lex.Token) diag.Error!void {
     // p.9392: plots are ODS Graphics output (STAT-SPP-014); NOPRINT disables ODS.
     if (!s.noprint and graphics_on and !s.plots_none) {
         if (s.plots) return gap(cx.diags, l0, "PROC SPP: PLOTS= graphs are not implemented (STAT-SPP-014); specify PLOTS=NONE", .{});
-        try proc.missingDefaultGraph(cx.diags, l0, "PROC SPP: plots under ODS GRAPHICS ON are not implemented (STAT-SPP-014); specify PLOTS=NONE", .{});
+        try proc.missingDefaultGraph(cx, l0, "PROC SPP: plots under ODS GRAPHICS ON are not implemented (STAT-SPP-014); specify PLOTS=NONE", .{});
     }
     // SAS 9.4 warns "You must enable ODS graphics before requesting plots."
     // but its listing for that case was not captured, so it is not verified.

@@ -145,7 +145,7 @@ fn queue(cx: proc.ProcCtx, spec: parse.Spec, model: parse.Model, name: svg.graph
 /// RIDGE= draws these by default under ODS Graphics; PLOTS= asks by name (D-035).
 fn unavailable(cx: proc.ProcCtx, spec: parse.Spec, comptime message: []const u8) diag.Error!void {
     if (spec.ridge_plots.requested) return proc.failGap(cx.diags, 0, message, .{});
-    return proc.missingDefaultGraph(cx.diags, 0, message, .{});
+    return proc.missingDefaultGraph(cx, 0, message, .{});
 }
 pub fn execute(cx: proc.ProcCtx, spec: parse.Spec, model: parse.Model, path: ridge.Path, x: []const f64, y: []const f64, fit: Fit) diag.Error!void {
     if (spec.noprint or spec.ridge_plots.disabled) return;

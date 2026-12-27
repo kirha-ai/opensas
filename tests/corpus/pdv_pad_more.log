@@ -1,0 +1,93 @@
+NOTE: Numeric values have been converted to character values at the places given by: (Line):(Column).
+NOTE: Numeric values have been converted to character values at the places given by: (Line):(Column).
+NOTE: Numeric values have been converted to character values at the places given by: (Line):(Column).
+A1 l=200 c=200 k=201
+A2 l=10 c=10 k=11
+A3 l=10 c=10 k=11
+A4 l=10 c=10 k=11
+A5 l=200 c=200 k=201
+A6 l=200 c=200 k=201
+A7 l=200 c=200 k=201
+A8 l=200 c=200 k=201
+A9 l=200 c=200 k=201
+A10 l=10 c=10 k=11
+A11 l=200 c=200 k=201
+A12 l=200 c=200 k=201
+A13 l=10 c=10 k=11
+A14 l=10 c=10 k=11
+A15 l=200 c=200 k=201
+A16 l=200 c=200 k=201
+A17 l=20 c=20 k=21
+A18 l=13 c=13 k=14
+A19 l=14 c=14 k=15
+A20 l=13 c=13 k=14
+A21 l=400 c=400 k=401
+A22 l=10 c=10 k=11
+A23 l=200 c=200 k=201
+A24 l=10 c=10 k=11
+P1 v=[ABCD      ]
+P2 v=[      abcd]
+P3 v=[      dcba]
+P4 v=[abcd______]
+P5 v=[abcd______]
+P6 v=[abcx     ]
+P7 v=[bcd      ]
+P8 v=[abcd ]
+P9 v=["abcd      "]
+P10 v=[abcd      abcd      ]
+P11 v=[cd       ]
+P12 v=[Abcd      ]
+P13 v=[abcd      ]
+P14 v=[abcd      ]
+P15 v=[abcd      ]
+P16 v=[abcd ]
+P17 v=[abcd      ]
+P18 v=[61626364202020202020]
+P19 v=[abcd%20%20%20%20%20%20]
+P20 v=["abcd      "]
+P21 v=[96AA07F831B9A567CB5CB5F1636841D7]
+P22 v=[E2FC714C4727EE9395F324CD2E7F331F]
+P23 v=[1D4272EEAF346135]
+P25 v=[96AA07F831B9A567CB5CB5F1636841D7]
+P26 v=[BB   ]
+P27 v=[bb   ]
+P28 v=[bb   ]
+P29 v=[abcd      ]
+P30 v=[cd______]
+P31 v=[abcd______]
+P32 v=[abcd]
+P33 v=[abcd,ABCD]
+P34 v=[ABC       ]
+P35 v=[  pqrs]
+P36 v=[abcd|abcd|abcd|A123]
+Q1 q1=5 q2=1 q3=5 q4=5 q5=0 q6=5 q7=10 q8=4 q9=5 q10=3 q11=3 q12=5
+Q2 q1=0 q2=10 q3=7 q4=0 q5=10 q6=7 q7=6 q8=4 q9=10 q10=11 q11=0 q12=1
+R1 [abcd      ] [abcd] [abc       ] [ABCD      ] [bb   ] [abcd]
+S1 nm=b l=3 c2=3 k=4 val=[abc]
+S2 nm=c l=10 c2=10 k=11 val=[ab]
+S3 nm=e l=10 c2=10 k=11 val=[abcd]
+S4 nm=g l=200 c2=200 k=201 val=[abcdx]
+S5 nm=h l=10 c2=10 k=11 val=[abcd]
+S6 nm=s4 l=1 c2=1 k=2 val=[a]
+S7 nm=z1 l=1 c2=1 k=2 val=[A]
+S8 nm=z3 l=10 c2=10 k=11 val=[ ]
+S9 nm=z4 l=10 c2=10 k=11 val=[abcdefghij]
+S10 nm=z5 l=200 c2=200 k=201 val=[ab]
+S11 nm=z6 l=10 c2=10 k=11 val=[abcd]
+S12 nm=z7 l=3 c2=3 k=4 val=[abc]
+S13 nm=z8 l=10 c2=10 k=11 val=[ababababab]
+S14 nm=d l=10 c2=10 k=11 val=[abcdefghij]
+S15 nm=d2 l=10 c2=10 k=11 val=[ab]
+S16 nm=d3 l=20 c2=20 k=21 val=[ab        ab]
+G1 l1=10 l2=10 l3=11 l4=2 l5=11 l6=11 l7=10 l8=1 lit=ab
+G1 l1=10 l2=10 l3=11 l4=2 l5=11 l6=11 l7=10 l8=2 lit=q
+NOTE: Numeric values have been converted to character values at the places given by: (Line):(Column).
+U1 l1=10 l2=10 l3=200 l4=20 l5=11 l6=13 c1=10 c2=10 c3=200 c4=20 c5=11 c6=13 k1=11 k5=12 i1=5 i2=0 a=abcdefghij b=  d=x
+U1 l1=10 l2=10 l3=200 l4=20 l5=11 l6=13 c1=10 c2=10 c3=200 c4=20 c5=11 c6=13 k1=11 k5=12 i1=5 i2=0 a=abcdefghij b=  d=x
+U2 l1=10 l2=20 l3=10 c1=20 c2=10 a=abcdefghij h=qqqqqqqqqq
+F1 l1=5 l2=6 l3=2 l4=6 l5=8 l6=12 l7=13 l8=10 l9=10 l10=5 l11=9 l12=3 l13=11 l14=5 l15=17
+F2 zz=a    |
+F2 zz=bb   |
+F2 zz=ccc  |
+F3 l1=5 l2=17 l4=12 l5=2 l6=3 l7=10
+F4 l1=5 l2=12 t1=abcde

@@ -1,0 +1,32 @@
+ds   VARNUM   NAME     TYPE   LENGTH   FORMAT    INFORMAT   LABEL
+
+k1        1   g           2        5   $UPCASE   $          G label
+k1        2   id          2        7   $                    ID label
+k1        3   _TYPE_      1        8
+k1        4   _FREQ_      1        8
+k1        5   n           1        8
+k1        6   m           1        8
+k1        7   mx          1        8
+k1        8   sd          1        8
+k2        1   g           2        5   $UPCASE   $          G label
+k2        2   id          2        7   $                    ID label
+k2        3   _TYPE_      1        8
+k2        4   _FREQ_      1        8
+k2        5   n           1        4                        X label
+k2        6   m           1        4                        X label
+k2        7   mx          1        4                        X label
+k2        8   sd          1        4                        X label
+k3        1   g           2        5   $UPCASE   $          G label
+k3        2   id          2        7   $                    ID label
+k3        3   _TYPE_      1        8
+k3        4   _FREQ_      1        8
+k3        5   x           1        4
+k3        6   y           1        6
+k4        1   g           2        5   $UPCASE   $          G label
+k4        2   _TYPE_      1        8
+k4        3   _FREQ_      1        8
+k4        4   m           1        4                        X label_Mean
+k5        1   g           2        5   $UPCASE   $          G label
+k5        2   _TYPE_      1        8
+k5        3   _FREQ_      1        8
+k5        4   m           1        8                        X label_Mean

@@ -153,7 +153,7 @@ test "STAT-FMM-001 declarations defaults and explicit settings" {
     try expectEqual(fmm.Technique.newrap, full.technique);
     try expectEqual(fmm.ParmStyle.effect, full.parmStyle());
     try expect(full.componentinfo and full.corr and full.cov and full.covi and full.fitdetails and full.itdetails);
-    try expect(full.noclprint and full.noitprint and full.noprint and full.nocenter and full.plots and full.notsorted);
+    try expect(full.noclprint and full.noitprint and full.noprint and full.nocenter and full.plots_none and !full.plots and full.notsorted);
     try expectEqual(@as(?f64, 5), full.noclprint_levels);
     try expectEqual(@as(?f64, -1e10), full.absconv);
     try expectEqual(@as(f64, 1e-3), full.absfconv);
@@ -261,7 +261,7 @@ test "STAT-FMM-001 valid but unimplemented features gap visibly (rc 2)" {
     try fx.expectFailure("proc fmm data=a seed=1; model count/n = / k=2; freq f; run;", 2, "the Iteration History of SAS's dual quasi-Newton optimizer");
     try fx.expectFailure("proc fmm data=a seed=1 noitprint itdetails; model count/n = / k=2; freq f; run;", 2, "ITDETAILS with maximum likelihood");
     try fx.expectFailure("proc fmm data=a noitprint gconv=1e-6; model count/n = / k=2; run;", 2, "convergence criteria with maximum likelihood");
-    try fx.expectFailure("proc fmm data=a noitprint plots=none; model count/n = / k=2; run;", 2, "PLOTS= (ODS graphics, STAT-FMM-012)");
+    try fx.expectFailure("proc fmm data=a noitprint plots=density; model count/n = / k=2; run;", 2, "PLOTS= (ODS graphics, STAT-FMM-012)");
     // SAS 9.4 probes W1/W5: a weighted K=1 fit's convergence
     // line follows the undocumented optimizer path; FREQ = WEIGHT variable
     // has an unexplained -2 Log Likelihood.

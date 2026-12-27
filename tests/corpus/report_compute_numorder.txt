@@ -1,0 +1,59 @@
+R1 order, k + 100
+  g                 k          x
+  a               101         10
+                  102         20
+  b               101         30
+                  103         40
+R2 group, k + 100
+  g                 k          x
+  a               101         10
+                  102         20
+  b               101         30
+                  103         40
+R3 assigned in the block of x
+  g                 k          x
+  a                 2         10
+                    4         20
+  b                 2         30
+                    6         40
+R4 IF, k leftmost: the repeat row stays blank
+          k  g                 x
+          9  a                10
+             b                30
+          2  a                20
+          3  b                40
+R5 format
+  g             k          x
+  a         00101         10
+            00102         20
+  b         00101         30
+            00103         40
+R6 k leftmost, k + 100
+          k  g                 x
+        101  a                10
+             b                30
+        102  a                20
+        103  b                40
+R7 a constant
+          k  g                 x
+          5  a                10
+             b                30
+          5  a                20
+          5  b                40
+R8 missing on the repeat row
+          k  g                 x          m
+         77  a                10          1
+             b                30          .
+         77  a                20          2
+         77  b                40          3
+R9 one group variable
+          k          x
+         10         40
+         20         20
+         30         40
+R10 from the statistic
+  g                 k          x
+  a                10         10
+                   20         20
+  b                30         30
+                   40         40

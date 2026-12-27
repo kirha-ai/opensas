@@ -194,15 +194,15 @@ pub fn emit(cx: proc.ProcCtx, spec: parse.Spec, d: design.Design, result: math.R
     const is_fit = predictor(spec) != null;
     if (!sasDraws(spec)) return;
     const means = meansRequested(spec);
-    if (means) try proc.missingDefaultGraph(cx.diags, 0, "PROC GLM: the MEANS and LSMEANS graphs are not implemented; specify PLOTS=NONE", .{});
+    if (means) try proc.missingDefaultGraph(cx, 0, "PROC GLM: the MEANS and LSMEANS graphs are not implemented; specify PLOTS=NONE", .{});
     // The interaction plot is drawn for two CLASS variables, both in the model.
     if (!is_fit and !(d.classes.len == 2 and modelVariables(spec, true) == 2 and modelVariables(spec, false) == 0)) {
-        if (!means) try proc.missingDefaultGraph(cx.diags, 0, "PROC GLM: this default graph family requires STAT-GLM-020", .{});
+        if (!means) try proc.missingDefaultGraph(cx, 0, "PROC GLM: this default graph family requires STAT-GLM-020", .{});
         return;
     }
     const bytes = if (is_fit) try fitSvg(cx.arena, spec, d, result, cx.graph_title) else interactionSvg(cx.arena, spec, d, result, cx.graph_title) catch |err| {
         if (err == error.OutOfMemory) return error.OutOfMemory;
-        return proc.missingDefaultGraph(cx.diags, 0, "PROC GLM: this interaction graph is not implemented", .{});
+        return proc.missingDefaultGraph(cx, 0, "PROC GLM: this interaction graph is not implemented", .{});
     };
     const name: svg.graph_ods.Name = if (is_fit) .FitPlot else .IntPlot;
     try session.queue(order, if (is_fit) "glm-fit" else "glm-interaction", bytes, .{ .name = name, .label = if (is_fit) "Fit Plot" else "Interaction Plot", .template = null, .path = try std.fmt.allocPrint(cx.arena, "GLM.{s}.{s}", .{ spec.input.ds.columns.items[d.response].name, @tagName(name) }) });

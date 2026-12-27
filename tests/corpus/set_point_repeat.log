@@ -1,0 +1,4 @@
+p=2 i=2 _ERROR_=0
+NOTE: SET POINT= invalid observation number 9: x has 3 observations
+p=9 i=2 c=B _ERROR_=1
+p=1 i=1 _ERROR_=0

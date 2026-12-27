@@ -1,7 +1,7 @@
-NOTE: Invalid third argument to function SUBSTR.
-NOTE: Invalid third argument to function SUBSTR.
-NOTE: Invalid third argument to function SUBSTR.
-NOTE: Invalid second argument to function SUBSTR.
+NOTE: Invalid third argument to function SUBSTR at line 8 column 7.
+NOTE: Invalid third argument to function SUBSTR at line 9 column 7.
+NOTE: Invalid third argument to function SUBSTR at line 10 column 7.
+NOTE: Invalid second argument to function SUBSTR at line 11 column 7.
 a=[ello ]
 b=[ello ]
 c=[llo ]

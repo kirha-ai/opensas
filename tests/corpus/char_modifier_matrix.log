@@ -1,0 +1,1147 @@
+WARNING: In a call to the COUNT function or routine, the modifier "A" not valid.
+M1 L=a r1=1 r2=16 r3=8 r4=1 r6=6 r7=0 r8=0 [1                   ]
+M1c [_1 ,2	.; 3          ]
+WARNING: In a call to the COUNTC function or routine, the modifier "B" not valid.
+WARNING: In a call to the COUNT function or routine, the modifier "B" not valid.
+M1 L=b r1=4 r2=4 r3=1 r4=1 r6=2 r7=0 r8=0 [Ab_c1 d             ]
+WARNING: In a call to the COMPRESS function or routine, the modifier "B" not valid.
+M1c [Ab_1 d,E2	f.G;h 3   ]
+WARNING: In a call to the COUNT function or routine, the modifier "C" not valid.
+M1 L=c r1=4 r2=11 r3=2 r4=1 r6=3 r7=0 r8=9 [E2                  ]
+M1c [Ab_1 d,E2f.G;h 3    ]
+WARNING: In a call to the COUNT function or routine, the modifier "D" not valid.
+M1 L=d r1=4 r2=18 r3=4 r4=1 r6=4 r7=0 r8=0 [ d                  ]
+M1c [Ab_ d,E	f.G;h       ]
+WARNING: In a call to the FINDC function or routine, the modifier "E" not valid.
+WARNING: In a call to the FINDC function or routine, the modifier "E" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "E" not valid.
+WARNING: In a call to the COUNT function or routine, the modifier "E" not valid.
+WARNING: In a call to the SCAN function or routine, the modifier "E" not valid.
+WARNING: In a call to the COUNTW function or routine, the modifier "E" not valid.
+M1 L=e r1=4 r2=4 r3=1 r4=1 r6=2 r7=0 r8=0 [E2	f.G;h 3          ]
+WARNING: In a call to the COMPRESS function or routine, the modifier "E" not valid.
+M1c [Ab_1 d,E2	f.G;h 3   ]
+WARNING: In a call to the COUNT function or routine, the modifier "F" not valid.
+M1 L=f r1=1 r2=16 r3=9 r4=1 r6=5 r7=0 r8=0 [2	                  ]
+M1c [1 ,2	.; 3           ]
+WARNING: In a call to the COUNT function or routine, the modifier "G" not valid.
+M1 L=g r1=1 r2=18 r3=15 r4=1 r6=3 r7=0 r8=0 [	                   ]
+M1c [ 	                  ]
+WARNING: In a call to the COUNT function or routine, the modifier "H" not valid.
+M1 L=h r1=4 r2=11 r3=2 r4=1 r6=3 r7=0 r8=9 [E2                  ]
+M1c [Ab_1 d,E2f.G;h 3    ]
+M1 L=i r1=4 r2=4 r3=1 r4=1 r6=2 r7=0 r8=0 [E2	f.G;h 3          ]
+M1c [Ab_1 d,E2	f.G;h 3   ]
+WARNING: In a call to the FINDC function or routine, the modifier "J" not valid.
+WARNING: In a call to the FINDC function or routine, the modifier "J" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "J" not valid.
+WARNING: In a call to the COUNT function or routine, the modifier "J" not valid.
+WARNING: In a call to the SCAN function or routine, the modifier "J" not valid.
+WARNING: In a call to the COUNTW function or routine, the modifier "J" not valid.
+WARNING: In a call to the FINDW function or routine, the modifier "J" not valid.
+WARNING: In a call to the FINDW function or routine, the modifier "J" not valid.
+M1 L=j r1=4 r2=4 r3=1 r4=1 r6=2 r7=0 r8=0 [E2	f.G;h 3          ]
+WARNING: In a call to the COMPRESS function or routine, the modifier "J" not valid.
+M1c [Ab_1 d,E2	f.G;h 3   ]
+WARNING: In a call to the COUNTC function or routine, the modifier "K" not valid.
+WARNING: In a call to the COUNT function or routine, the modifier "K" not valid.
+M1 L=k r1=1 r2=18 r3=1 r4=1 r6=1 r7=0 r8=0 [                    ]
+M1c [c                   ]
+WARNING: In a call to the COUNT function or routine, the modifier "L" not valid.
+M1 L=l r1=2 r2=16 r3=5 r4=1 r6=6 r7=0 r8=0 [_                   ]
+M1c [A_1 ,E2	.G; 3       ]
+WARNING: In a call to the FINDC function or routine, the modifier "M" not valid.
+WARNING: In a call to the FINDC function or routine, the modifier "M" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "M" not valid.
+WARNING: In a call to the COUNT function or routine, the modifier "M" not valid.
+M1 L=m r1=4 r2=4 r3=1 r4=1 r6=2 r7=0 r8=0 [E2	f.G;h 3          ]
+WARNING: In a call to the COMPRESS function or routine, the modifier "M" not valid.
+M1c [Ab_1 d,E2	f.G;h 3   ]
+WARNING: In a call to the COUNT function or routine, the modifier "N" not valid.
+M1 L=n r1=1 r2=18 r3=12 r4=1 r6=5 r7=0 r8=0 [	                   ]
+M1c [ ,	.;               ]
+WARNING: In a call to the COUNT function or routine, the modifier "P" not valid.
+M1 L=p r1=3 r2=15 r3=5 r4=1 r6=5 r7=0 r8=0 [c1 d                ]
+M1c [Ab1 dE2	fGh 3       ]
+WARNING: In a call to the FINDC function or routine, the modifier "Q" not valid.
+WARNING: In a call to the FINDC function or routine, the modifier "Q" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "Q" not valid.
+WARNING: In a call to the COUNT function or routine, the modifier "Q" not valid.
+M1 L=q r1=4 r2=4 r3=1 r4=1 r6=2 r7=0 r8=0 [E2	f.G;h 3          ]
+WARNING: In a call to the COMPRESS function or routine, the modifier "Q" not valid.
+M1c [Ab_1 d,E2	f.G;h 3   ]
+WARNING: In a call to the FINDC function or routine, the modifier "R" not valid.
+WARNING: In a call to the FINDC function or routine, the modifier "R" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "R" not valid.
+WARNING: In a call to the COUNT function or routine, the modifier "R" not valid.
+WARNING: In a call to the COUNTW function or routine, the modifier "R" not valid.
+M1 L=r r1=4 r2=4 r3=1 r4=1 r6=2 r7=0 r8=0 [E2	f.G;h 3          ]
+WARNING: In a call to the COMPRESS function or routine, the modifier "R" not valid.
+M1c [Ab_1 d,E2	f.G;h 3   ]
+WARNING: In a call to the COUNT function or routine, the modifier "S" not valid.
+M1 L=s r1=4 r2=17 r3=4 r4=1 r6=5 r7=7 r8=9 [d                   ]
+M1c [Ab_1d,E2f.G;h3      ]
+M1 L=t r1=4 r2=4 r3=1 r4=1 r6=2 r7=0 r8=0 [E2	f.G;h 3          ]
+M1c [Ab_1 d,E2	f.G;h 3   ]
+WARNING: In a call to the COUNT function or routine, the modifier "U" not valid.
+M1 L=u r1=1 r2=14 r3=4 r4=1 r6=3 r7=0 r8=0 [2	f.                ]
+M1c [b_1 d,2	f.;h 3      ]
+WARNING: In a call to the COUNT function or routine, the modifier "V" not valid.
+WARNING: In a call to the SCAN function or routine, the modifier "V" not valid.
+WARNING: In a call to the COUNTW function or routine, the modifier "V" not valid.
+M1 L=v r1=1 r2=18 r3=17 r4=1 r6=2 r7=0 r8=0 [E2	f.G;h 3          ]
+WARNING: In a call to the COMPRESS function or routine, the modifier "V" not valid.
+M1c [Ab_1 d,E2	f.G;h 3   ]
+WARNING: In a call to the COUNT function or routine, the modifier "W" not valid.
+M1 L=w r1=1 r2=18 r3=17 r4=1 r6=1 r7=7 r8=0 [                    ]
+M1c [	                   ]
+WARNING: In a call to the COUNT function or routine, the modifier "X" not valid.
+M1 L=x r1=1 r2=18 r3=9 r4=1 r6=4 r7=0 r8=0 [                    ]
+M1c [_ ,	.G;h            ]
+WARNING: In a call to the FINDC function or routine, the modifier "Y" not valid.
+WARNING: In a call to the FINDC function or routine, the modifier "Y" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "Y" not valid.
+WARNING: In a call to the COUNT function or routine, the modifier "Y" not valid.
+WARNING: In a call to the SCAN function or routine, the modifier "Y" not valid.
+WARNING: In a call to the COUNTW function or routine, the modifier "Y" not valid.
+WARNING: In a call to the FINDW function or routine, the modifier "Y" not valid.
+WARNING: In a call to the FINDW function or routine, the modifier "Y" not valid.
+M1 L=y r1=4 r2=4 r3=1 r4=1 r6=2 r7=0 r8=0 [E2	f.G;h 3          ]
+WARNING: In a call to the COMPRESS function or routine, the modifier "Y" not valid.
+M1c [Ab_1 d,E2	f.G;h 3   ]
+WARNING: In a call to the FINDC function or routine, the modifier "Z" not valid.
+WARNING: In a call to the FINDC function or routine, the modifier "Z" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "Z" not valid.
+WARNING: In a call to the COUNT function or routine, the modifier "Z" not valid.
+WARNING: In a call to the SCAN function or routine, the modifier "Z" not valid.
+WARNING: In a call to the COUNTW function or routine, the modifier "Z" not valid.
+WARNING: In a call to the FINDW function or routine, the modifier "Z" not valid.
+WARNING: In a call to the FINDW function or routine, the modifier "Z" not valid.
+M1 L=z r1=4 r2=4 r3=1 r4=1 r6=2 r7=0 r8=0 [E2	f.G;h 3          ]
+WARNING: In a call to the COMPRESS function or routine, the modifier "Z" not valid.
+M1c [Ab_1 d,E2	f.G;h 3   ]
+WARNING: In a call to the FINDC function or routine, the modifier "0" not valid.
+WARNING: In a call to the FINDC function or routine, the modifier "0" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "0" not valid.
+WARNING: In a call to the COUNT function or routine, the modifier "0" not valid.
+WARNING: In a call to the SCAN function or routine, the modifier "0" not valid.
+WARNING: In a call to the COUNTW function or routine, the modifier "0" not valid.
+WARNING: In a call to the FINDW function or routine, the modifier "0" not valid.
+WARNING: In a call to the FINDW function or routine, the modifier "0" not valid.
+M1 L=0 r1=4 r2=4 r3=1 r4=1 r6=2 r7=0 r8=0 [E2	f.G;h 3          ]
+WARNING: In a call to the COMPRESS function or routine, the modifier "0" not valid.
+M1c [Ab_1 d,E2	f.G;h 3   ]
+WARNING: In a call to the FINDC function or routine, the modifier "1" not valid.
+WARNING: In a call to the FINDC function or routine, the modifier "1" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "1" not valid.
+WARNING: In a call to the COUNT function or routine, the modifier "1" not valid.
+WARNING: In a call to the SCAN function or routine, the modifier "1" not valid.
+WARNING: In a call to the COUNTW function or routine, the modifier "1" not valid.
+WARNING: In a call to the FINDW function or routine, the modifier "1" not valid.
+WARNING: In a call to the FINDW function or routine, the modifier "1" not valid.
+M1 L=1 r1=4 r2=4 r3=1 r4=1 r6=2 r7=0 r8=0 [E2	f.G;h 3          ]
+WARNING: In a call to the COMPRESS function or routine, the modifier "1" not valid.
+M1c [Ab_1 d,E2	f.G;h 3   ]
+WARNING: In a call to the FINDC function or routine, the modifier "2" not valid.
+WARNING: In a call to the FINDC function or routine, the modifier "2" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "2" not valid.
+WARNING: In a call to the COUNT function or routine, the modifier "2" not valid.
+WARNING: In a call to the SCAN function or routine, the modifier "2" not valid.
+WARNING: In a call to the COUNTW function or routine, the modifier "2" not valid.
+WARNING: In a call to the FINDW function or routine, the modifier "2" not valid.
+WARNING: In a call to the FINDW function or routine, the modifier "2" not valid.
+M1 L=2 r1=4 r2=4 r3=1 r4=1 r6=2 r7=0 r8=0 [E2	f.G;h 3          ]
+WARNING: In a call to the COMPRESS function or routine, the modifier "2" not valid.
+M1c [Ab_1 d,E2	f.G;h 3   ]
+WARNING: In a call to the FINDC function or routine, the modifier "3" not valid.
+WARNING: In a call to the FINDC function or routine, the modifier "3" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "3" not valid.
+WARNING: In a call to the COUNT function or routine, the modifier "3" not valid.
+WARNING: In a call to the SCAN function or routine, the modifier "3" not valid.
+WARNING: In a call to the COUNTW function or routine, the modifier "3" not valid.
+WARNING: In a call to the FINDW function or routine, the modifier "3" not valid.
+WARNING: In a call to the FINDW function or routine, the modifier "3" not valid.
+M1 L=3 r1=4 r2=4 r3=1 r4=1 r6=2 r7=0 r8=0 [E2	f.G;h 3          ]
+WARNING: In a call to the COMPRESS function or routine, the modifier "3" not valid.
+M1c [Ab_1 d,E2	f.G;h 3   ]
+WARNING: In a call to the FINDC function or routine, the modifier "4" not valid.
+WARNING: In a call to the FINDC function or routine, the modifier "4" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "4" not valid.
+WARNING: In a call to the COUNT function or routine, the modifier "4" not valid.
+WARNING: In a call to the SCAN function or routine, the modifier "4" not valid.
+WARNING: In a call to the COUNTW function or routine, the modifier "4" not valid.
+WARNING: In a call to the FINDW function or routine, the modifier "4" not valid.
+WARNING: In a call to the FINDW function or routine, the modifier "4" not valid.
+M1 L=4 r1=4 r2=4 r3=1 r4=1 r6=2 r7=0 r8=0 [E2	f.G;h 3          ]
+WARNING: In a call to the COMPRESS function or routine, the modifier "4" not valid.
+M1c [Ab_1 d,E2	f.G;h 3   ]
+WARNING: In a call to the FINDC function or routine, the modifier "5" not valid.
+WARNING: In a call to the FINDC function or routine, the modifier "5" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "5" not valid.
+WARNING: In a call to the COUNT function or routine, the modifier "5" not valid.
+WARNING: In a call to the SCAN function or routine, the modifier "5" not valid.
+WARNING: In a call to the COUNTW function or routine, the modifier "5" not valid.
+WARNING: In a call to the FINDW function or routine, the modifier "5" not valid.
+WARNING: In a call to the FINDW function or routine, the modifier "5" not valid.
+M1 L=5 r1=4 r2=4 r3=1 r4=1 r6=2 r7=0 r8=0 [E2	f.G;h 3          ]
+WARNING: In a call to the COMPRESS function or routine, the modifier "5" not valid.
+M1c [Ab_1 d,E2	f.G;h 3   ]
+WARNING: In a call to the FINDC function or routine, the modifier "6" not valid.
+WARNING: In a call to the FINDC function or routine, the modifier "6" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "6" not valid.
+WARNING: In a call to the COUNT function or routine, the modifier "6" not valid.
+WARNING: In a call to the SCAN function or routine, the modifier "6" not valid.
+WARNING: In a call to the COUNTW function or routine, the modifier "6" not valid.
+WARNING: In a call to the FINDW function or routine, the modifier "6" not valid.
+WARNING: In a call to the FINDW function or routine, the modifier "6" not valid.
+M1 L=6 r1=4 r2=4 r3=1 r4=1 r6=2 r7=0 r8=0 [E2	f.G;h 3          ]
+WARNING: In a call to the COMPRESS function or routine, the modifier "6" not valid.
+M1c [Ab_1 d,E2	f.G;h 3   ]
+WARNING: In a call to the FINDC function or routine, the modifier "7" not valid.
+WARNING: In a call to the FINDC function or routine, the modifier "7" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "7" not valid.
+WARNING: In a call to the COUNT function or routine, the modifier "7" not valid.
+WARNING: In a call to the SCAN function or routine, the modifier "7" not valid.
+WARNING: In a call to the COUNTW function or routine, the modifier "7" not valid.
+WARNING: In a call to the FINDW function or routine, the modifier "7" not valid.
+WARNING: In a call to the FINDW function or routine, the modifier "7" not valid.
+M1 L=7 r1=4 r2=4 r3=1 r4=1 r6=2 r7=0 r8=0 [E2	f.G;h 3          ]
+WARNING: In a call to the COMPRESS function or routine, the modifier "7" not valid.
+M1c [Ab_1 d,E2	f.G;h 3   ]
+WARNING: In a call to the FINDC function or routine, the modifier "8" not valid.
+WARNING: In a call to the FINDC function or routine, the modifier "8" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "8" not valid.
+WARNING: In a call to the COUNT function or routine, the modifier "8" not valid.
+WARNING: In a call to the SCAN function or routine, the modifier "8" not valid.
+WARNING: In a call to the COUNTW function or routine, the modifier "8" not valid.
+WARNING: In a call to the FINDW function or routine, the modifier "8" not valid.
+WARNING: In a call to the FINDW function or routine, the modifier "8" not valid.
+M1 L=8 r1=4 r2=4 r3=1 r4=1 r6=2 r7=0 r8=0 [E2	f.G;h 3          ]
+WARNING: In a call to the COMPRESS function or routine, the modifier "8" not valid.
+M1c [Ab_1 d,E2	f.G;h 3   ]
+WARNING: In a call to the FINDC function or routine, the modifier "9" not valid.
+WARNING: In a call to the FINDC function or routine, the modifier "9" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "9" not valid.
+WARNING: In a call to the COUNT function or routine, the modifier "9" not valid.
+WARNING: In a call to the SCAN function or routine, the modifier "9" not valid.
+WARNING: In a call to the COUNTW function or routine, the modifier "9" not valid.
+WARNING: In a call to the FINDW function or routine, the modifier "9" not valid.
+WARNING: In a call to the FINDW function or routine, the modifier "9" not valid.
+M1 L=9 r1=4 r2=4 r3=1 r4=1 r6=2 r7=0 r8=0 [E2	f.G;h 3          ]
+WARNING: In a call to the COMPRESS function or routine, the modifier "9" not valid.
+M1c [Ab_1 d,E2	f.G;h 3   ]
+WARNING: In a call to the COUNTC function or routine, the modifier "K" not valid.
+M2 M=ka r1=3 r3=8 r6=6 r7=0 r8=0 [c                   ]
+WARNING: In a call to the COUNTC function or routine, the modifier "K" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "B" not valid.
+M2 M=kb r1=18 r3=1 r6=1 r7=0 r8=0 [                    ]
+WARNING: In a call to the COUNTC function or routine, the modifier "K" not valid.
+M2 M=kc r1=1 r3=2 r6=2 r7=0 r8=0 [	                   ]
+WARNING: In a call to the COUNTC function or routine, the modifier "K" not valid.
+M2 M=kd r1=1 r3=4 r6=4 r7=0 r8=0 [,                   ]
+WARNING: In a call to the FINDC function or routine, the modifier "E" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "K" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "E" not valid.
+WARNING: In a call to the SCAN function or routine, the modifier "E" not valid.
+WARNING: In a call to the COUNTW function or routine, the modifier "E" not valid.
+M2 M=ke r1=1 r3=1 r6=1 r7=0 r8=0 [                    ]
+WARNING: In a call to the COUNTC function or routine, the modifier "K" not valid.
+M2 M=kf r1=5 r3=9 r6=5 r7=0 r8=0 [d,E                 ]
+WARNING: In a call to the COUNTC function or routine, the modifier "K" not valid.
+M2 M=kg r1=6 r3=15 r6=4 r7=0 r8=0 [d,E2                ]
+WARNING: In a call to the COUNTC function or routine, the modifier "K" not valid.
+M2 M=kh r1=1 r3=2 r6=2 r7=0 r8=0 [	                   ]
+WARNING: In a call to the COUNTC function or routine, the modifier "K" not valid.
+M2 M=ki r1=1 r3=1 r6=1 r7=0 r8=0 [                    ]
+WARNING: In a call to the FINDC function or routine, the modifier "J" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "K" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "J" not valid.
+WARNING: In a call to the SCAN function or routine, the modifier "J" not valid.
+WARNING: In a call to the COUNTW function or routine, the modifier "J" not valid.
+WARNING: In a call to the FINDW function or routine, the modifier "J" not valid.
+WARNING: In a call to the FINDW function or routine, the modifier "J" not valid.
+M2 M=kj r1=1 r3=1 r6=1 r7=0 r8=0 [                    ]
+WARNING: In a call to the COUNTC function or routine, the modifier "K" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "K" not valid.
+M2 M=kk r1=1 r3=1 r6=1 r7=0 r8=0 [                    ]
+WARNING: In a call to the COUNTC function or routine, the modifier "K" not valid.
+M2 M=kl r1=1 r3=5 r6=5 r7=0 r8=0 [c                   ]
+WARNING: In a call to the FINDC function or routine, the modifier "M" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "K" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "M" not valid.
+M2 M=km r1=1 r3=1 r6=18 r7=0 r8=0 [                    ]
+WARNING: In a call to the COUNTC function or routine, the modifier "K" not valid.
+M2 M=kn r1=6 r3=12 r6=6 r7=0 r8=0 [d,E2                ]
+WARNING: In a call to the COUNTC function or routine, the modifier "K" not valid.
+M2 M=kp r1=1 r3=5 r6=4 r7=0 r8=0 [,                   ]
+WARNING: In a call to the FINDC function or routine, the modifier "Q" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "K" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "Q" not valid.
+M2 M=kq r1=1 r3=1 r6=1 r7=0 r8=0 [                    ]
+WARNING: In a call to the FINDC function or routine, the modifier "R" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "K" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "R" not valid.
+WARNING: In a call to the COUNTW function or routine, the modifier "R" not valid.
+M2 M=kr r1=1 r3=1 r6=1 r7=0 r8=0 [                    ]
+WARNING: In a call to the COUNTC function or routine, the modifier "K" not valid.
+M2 M=ks r1=1 r3=4 r6=4 r7=0 r8=0 [,                   ]
+WARNING: In a call to the COUNTC function or routine, the modifier "K" not valid.
+M2 M=kt r1=1 r3=1 r6=1 r7=0 r8=0 [                    ]
+WARNING: In a call to the COUNTC function or routine, the modifier "K" not valid.
+M2 M=ku r1=2 r3=4 r6=3 r7=0 r8=0 [,E                  ]
+WARNING: In a call to the COUNTC function or routine, the modifier "K" not valid.
+WARNING: In a call to the SCAN function or routine, the modifier "V" not valid.
+WARNING: In a call to the COUNTW function or routine, the modifier "V" not valid.
+M2 M=kv r1=1 r3=17 r6=1 r7=0 r8=0 [                    ]
+WARNING: In a call to the COUNTC function or routine, the modifier "K" not valid.
+M2 M=kw r1=11 r3=17 r6=2 r7=0 r8=0 [f.G;h 3             ]
+WARNING: In a call to the COUNTC function or routine, the modifier "K" not valid.
+M2 M=kx r1=3 r3=9 r6=5 r7=0 r8=0 [c1                  ]
+WARNING: In a call to the FINDC function or routine, the modifier "Y" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "K" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "Y" not valid.
+WARNING: In a call to the SCAN function or routine, the modifier "Y" not valid.
+WARNING: In a call to the COUNTW function or routine, the modifier "Y" not valid.
+WARNING: In a call to the FINDW function or routine, the modifier "Y" not valid.
+WARNING: In a call to the FINDW function or routine, the modifier "Y" not valid.
+M2 M=ky r1=1 r3=1 r6=1 r7=0 r8=0 [                    ]
+WARNING: In a call to the FINDC function or routine, the modifier "Z" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "K" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "Z" not valid.
+WARNING: In a call to the SCAN function or routine, the modifier "Z" not valid.
+WARNING: In a call to the COUNTW function or routine, the modifier "Z" not valid.
+WARNING: In a call to the FINDW function or routine, the modifier "Z" not valid.
+WARNING: In a call to the FINDW function or routine, the modifier "Z" not valid.
+M2 M=kz r1=1 r3=1 r6=1 r7=0 r8=0 [                    ]
+M2 M=ia r1=1 r3=8 r6=6 r7=0 r8=0 [1                   ]
+WARNING: In a call to the COUNTC function or routine, the modifier "B" not valid.
+M2 M=ib r1=4 r3=1 r6=2 r7=0 r8=0 [Ab_c1 d             ]
+M2 M=ic r1=4 r3=2 r6=3 r7=0 r8=9 [E2                  ]
+M2 M=id r1=4 r3=4 r6=4 r7=0 r8=0 [ d                  ]
+WARNING: In a call to the FINDC function or routine, the modifier "E" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "E" not valid.
+WARNING: In a call to the SCAN function or routine, the modifier "E" not valid.
+WARNING: In a call to the COUNTW function or routine, the modifier "E" not valid.
+M2 M=ie r1=4 r3=1 r6=2 r7=0 r8=0 [E2	f.G;h 3          ]
+M2 M=if r1=1 r3=9 r6=5 r7=0 r8=0 [2	                  ]
+M2 M=ig r1=1 r3=15 r6=3 r7=0 r8=0 [	                   ]
+M2 M=ih r1=4 r3=2 r6=3 r7=0 r8=9 [E2                  ]
+M2 M=ii r1=4 r3=1 r6=2 r7=0 r8=0 [E2	f.G;h 3          ]
+WARNING: In a call to the FINDC function or routine, the modifier "J" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "J" not valid.
+WARNING: In a call to the SCAN function or routine, the modifier "J" not valid.
+WARNING: In a call to the COUNTW function or routine, the modifier "J" not valid.
+WARNING: In a call to the FINDW function or routine, the modifier "J" not valid.
+WARNING: In a call to the FINDW function or routine, the modifier "J" not valid.
+M2 M=ij r1=4 r3=1 r6=2 r7=0 r8=0 [E2	f.G;h 3          ]
+WARNING: In a call to the COUNTC function or routine, the modifier "K" not valid.
+M2 M=ik r1=1 r3=1 r6=1 r7=0 r8=0 [                    ]
+M2 M=il r1=2 r3=5 r6=6 r7=0 r8=0 [_                   ]
+WARNING: In a call to the FINDC function or routine, the modifier "M" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "M" not valid.
+M2 M=im r1=4 r3=1 r6=2 r7=0 r8=0 [E2	f.G;h 3          ]
+M2 M=in r1=1 r3=12 r6=5 r7=0 r8=0 [	                   ]
+M2 M=ip r1=3 r3=5 r6=5 r7=0 r8=0 [c1 d                ]
+WARNING: In a call to the FINDC function or routine, the modifier "Q" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "Q" not valid.
+M2 M=iq r1=4 r3=1 r6=2 r7=0 r8=0 [E2	f.G;h 3          ]
+WARNING: In a call to the FINDC function or routine, the modifier "R" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "R" not valid.
+WARNING: In a call to the COUNTW function or routine, the modifier "R" not valid.
+M2 M=ir r1=4 r3=1 r6=2 r7=0 r8=0 [E2	f.G;h 3          ]
+M2 M=is r1=4 r3=4 r6=5 r7=7 r8=9 [d                   ]
+M2 M=it r1=4 r3=1 r6=2 r7=0 r8=0 [E2	f.G;h 3          ]
+M2 M=iu r1=1 r3=4 r6=3 r7=0 r8=0 [2	f.                ]
+WARNING: In a call to the SCAN function or routine, the modifier "V" not valid.
+WARNING: In a call to the COUNTW function or routine, the modifier "V" not valid.
+M2 M=iv r1=1 r3=17 r6=2 r7=0 r8=0 [E2	f.G;h 3          ]
+M2 M=iw r1=1 r3=17 r6=1 r7=7 r8=0 [                    ]
+M2 M=ix r1=1 r3=9 r6=4 r7=0 r8=0 [                    ]
+WARNING: In a call to the FINDC function or routine, the modifier "Y" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "Y" not valid.
+WARNING: In a call to the SCAN function or routine, the modifier "Y" not valid.
+WARNING: In a call to the COUNTW function or routine, the modifier "Y" not valid.
+WARNING: In a call to the FINDW function or routine, the modifier "Y" not valid.
+WARNING: In a call to the FINDW function or routine, the modifier "Y" not valid.
+M2 M=iy r1=4 r3=1 r6=2 r7=0 r8=0 [E2	f.G;h 3          ]
+WARNING: In a call to the FINDC function or routine, the modifier "Z" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "Z" not valid.
+WARNING: In a call to the SCAN function or routine, the modifier "Z" not valid.
+WARNING: In a call to the COUNTW function or routine, the modifier "Z" not valid.
+WARNING: In a call to the FINDW function or routine, the modifier "Z" not valid.
+WARNING: In a call to the FINDW function or routine, the modifier "Z" not valid.
+M2 M=iz r1=4 r3=1 r6=2 r7=0 r8=0 [E2	f.G;h 3          ]
+M2 M=ta r1=1 r3=8 r6=6 r7=0 r8=0 [1                   ]
+WARNING: In a call to the COUNTC function or routine, the modifier "B" not valid.
+M2 M=tb r1=4 r3=1 r6=2 r7=0 r8=0 [Ab_c1 d             ]
+M2 M=tc r1=4 r3=2 r6=3 r7=0 r8=9 [E2                  ]
+M2 M=td r1=4 r3=4 r6=4 r7=0 r8=0 [ d                  ]
+WARNING: In a call to the FINDC function or routine, the modifier "E" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "E" not valid.
+WARNING: In a call to the SCAN function or routine, the modifier "E" not valid.
+WARNING: In a call to the COUNTW function or routine, the modifier "E" not valid.
+M2 M=te r1=4 r3=1 r6=2 r7=0 r8=0 [E2	f.G;h 3          ]
+M2 M=tf r1=1 r3=9 r6=5 r7=0 r8=0 [2	                  ]
+M2 M=tg r1=1 r3=15 r6=3 r7=0 r8=0 [	                   ]
+M2 M=th r1=4 r3=2 r6=3 r7=0 r8=9 [E2                  ]
+M2 M=ti r1=4 r3=1 r6=2 r7=0 r8=0 [E2	f.G;h 3          ]
+WARNING: In a call to the FINDC function or routine, the modifier "J" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "J" not valid.
+WARNING: In a call to the SCAN function or routine, the modifier "J" not valid.
+WARNING: In a call to the COUNTW function or routine, the modifier "J" not valid.
+WARNING: In a call to the FINDW function or routine, the modifier "J" not valid.
+WARNING: In a call to the FINDW function or routine, the modifier "J" not valid.
+M2 M=tj r1=4 r3=1 r6=2 r7=0 r8=0 [E2	f.G;h 3          ]
+WARNING: In a call to the COUNTC function or routine, the modifier "K" not valid.
+M2 M=tk r1=1 r3=1 r6=1 r7=0 r8=0 [                    ]
+M2 M=tl r1=2 r3=5 r6=6 r7=0 r8=0 [_                   ]
+WARNING: In a call to the FINDC function or routine, the modifier "M" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "M" not valid.
+M2 M=tm r1=4 r3=1 r6=2 r7=0 r8=0 [E2	f.G;h 3          ]
+M2 M=tn r1=1 r3=12 r6=5 r7=0 r8=0 [	                   ]
+M2 M=tp r1=3 r3=5 r6=5 r7=0 r8=0 [c1 d                ]
+WARNING: In a call to the FINDC function or routine, the modifier "Q" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "Q" not valid.
+M2 M=tq r1=4 r3=1 r6=2 r7=0 r8=0 [E2	f.G;h 3          ]
+WARNING: In a call to the FINDC function or routine, the modifier "R" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "R" not valid.
+WARNING: In a call to the COUNTW function or routine, the modifier "R" not valid.
+M2 M=tr r1=4 r3=1 r6=2 r7=0 r8=0 [E2	f.G;h 3          ]
+M2 M=ts r1=4 r3=4 r6=5 r7=7 r8=9 [d                   ]
+M2 M=tt r1=4 r3=1 r6=2 r7=0 r8=0 [E2	f.G;h 3          ]
+M2 M=tu r1=1 r3=4 r6=3 r7=0 r8=0 [2	f.                ]
+WARNING: In a call to the SCAN function or routine, the modifier "V" not valid.
+WARNING: In a call to the COUNTW function or routine, the modifier "V" not valid.
+M2 M=tv r1=1 r3=17 r6=2 r7=0 r8=0 [E2	f.G;h 3          ]
+M2 M=tw r1=1 r3=17 r6=1 r7=7 r8=0 [                    ]
+M2 M=tx r1=1 r3=9 r6=4 r7=0 r8=0 [                    ]
+WARNING: In a call to the FINDC function or routine, the modifier "Y" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "Y" not valid.
+WARNING: In a call to the SCAN function or routine, the modifier "Y" not valid.
+WARNING: In a call to the COUNTW function or routine, the modifier "Y" not valid.
+WARNING: In a call to the FINDW function or routine, the modifier "Y" not valid.
+WARNING: In a call to the FINDW function or routine, the modifier "Y" not valid.
+M2 M=ty r1=4 r3=1 r6=2 r7=0 r8=0 [E2	f.G;h 3          ]
+WARNING: In a call to the FINDC function or routine, the modifier "Z" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "Z" not valid.
+WARNING: In a call to the SCAN function or routine, the modifier "Z" not valid.
+WARNING: In a call to the COUNTW function or routine, the modifier "Z" not valid.
+WARNING: In a call to the FINDW function or routine, the modifier "Z" not valid.
+WARNING: In a call to the FINDW function or routine, the modifier "Z" not valid.
+M2 M=tz r1=4 r3=1 r6=2 r7=0 r8=0 [E2	f.G;h 3          ]
+WARNING: In a call to the COUNTC function or routine, the modifier "B" not valid.
+M2 M=ba r1=16 r3=8 r6=6 r7=0 r8=0 [;                   ]
+WARNING: In a call to the COUNTC function or routine, the modifier "B" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "B" not valid.
+M2 M=bb r1=4 r3=1 r6=2 r7=0 r8=0 [Ab_c1 d             ]
+WARNING: In a call to the COUNTC function or routine, the modifier "B" not valid.
+M2 M=bc r1=11 r3=2 r6=3 r7=0 r8=0 [E2                  ]
+WARNING: In a call to the COUNTC function or routine, the modifier "B" not valid.
+M2 M=bd r1=18 r3=4 r6=4 r7=0 r8=0 [E                   ]
+WARNING: In a call to the FINDC function or routine, the modifier "E" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "B" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "E" not valid.
+WARNING: In a call to the SCAN function or routine, the modifier "E" not valid.
+WARNING: In a call to the COUNTW function or routine, the modifier "E" not valid.
+M2 M=be r1=4 r3=1 r6=2 r7=0 r8=0 [Ab_c1 d             ]
+WARNING: In a call to the COUNTC function or routine, the modifier "B" not valid.
+M2 M=bf r1=16 r3=9 r6=5 r7=0 r8=0 [;                   ]
+WARNING: In a call to the COUNTC function or routine, the modifier "B" not valid.
+M2 M=bg r1=18 r3=15 r6=3 r7=0 r8=0 [	                   ]
+WARNING: In a call to the COUNTC function or routine, the modifier "B" not valid.
+M2 M=bh r1=11 r3=2 r6=3 r7=0 r8=0 [E2                  ]
+WARNING: In a call to the COUNTC function or routine, the modifier "B" not valid.
+M2 M=bi r1=4 r3=1 r6=2 r7=0 r8=0 [Ab_c1 d             ]
+WARNING: In a call to the FINDC function or routine, the modifier "J" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "B" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "J" not valid.
+WARNING: In a call to the SCAN function or routine, the modifier "J" not valid.
+WARNING: In a call to the COUNTW function or routine, the modifier "J" not valid.
+WARNING: In a call to the FINDW function or routine, the modifier "J" not valid.
+WARNING: In a call to the FINDW function or routine, the modifier "J" not valid.
+M2 M=bj r1=4 r3=1 r6=2 r7=0 r8=0 [Ab_c1 d             ]
+WARNING: In a call to the COUNTC function or routine, the modifier "B" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "K" not valid.
+M2 M=bk r1=18 r3=1 r6=1 r7=0 r8=0 [                    ]
+WARNING: In a call to the COUNTC function or routine, the modifier "B" not valid.
+M2 M=bl r1=16 r3=5 r6=6 r7=0 r8=0 [.G;                 ]
+WARNING: In a call to the FINDC function or routine, the modifier "M" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "B" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "M" not valid.
+M2 M=bm r1=4 r3=1 r6=2 r7=0 r8=0 [Ab_c1 d             ]
+WARNING: In a call to the COUNTC function or routine, the modifier "B" not valid.
+M2 M=bn r1=18 r3=12 r6=5 r7=0 r8=0 [;                   ]
+WARNING: In a call to the COUNTC function or routine, the modifier "B" not valid.
+M2 M=bp r1=15 r3=5 r6=5 r7=0 r8=0 [G                   ]
+WARNING: In a call to the FINDC function or routine, the modifier "Q" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "B" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "Q" not valid.
+M2 M=bq r1=4 r3=1 r6=2 r7=0 r8=0 [Ab_c1 d             ]
+WARNING: In a call to the FINDC function or routine, the modifier "R" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "B" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "R" not valid.
+WARNING: In a call to the COUNTW function or routine, the modifier "R" not valid.
+M2 M=br r1=4 r3=1 r6=2 r7=0 r8=0 [Ab_c1 d             ]
+WARNING: In a call to the COUNTC function or routine, the modifier "B" not valid.
+M2 M=bs r1=17 r3=4 r6=5 r7=7 r8=0 [f.G;h               ]
+WARNING: In a call to the COUNTC function or routine, the modifier "B" not valid.
+M2 M=bt r1=4 r3=1 r6=2 r7=0 r8=0 [Ab_c1 d             ]
+WARNING: In a call to the COUNTC function or routine, the modifier "B" not valid.
+M2 M=bu r1=14 r3=4 r6=3 r7=0 r8=0 [2	f.                ]
+WARNING: In a call to the COUNTC function or routine, the modifier "B" not valid.
+WARNING: In a call to the SCAN function or routine, the modifier "V" not valid.
+WARNING: In a call to the COUNTW function or routine, the modifier "V" not valid.
+M2 M=bv r1=18 r3=17 r6=2 r7=0 r8=0 [Ab_c1 d             ]
+WARNING: In a call to the COUNTC function or routine, the modifier "B" not valid.
+M2 M=bw r1=18 r3=17 r6=1 r7=7 r8=0 [                    ]
+WARNING: In a call to the COUNTC function or routine, the modifier "B" not valid.
+M2 M=bx r1=18 r3=9 r6=4 r7=0 r8=0 [	                   ]
+WARNING: In a call to the FINDC function or routine, the modifier "Y" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "B" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "Y" not valid.
+WARNING: In a call to the SCAN function or routine, the modifier "Y" not valid.
+WARNING: In a call to the COUNTW function or routine, the modifier "Y" not valid.
+WARNING: In a call to the FINDW function or routine, the modifier "Y" not valid.
+WARNING: In a call to the FINDW function or routine, the modifier "Y" not valid.
+M2 M=by r1=4 r3=1 r6=2 r7=0 r8=0 [Ab_c1 d             ]
+WARNING: In a call to the FINDC function or routine, the modifier "Z" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "B" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "Z" not valid.
+WARNING: In a call to the SCAN function or routine, the modifier "Z" not valid.
+WARNING: In a call to the COUNTW function or routine, the modifier "Z" not valid.
+WARNING: In a call to the FINDW function or routine, the modifier "Z" not valid.
+WARNING: In a call to the FINDW function or routine, the modifier "Z" not valid.
+M2 M=bz r1=4 r3=1 r6=2 r7=0 r8=0 [Ab_c1 d             ]
+WARNING: In a call to the FINDC function or routine, the modifier "M" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "M" not valid.
+M2 M=ma r1=1 r3=8 r6=10 r7=0 r8=0 [                    ]
+WARNING: In a call to the FINDC function or routine, the modifier "M" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "M" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "B" not valid.
+M2 M=mb r1=4 r3=1 r6=2 r7=0 r8=0 [Ab_c1 d             ]
+WARNING: In a call to the FINDC function or routine, the modifier "M" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "M" not valid.
+M2 M=mc r1=4 r3=2 r6=3 r7=0 r8=9 [E2                  ]
+WARNING: In a call to the FINDC function or routine, the modifier "M" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "M" not valid.
+M2 M=md r1=4 r3=4 r6=5 r7=0 r8=0 [ d                  ]
+WARNING: In a call to the FINDC function or routine, the modifier "M" not valid.
+WARNING: In a call to the FINDC function or routine, the modifier "E" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "M" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "E" not valid.
+WARNING: In a call to the SCAN function or routine, the modifier "E" not valid.
+WARNING: In a call to the COUNTW function or routine, the modifier "E" not valid.
+M2 M=me r1=4 r3=1 r6=2 r7=0 r8=0 [E2	f.G;h 3          ]
+WARNING: In a call to the FINDC function or routine, the modifier "M" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "M" not valid.
+M2 M=mf r1=1 r3=9 r6=11 r7=0 r8=0 [                    ]
+WARNING: In a call to the FINDC function or routine, the modifier "M" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "M" not valid.
+M2 M=mg r1=1 r3=15 r6=16 r7=0 r8=0 [                    ]
+WARNING: In a call to the FINDC function or routine, the modifier "M" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "M" not valid.
+M2 M=mh r1=4 r3=2 r6=3 r7=0 r8=9 [E2                  ]
+WARNING: In a call to the FINDC function or routine, the modifier "M" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "M" not valid.
+M2 M=mi r1=4 r3=1 r6=2 r7=0 r8=0 [E2	f.G;h 3          ]
+WARNING: In a call to the FINDC function or routine, the modifier "M" not valid.
+WARNING: In a call to the FINDC function or routine, the modifier "J" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "M" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "J" not valid.
+WARNING: In a call to the SCAN function or routine, the modifier "J" not valid.
+WARNING: In a call to the COUNTW function or routine, the modifier "J" not valid.
+WARNING: In a call to the FINDW function or routine, the modifier "J" not valid.
+WARNING: In a call to the FINDW function or routine, the modifier "J" not valid.
+M2 M=mj r1=4 r3=1 r6=2 r7=0 r8=0 [E2	f.G;h 3          ]
+WARNING: In a call to the FINDC function or routine, the modifier "M" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "M" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "K" not valid.
+M2 M=mk r1=1 r3=1 r6=18 r7=0 r8=0 [                    ]
+WARNING: In a call to the FINDC function or routine, the modifier "M" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "M" not valid.
+M2 M=ml r1=2 r3=5 r6=7 r7=0 r8=0 [_                   ]
+WARNING: In a call to the FINDC function or routine, the modifier "M" not valid.
+WARNING: In a call to the FINDC function or routine, the modifier "M" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "M" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "M" not valid.
+M2 M=mm r1=4 r3=1 r6=2 r7=0 r8=0 [E2	f.G;h 3          ]
+WARNING: In a call to the FINDC function or routine, the modifier "M" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "M" not valid.
+M2 M=mn r1=1 r3=12 r6=14 r7=0 r8=0 [                    ]
+WARNING: In a call to the FINDC function or routine, the modifier "M" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "M" not valid.
+M2 M=mp r1=3 r3=5 r6=5 r7=0 r8=0 [c1 d                ]
+WARNING: In a call to the FINDC function or routine, the modifier "M" not valid.
+WARNING: In a call to the FINDC function or routine, the modifier "Q" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "M" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "Q" not valid.
+M2 M=mq r1=4 r3=1 r6=2 r7=0 r8=0 [E2	f.G;h 3          ]
+WARNING: In a call to the FINDC function or routine, the modifier "M" not valid.
+WARNING: In a call to the FINDC function or routine, the modifier "R" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "M" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "R" not valid.
+WARNING: In a call to the COUNTW function or routine, the modifier "R" not valid.
+M2 M=mr r1=4 r3=1 r6=2 r7=0 r8=0 [E2	f.G;h 3          ]
+WARNING: In a call to the FINDC function or routine, the modifier "M" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "M" not valid.
+M2 M=ms r1=4 r3=4 r6=5 r7=7 r8=9 [d                   ]
+WARNING: In a call to the FINDC function or routine, the modifier "M" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "M" not valid.
+M2 M=mt r1=4 r3=1 r6=2 r7=0 r8=0 [E2	f.G;h 3          ]
+WARNING: In a call to the FINDC function or routine, the modifier "M" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "M" not valid.
+M2 M=mu r1=1 r3=4 r6=5 r7=0 r8=0 [b_c1 d              ]
+WARNING: In a call to the FINDC function or routine, the modifier "M" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "M" not valid.
+WARNING: In a call to the SCAN function or routine, the modifier "V" not valid.
+WARNING: In a call to the COUNTW function or routine, the modifier "V" not valid.
+M2 M=mv r1=1 r3=17 r6=2 r7=0 r8=0 [E2	f.G;h 3          ]
+WARNING: In a call to the FINDC function or routine, the modifier "M" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "M" not valid.
+M2 M=mw r1=1 r3=17 r6=18 r7=7 r8=0 [                    ]
+WARNING: In a call to the FINDC function or routine, the modifier "M" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "M" not valid.
+M2 M=mx r1=1 r3=9 r6=11 r7=0 r8=0 [                    ]
+WARNING: In a call to the FINDC function or routine, the modifier "M" not valid.
+WARNING: In a call to the FINDC function or routine, the modifier "Y" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "M" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "Y" not valid.
+WARNING: In a call to the SCAN function or routine, the modifier "Y" not valid.
+WARNING: In a call to the COUNTW function or routine, the modifier "Y" not valid.
+WARNING: In a call to the FINDW function or routine, the modifier "Y" not valid.
+WARNING: In a call to the FINDW function or routine, the modifier "Y" not valid.
+M2 M=my r1=4 r3=1 r6=2 r7=0 r8=0 [E2	f.G;h 3          ]
+WARNING: In a call to the FINDC function or routine, the modifier "M" not valid.
+WARNING: In a call to the FINDC function or routine, the modifier "Z" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "M" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "Z" not valid.
+WARNING: In a call to the SCAN function or routine, the modifier "Z" not valid.
+WARNING: In a call to the COUNTW function or routine, the modifier "Z" not valid.
+WARNING: In a call to the FINDW function or routine, the modifier "Z" not valid.
+WARNING: In a call to the FINDW function or routine, the modifier "Z" not valid.
+M2 M=mz r1=4 r3=1 r6=2 r7=0 r8=0 [E2	f.G;h 3          ]
+WARNING: In a call to the FINDC function or routine, the modifier "Q" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "Q" not valid.
+M2 M=qa r1=1 r3=8 r6=6 r7=0 r8=0 [1                   ]
+WARNING: In a call to the FINDC function or routine, the modifier "Q" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "Q" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "B" not valid.
+M2 M=qb r1=4 r3=1 r6=2 r7=0 r8=0 [Ab_c1 d             ]
+WARNING: In a call to the FINDC function or routine, the modifier "Q" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "Q" not valid.
+M2 M=qc r1=4 r3=2 r6=3 r7=0 r8=9 [E2                  ]
+WARNING: In a call to the FINDC function or routine, the modifier "Q" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "Q" not valid.
+M2 M=qd r1=4 r3=4 r6=4 r7=0 r8=0 [ d                  ]
+WARNING: In a call to the FINDC function or routine, the modifier "Q" not valid.
+WARNING: In a call to the FINDC function or routine, the modifier "E" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "Q" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "E" not valid.
+WARNING: In a call to the SCAN function or routine, the modifier "E" not valid.
+WARNING: In a call to the COUNTW function or routine, the modifier "E" not valid.
+M2 M=qe r1=4 r3=1 r6=2 r7=0 r8=0 [E2	f.G;h 3          ]
+WARNING: In a call to the FINDC function or routine, the modifier "Q" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "Q" not valid.
+M2 M=qf r1=1 r3=9 r6=5 r7=0 r8=0 [2	                  ]
+WARNING: In a call to the FINDC function or routine, the modifier "Q" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "Q" not valid.
+M2 M=qg r1=1 r3=15 r6=3 r7=0 r8=0 [	                   ]
+WARNING: In a call to the FINDC function or routine, the modifier "Q" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "Q" not valid.
+M2 M=qh r1=4 r3=2 r6=3 r7=0 r8=9 [E2                  ]
+WARNING: In a call to the FINDC function or routine, the modifier "Q" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "Q" not valid.
+M2 M=qi r1=4 r3=1 r6=2 r7=0 r8=0 [E2	f.G;h 3          ]
+WARNING: In a call to the FINDC function or routine, the modifier "Q" not valid.
+WARNING: In a call to the FINDC function or routine, the modifier "J" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "Q" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "J" not valid.
+WARNING: In a call to the SCAN function or routine, the modifier "J" not valid.
+WARNING: In a call to the COUNTW function or routine, the modifier "J" not valid.
+WARNING: In a call to the FINDW function or routine, the modifier "J" not valid.
+WARNING: In a call to the FINDW function or routine, the modifier "J" not valid.
+M2 M=qj r1=4 r3=1 r6=2 r7=0 r8=0 [E2	f.G;h 3          ]
+WARNING: In a call to the FINDC function or routine, the modifier "Q" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "Q" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "K" not valid.
+M2 M=qk r1=1 r3=1 r6=1 r7=0 r8=0 [                    ]
+WARNING: In a call to the FINDC function or routine, the modifier "Q" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "Q" not valid.
+M2 M=ql r1=2 r3=5 r6=6 r7=0 r8=0 [_                   ]
+WARNING: In a call to the FINDC function or routine, the modifier "Q" not valid.
+WARNING: In a call to the FINDC function or routine, the modifier "M" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "Q" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "M" not valid.
+M2 M=qm r1=4 r3=1 r6=2 r7=0 r8=0 [E2	f.G;h 3          ]
+WARNING: In a call to the FINDC function or routine, the modifier "Q" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "Q" not valid.
+M2 M=qn r1=1 r3=12 r6=5 r7=0 r8=0 [	                   ]
+WARNING: In a call to the FINDC function or routine, the modifier "Q" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "Q" not valid.
+M2 M=qp r1=3 r3=5 r6=5 r7=0 r8=0 [c1 d                ]
+WARNING: In a call to the FINDC function or routine, the modifier "Q" not valid.
+WARNING: In a call to the FINDC function or routine, the modifier "Q" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "Q" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "Q" not valid.
+M2 M=qq r1=4 r3=1 r6=2 r7=0 r8=0 [E2	f.G;h 3          ]
+WARNING: In a call to the FINDC function or routine, the modifier "Q" not valid.
+WARNING: In a call to the FINDC function or routine, the modifier "R" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "Q" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "R" not valid.
+WARNING: In a call to the COUNTW function or routine, the modifier "R" not valid.
+M2 M=qr r1=4 r3=1 r6=2 r7=0 r8=0 [E2	f.G;h 3          ]
+WARNING: In a call to the FINDC function or routine, the modifier "Q" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "Q" not valid.
+M2 M=qs r1=4 r3=4 r6=5 r7=7 r8=9 [d                   ]
+WARNING: In a call to the FINDC function or routine, the modifier "Q" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "Q" not valid.
+M2 M=qt r1=4 r3=1 r6=2 r7=0 r8=0 [E2	f.G;h 3          ]
+WARNING: In a call to the FINDC function or routine, the modifier "Q" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "Q" not valid.
+M2 M=qu r1=1 r3=4 r6=3 r7=0 r8=0 [2	f.                ]
+WARNING: In a call to the FINDC function or routine, the modifier "Q" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "Q" not valid.
+WARNING: In a call to the SCAN function or routine, the modifier "V" not valid.
+WARNING: In a call to the COUNTW function or routine, the modifier "V" not valid.
+M2 M=qv r1=1 r3=17 r6=2 r7=0 r8=0 [E2	f.G;h 3          ]
+WARNING: In a call to the FINDC function or routine, the modifier "Q" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "Q" not valid.
+M2 M=qw r1=1 r3=17 r6=1 r7=7 r8=0 [                    ]
+WARNING: In a call to the FINDC function or routine, the modifier "Q" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "Q" not valid.
+M2 M=qx r1=1 r3=9 r6=4 r7=0 r8=0 [                    ]
+WARNING: In a call to the FINDC function or routine, the modifier "Q" not valid.
+WARNING: In a call to the FINDC function or routine, the modifier "Y" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "Q" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "Y" not valid.
+WARNING: In a call to the SCAN function or routine, the modifier "Y" not valid.
+WARNING: In a call to the COUNTW function or routine, the modifier "Y" not valid.
+WARNING: In a call to the FINDW function or routine, the modifier "Y" not valid.
+WARNING: In a call to the FINDW function or routine, the modifier "Y" not valid.
+M2 M=qy r1=4 r3=1 r6=2 r7=0 r8=0 [E2	f.G;h 3          ]
+WARNING: In a call to the FINDC function or routine, the modifier "Q" not valid.
+WARNING: In a call to the FINDC function or routine, the modifier "Z" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "Q" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "Z" not valid.
+WARNING: In a call to the SCAN function or routine, the modifier "Z" not valid.
+WARNING: In a call to the COUNTW function or routine, the modifier "Z" not valid.
+WARNING: In a call to the FINDW function or routine, the modifier "Z" not valid.
+WARNING: In a call to the FINDW function or routine, the modifier "Z" not valid.
+M2 M=qz r1=4 r3=1 r6=2 r7=0 r8=0 [E2	f.G;h 3          ]
+WARNING: In a call to the FINDC function or routine, the modifier "R" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "R" not valid.
+WARNING: In a call to the COUNTW function or routine, the modifier "R" not valid.
+M2 M=ra r1=1 r3=8 r6=6 r7=0 r8=0 [1                   ]
+WARNING: In a call to the FINDC function or routine, the modifier "R" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "R" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "B" not valid.
+WARNING: In a call to the COUNTW function or routine, the modifier "R" not valid.
+M2 M=rb r1=4 r3=1 r6=2 r7=0 r8=0 [Ab_c1 d             ]
+WARNING: In a call to the FINDC function or routine, the modifier "R" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "R" not valid.
+WARNING: In a call to the COUNTW function or routine, the modifier "R" not valid.
+M2 M=rc r1=4 r3=2 r6=3 r7=0 r8=9 [E2                  ]
+WARNING: In a call to the FINDC function or routine, the modifier "R" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "R" not valid.
+WARNING: In a call to the COUNTW function or routine, the modifier "R" not valid.
+M2 M=rd r1=4 r3=4 r6=4 r7=0 r8=9 [d                   ]
+WARNING: In a call to the FINDC function or routine, the modifier "R" not valid.
+WARNING: In a call to the FINDC function or routine, the modifier "E" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "R" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "E" not valid.
+WARNING: In a call to the SCAN function or routine, the modifier "E" not valid.
+WARNING: In a call to the COUNTW function or routine, the modifier "R" not valid.
+WARNING: In a call to the COUNTW function or routine, the modifier "E" not valid.
+M2 M=re r1=4 r3=1 r6=2 r7=0 r8=0 [E2	f.G;h 3          ]
+WARNING: In a call to the FINDC function or routine, the modifier "R" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "R" not valid.
+WARNING: In a call to the COUNTW function or routine, the modifier "R" not valid.
+M2 M=rf r1=1 r3=9 r6=5 r7=0 r8=0 [2	                  ]
+WARNING: In a call to the FINDC function or routine, the modifier "R" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "R" not valid.
+WARNING: In a call to the COUNTW function or routine, the modifier "R" not valid.
+M2 M=rg r1=1 r3=15 r6=3 r7=0 r8=0 [	                   ]
+WARNING: In a call to the FINDC function or routine, the modifier "R" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "R" not valid.
+WARNING: In a call to the COUNTW function or routine, the modifier "R" not valid.
+M2 M=rh r1=4 r3=2 r6=3 r7=0 r8=9 [E2                  ]
+WARNING: In a call to the FINDC function or routine, the modifier "R" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "R" not valid.
+WARNING: In a call to the COUNTW function or routine, the modifier "R" not valid.
+M2 M=ri r1=4 r3=1 r6=2 r7=0 r8=0 [E2	f.G;h 3          ]
+WARNING: In a call to the FINDC function or routine, the modifier "R" not valid.
+WARNING: In a call to the FINDC function or routine, the modifier "J" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "R" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "J" not valid.
+WARNING: In a call to the SCAN function or routine, the modifier "J" not valid.
+WARNING: In a call to the COUNTW function or routine, the modifier "R" not valid.
+WARNING: In a call to the COUNTW function or routine, the modifier "J" not valid.
+WARNING: In a call to the FINDW function or routine, the modifier "J" not valid.
+WARNING: In a call to the FINDW function or routine, the modifier "J" not valid.
+M2 M=rj r1=4 r3=1 r6=2 r7=0 r8=0 [E2	f.G;h 3          ]
+WARNING: In a call to the FINDC function or routine, the modifier "R" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "R" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "K" not valid.
+WARNING: In a call to the COUNTW function or routine, the modifier "R" not valid.
+M2 M=rk r1=1 r3=1 r6=1 r7=0 r8=0 [                    ]
+WARNING: In a call to the FINDC function or routine, the modifier "R" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "R" not valid.
+WARNING: In a call to the COUNTW function or routine, the modifier "R" not valid.
+M2 M=rl r1=2 r3=5 r6=6 r7=0 r8=0 [_                   ]
+WARNING: In a call to the FINDC function or routine, the modifier "R" not valid.
+WARNING: In a call to the FINDC function or routine, the modifier "M" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "R" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "M" not valid.
+WARNING: In a call to the COUNTW function or routine, the modifier "R" not valid.
+M2 M=rm r1=4 r3=1 r6=2 r7=0 r8=0 [E2	f.G;h 3          ]
+WARNING: In a call to the FINDC function or routine, the modifier "R" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "R" not valid.
+WARNING: In a call to the COUNTW function or routine, the modifier "R" not valid.
+M2 M=rn r1=1 r3=12 r6=5 r7=0 r8=0 [	                   ]
+WARNING: In a call to the FINDC function or routine, the modifier "R" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "R" not valid.
+WARNING: In a call to the COUNTW function or routine, the modifier "R" not valid.
+M2 M=rp r1=3 r3=5 r6=5 r7=0 r8=0 [c1 d                ]
+WARNING: In a call to the FINDC function or routine, the modifier "R" not valid.
+WARNING: In a call to the FINDC function or routine, the modifier "Q" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "R" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "Q" not valid.
+WARNING: In a call to the COUNTW function or routine, the modifier "R" not valid.
+M2 M=rq r1=4 r3=1 r6=2 r7=0 r8=0 [E2	f.G;h 3          ]
+WARNING: In a call to the FINDC function or routine, the modifier "R" not valid.
+WARNING: In a call to the FINDC function or routine, the modifier "R" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "R" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "R" not valid.
+WARNING: In a call to the COUNTW function or routine, the modifier "R" not valid.
+WARNING: In a call to the COUNTW function or routine, the modifier "R" not valid.
+M2 M=rr r1=4 r3=1 r6=2 r7=0 r8=0 [E2	f.G;h 3          ]
+WARNING: In a call to the FINDC function or routine, the modifier "R" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "R" not valid.
+WARNING: In a call to the COUNTW function or routine, the modifier "R" not valid.
+M2 M=rs r1=4 r3=4 r6=5 r7=7 r8=9 [d                   ]
+WARNING: In a call to the FINDC function or routine, the modifier "R" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "R" not valid.
+WARNING: In a call to the COUNTW function or routine, the modifier "R" not valid.
+M2 M=rt r1=4 r3=1 r6=2 r7=0 r8=0 [E2	f.G;h 3          ]
+WARNING: In a call to the FINDC function or routine, the modifier "R" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "R" not valid.
+WARNING: In a call to the COUNTW function or routine, the modifier "R" not valid.
+M2 M=ru r1=1 r3=4 r6=3 r7=0 r8=0 [2	f.                ]
+WARNING: In a call to the FINDC function or routine, the modifier "R" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "R" not valid.
+WARNING: In a call to the SCAN function or routine, the modifier "V" not valid.
+WARNING: In a call to the COUNTW function or routine, the modifier "R" not valid.
+WARNING: In a call to the COUNTW function or routine, the modifier "V" not valid.
+M2 M=rv r1=1 r3=17 r6=2 r7=0 r8=0 [E2	f.G;h 3          ]
+WARNING: In a call to the FINDC function or routine, the modifier "R" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "R" not valid.
+WARNING: In a call to the COUNTW function or routine, the modifier "R" not valid.
+M2 M=rw r1=1 r3=17 r6=1 r7=0 r8=0 [                    ]
+WARNING: In a call to the FINDC function or routine, the modifier "R" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "R" not valid.
+WARNING: In a call to the COUNTW function or routine, the modifier "R" not valid.
+M2 M=rx r1=1 r3=9 r6=4 r7=0 r8=0 [                    ]
+WARNING: In a call to the FINDC function or routine, the modifier "R" not valid.
+WARNING: In a call to the FINDC function or routine, the modifier "Y" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "R" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "Y" not valid.
+WARNING: In a call to the SCAN function or routine, the modifier "Y" not valid.
+WARNING: In a call to the COUNTW function or routine, the modifier "R" not valid.
+WARNING: In a call to the COUNTW function or routine, the modifier "Y" not valid.
+WARNING: In a call to the FINDW function or routine, the modifier "Y" not valid.
+WARNING: In a call to the FINDW function or routine, the modifier "Y" not valid.
+M2 M=ry r1=4 r3=1 r6=2 r7=0 r8=0 [E2	f.G;h 3          ]
+WARNING: In a call to the FINDC function or routine, the modifier "R" not valid.
+WARNING: In a call to the FINDC function or routine, the modifier "Z" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "R" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "Z" not valid.
+WARNING: In a call to the SCAN function or routine, the modifier "Z" not valid.
+WARNING: In a call to the COUNTW function or routine, the modifier "R" not valid.
+WARNING: In a call to the COUNTW function or routine, the modifier "Z" not valid.
+WARNING: In a call to the FINDW function or routine, the modifier "Z" not valid.
+WARNING: In a call to the FINDW function or routine, the modifier "Z" not valid.
+M2 M=rz r1=4 r3=1 r6=2 r7=0 r8=0 [E2	f.G;h 3          ]
+WARNING: In a call to the FINDC function or routine, the modifier "E" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "E" not valid.
+WARNING: In a call to the SCAN function or routine, the modifier "E" not valid.
+WARNING: In a call to the COUNTW function or routine, the modifier "E" not valid.
+M2 M=ea r1=1 r3=8 r6=6 r7=0 r8=0 [1                   ]
+WARNING: In a call to the FINDC function or routine, the modifier "E" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "E" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "B" not valid.
+WARNING: In a call to the SCAN function or routine, the modifier "E" not valid.
+WARNING: In a call to the COUNTW function or routine, the modifier "E" not valid.
+M2 M=eb r1=4 r3=1 r6=2 r7=0 r8=0 [Ab_c1 d             ]
+WARNING: In a call to the FINDC function or routine, the modifier "E" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "E" not valid.
+WARNING: In a call to the SCAN function or routine, the modifier "E" not valid.
+WARNING: In a call to the COUNTW function or routine, the modifier "E" not valid.
+M2 M=ec r1=4 r3=2 r6=3 r7=0 r8=2 [E2                  ]
+WARNING: In a call to the FINDC function or routine, the modifier "E" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "E" not valid.
+WARNING: In a call to the SCAN function or routine, the modifier "E" not valid.
+WARNING: In a call to the COUNTW function or routine, the modifier "E" not valid.
+M2 M=ed r1=4 r3=4 r6=4 r7=0 r8=0 [ d                  ]
+WARNING: In a call to the FINDC function or routine, the modifier "E" not valid.
+WARNING: In a call to the FINDC function or routine, the modifier "E" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "E" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "E" not valid.
+WARNING: In a call to the SCAN function or routine, the modifier "E" not valid.
+WARNING: In a call to the SCAN function or routine, the modifier "E" not valid.
+WARNING: In a call to the COUNTW function or routine, the modifier "E" not valid.
+WARNING: In a call to the COUNTW function or routine, the modifier "E" not valid.
+M2 M=ee r1=4 r3=1 r6=2 r7=0 r8=0 [E2	f.G;h 3          ]
+WARNING: In a call to the FINDC function or routine, the modifier "E" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "E" not valid.
+WARNING: In a call to the SCAN function or routine, the modifier "E" not valid.
+WARNING: In a call to the COUNTW function or routine, the modifier "E" not valid.
+M2 M=ef r1=1 r3=9 r6=5 r7=0 r8=0 [2	                  ]
+WARNING: In a call to the FINDC function or routine, the modifier "E" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "E" not valid.
+WARNING: In a call to the SCAN function or routine, the modifier "E" not valid.
+WARNING: In a call to the COUNTW function or routine, the modifier "E" not valid.
+M2 M=eg r1=1 r3=15 r6=3 r7=0 r8=0 [	                   ]
+WARNING: In a call to the FINDC function or routine, the modifier "E" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "E" not valid.
+WARNING: In a call to the SCAN function or routine, the modifier "E" not valid.
+WARNING: In a call to the COUNTW function or routine, the modifier "E" not valid.
+M2 M=eh r1=4 r3=2 r6=3 r7=0 r8=2 [E2                  ]
+WARNING: In a call to the FINDC function or routine, the modifier "E" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "E" not valid.
+WARNING: In a call to the SCAN function or routine, the modifier "E" not valid.
+WARNING: In a call to the COUNTW function or routine, the modifier "E" not valid.
+M2 M=ei r1=4 r3=1 r6=2 r7=0 r8=0 [E2	f.G;h 3          ]
+WARNING: In a call to the FINDC function or routine, the modifier "E" not valid.
+WARNING: In a call to the FINDC function or routine, the modifier "J" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "E" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "J" not valid.
+WARNING: In a call to the SCAN function or routine, the modifier "E" not valid.
+WARNING: In a call to the SCAN function or routine, the modifier "J" not valid.
+WARNING: In a call to the COUNTW function or routine, the modifier "E" not valid.
+WARNING: In a call to the COUNTW function or routine, the modifier "J" not valid.
+WARNING: In a call to the FINDW function or routine, the modifier "J" not valid.
+WARNING: In a call to the FINDW function or routine, the modifier "J" not valid.
+M2 M=ej r1=4 r3=1 r6=2 r7=0 r8=0 [E2	f.G;h 3          ]
+WARNING: In a call to the FINDC function or routine, the modifier "E" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "E" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "K" not valid.
+WARNING: In a call to the SCAN function or routine, the modifier "E" not valid.
+WARNING: In a call to the COUNTW function or routine, the modifier "E" not valid.
+M2 M=ek r1=1 r3=1 r6=1 r7=0 r8=0 [                    ]
+WARNING: In a call to the FINDC function or routine, the modifier "E" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "E" not valid.
+WARNING: In a call to the SCAN function or routine, the modifier "E" not valid.
+WARNING: In a call to the COUNTW function or routine, the modifier "E" not valid.
+M2 M=el r1=2 r3=5 r6=6 r7=0 r8=0 [_                   ]
+WARNING: In a call to the FINDC function or routine, the modifier "E" not valid.
+WARNING: In a call to the FINDC function or routine, the modifier "M" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "E" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "M" not valid.
+WARNING: In a call to the SCAN function or routine, the modifier "E" not valid.
+WARNING: In a call to the COUNTW function or routine, the modifier "E" not valid.
+M2 M=em r1=4 r3=1 r6=2 r7=0 r8=0 [E2	f.G;h 3          ]
+WARNING: In a call to the FINDC function or routine, the modifier "E" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "E" not valid.
+WARNING: In a call to the SCAN function or routine, the modifier "E" not valid.
+WARNING: In a call to the COUNTW function or routine, the modifier "E" not valid.
+M2 M=en r1=1 r3=12 r6=5 r7=0 r8=0 [	                   ]
+WARNING: In a call to the FINDC function or routine, the modifier "E" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "E" not valid.
+WARNING: In a call to the SCAN function or routine, the modifier "E" not valid.
+WARNING: In a call to the COUNTW function or routine, the modifier "E" not valid.
+M2 M=ep r1=3 r3=5 r6=5 r7=0 r8=0 [c1 d                ]
+WARNING: In a call to the FINDC function or routine, the modifier "E" not valid.
+WARNING: In a call to the FINDC function or routine, the modifier "Q" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "E" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "Q" not valid.
+WARNING: In a call to the SCAN function or routine, the modifier "E" not valid.
+WARNING: In a call to the COUNTW function or routine, the modifier "E" not valid.
+M2 M=eq r1=4 r3=1 r6=2 r7=0 r8=0 [E2	f.G;h 3          ]
+WARNING: In a call to the FINDC function or routine, the modifier "E" not valid.
+WARNING: In a call to the FINDC function or routine, the modifier "R" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "E" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "R" not valid.
+WARNING: In a call to the SCAN function or routine, the modifier "E" not valid.
+WARNING: In a call to the COUNTW function or routine, the modifier "E" not valid.
+WARNING: In a call to the COUNTW function or routine, the modifier "R" not valid.
+M2 M=er r1=4 r3=1 r6=2 r7=0 r8=0 [E2	f.G;h 3          ]
+WARNING: In a call to the FINDC function or routine, the modifier "E" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "E" not valid.
+WARNING: In a call to the SCAN function or routine, the modifier "E" not valid.
+WARNING: In a call to the COUNTW function or routine, the modifier "E" not valid.
+M2 M=es r1=4 r3=4 r6=5 r7=2 r8=2 [d                   ]
+WARNING: In a call to the FINDC function or routine, the modifier "E" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "E" not valid.
+WARNING: In a call to the SCAN function or routine, the modifier "E" not valid.
+WARNING: In a call to the COUNTW function or routine, the modifier "E" not valid.
+M2 M=et r1=4 r3=1 r6=2 r7=0 r8=0 [E2	f.G;h 3          ]
+WARNING: In a call to the FINDC function or routine, the modifier "E" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "E" not valid.
+WARNING: In a call to the SCAN function or routine, the modifier "E" not valid.
+WARNING: In a call to the COUNTW function or routine, the modifier "E" not valid.
+M2 M=eu r1=1 r3=4 r6=3 r7=0 r8=0 [2	f.                ]
+WARNING: In a call to the FINDC function or routine, the modifier "E" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "E" not valid.
+WARNING: In a call to the SCAN function or routine, the modifier "E" not valid.
+WARNING: In a call to the SCAN function or routine, the modifier "V" not valid.
+WARNING: In a call to the COUNTW function or routine, the modifier "E" not valid.
+WARNING: In a call to the COUNTW function or routine, the modifier "V" not valid.
+M2 M=ev r1=1 r3=17 r6=2 r7=0 r8=0 [E2	f.G;h 3          ]
+WARNING: In a call to the FINDC function or routine, the modifier "E" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "E" not valid.
+WARNING: In a call to the SCAN function or routine, the modifier "E" not valid.
+WARNING: In a call to the COUNTW function or routine, the modifier "E" not valid.
+M2 M=ew r1=1 r3=17 r6=1 r7=0 r8=0 [                    ]
+WARNING: In a call to the FINDC function or routine, the modifier "E" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "E" not valid.
+WARNING: In a call to the SCAN function or routine, the modifier "E" not valid.
+WARNING: In a call to the COUNTW function or routine, the modifier "E" not valid.
+M2 M=ex r1=1 r3=9 r6=4 r7=0 r8=0 [                    ]
+WARNING: In a call to the FINDC function or routine, the modifier "E" not valid.
+WARNING: In a call to the FINDC function or routine, the modifier "Y" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "E" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "Y" not valid.
+WARNING: In a call to the SCAN function or routine, the modifier "E" not valid.
+WARNING: In a call to the SCAN function or routine, the modifier "Y" not valid.
+WARNING: In a call to the COUNTW function or routine, the modifier "E" not valid.
+WARNING: In a call to the COUNTW function or routine, the modifier "Y" not valid.
+WARNING: In a call to the FINDW function or routine, the modifier "Y" not valid.
+WARNING: In a call to the FINDW function or routine, the modifier "Y" not valid.
+M2 M=ey r1=4 r3=1 r6=2 r7=0 r8=0 [E2	f.G;h 3          ]
+WARNING: In a call to the FINDC function or routine, the modifier "E" not valid.
+WARNING: In a call to the FINDC function or routine, the modifier "Z" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "E" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "Z" not valid.
+WARNING: In a call to the SCAN function or routine, the modifier "E" not valid.
+WARNING: In a call to the SCAN function or routine, the modifier "Z" not valid.
+WARNING: In a call to the COUNTW function or routine, the modifier "E" not valid.
+WARNING: In a call to the COUNTW function or routine, the modifier "Z" not valid.
+WARNING: In a call to the FINDW function or routine, the modifier "Z" not valid.
+WARNING: In a call to the FINDW function or routine, the modifier "Z" not valid.
+M2 M=ez r1=4 r3=1 r6=2 r7=0 r8=0 [E2	f.G;h 3          ]
+WARNING: In a call to the SCAN function or routine, the modifier "V" not valid.
+WARNING: In a call to the COUNTW function or routine, the modifier "V" not valid.
+M2 M=va r1=3 r3=10 r6=6 r7=0 r8=0 [1                   ]
+WARNING: In a call to the COUNTC function or routine, the modifier "B" not valid.
+WARNING: In a call to the SCAN function or routine, the modifier "V" not valid.
+WARNING: In a call to the COUNTW function or routine, the modifier "V" not valid.
+M2 M=vb r1=18 r3=17 r6=2 r7=0 r8=0 [Ab_c1 d             ]
+WARNING: In a call to the SCAN function or routine, the modifier "V" not valid.
+WARNING: In a call to the COUNTW function or routine, the modifier "V" not valid.
+M2 M=vc r1=1 r3=16 r6=3 r7=0 r8=0 [E2                  ]
+WARNING: In a call to the SCAN function or routine, the modifier "V" not valid.
+WARNING: In a call to the COUNTW function or routine, the modifier "V" not valid.
+M2 M=vd r1=1 r3=14 r6=4 r7=0 r8=0 [ d                  ]
+WARNING: In a call to the FINDC function or routine, the modifier "E" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "E" not valid.
+WARNING: In a call to the SCAN function or routine, the modifier "V" not valid.
+WARNING: In a call to the SCAN function or routine, the modifier "E" not valid.
+WARNING: In a call to the COUNTW function or routine, the modifier "V" not valid.
+WARNING: In a call to the COUNTW function or routine, the modifier "E" not valid.
+M2 M=ve r1=1 r3=17 r6=2 r7=0 r8=0 [E2	f.G;h 3          ]
+WARNING: In a call to the SCAN function or routine, the modifier "V" not valid.
+WARNING: In a call to the COUNTW function or routine, the modifier "V" not valid.
+M2 M=vf r1=5 r3=9 r6=5 r7=0 r8=0 [2	                  ]
+WARNING: In a call to the SCAN function or routine, the modifier "V" not valid.
+WARNING: In a call to the COUNTW function or routine, the modifier "V" not valid.
+M2 M=vg r1=6 r3=3 r6=3 r7=0 r8=0 [	                   ]
+WARNING: In a call to the SCAN function or routine, the modifier "V" not valid.
+WARNING: In a call to the COUNTW function or routine, the modifier "V" not valid.
+M2 M=vh r1=1 r3=16 r6=3 r7=0 r8=0 [E2                  ]
+WARNING: In a call to the SCAN function or routine, the modifier "V" not valid.
+WARNING: In a call to the COUNTW function or routine, the modifier "V" not valid.
+M2 M=vi r1=1 r3=17 r6=2 r7=0 r8=0 [E2	f.G;h 3          ]
+WARNING: In a call to the FINDC function or routine, the modifier "J" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "J" not valid.
+WARNING: In a call to the SCAN function or routine, the modifier "V" not valid.
+WARNING: In a call to the SCAN function or routine, the modifier "J" not valid.
+WARNING: In a call to the COUNTW function or routine, the modifier "V" not valid.
+WARNING: In a call to the COUNTW function or routine, the modifier "J" not valid.
+WARNING: In a call to the FINDW function or routine, the modifier "J" not valid.
+WARNING: In a call to the FINDW function or routine, the modifier "J" not valid.
+M2 M=vj r1=1 r3=17 r6=2 r7=0 r8=0 [E2	f.G;h 3          ]
+WARNING: In a call to the COUNTC function or routine, the modifier "K" not valid.
+WARNING: In a call to the SCAN function or routine, the modifier "V" not valid.
+WARNING: In a call to the COUNTW function or routine, the modifier "V" not valid.
+M2 M=vk r1=1 r3=17 r6=1 r7=0 r8=0 [                    ]
+WARNING: In a call to the SCAN function or routine, the modifier "V" not valid.
+WARNING: In a call to the COUNTW function or routine, the modifier "V" not valid.
+M2 M=vl r1=1 r3=13 r6=6 r7=0 r8=0 [_                   ]
+WARNING: In a call to the FINDC function or routine, the modifier "M" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "M" not valid.
+WARNING: In a call to the SCAN function or routine, the modifier "V" not valid.
+WARNING: In a call to the COUNTW function or routine, the modifier "V" not valid.
+M2 M=vm r1=1 r3=17 r6=2 r7=0 r8=0 [E2	f.G;h 3          ]
+WARNING: In a call to the SCAN function or routine, the modifier "V" not valid.
+WARNING: In a call to the COUNTW function or routine, the modifier "V" not valid.
+M2 M=vn r1=6 r3=6 r6=5 r7=0 r8=0 [	                   ]
+WARNING: In a call to the SCAN function or routine, the modifier "V" not valid.
+WARNING: In a call to the COUNTW function or routine, the modifier "V" not valid.
+M2 M=vp r1=1 r3=13 r6=5 r7=0 r8=0 [c1 d                ]
+WARNING: In a call to the FINDC function or routine, the modifier "Q" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "Q" not valid.
+WARNING: In a call to the SCAN function or routine, the modifier "V" not valid.
+WARNING: In a call to the COUNTW function or routine, the modifier "V" not valid.
+M2 M=vq r1=1 r3=17 r6=2 r7=0 r8=0 [E2	f.G;h 3          ]
+WARNING: In a call to the FINDC function or routine, the modifier "R" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "R" not valid.
+WARNING: In a call to the SCAN function or routine, the modifier "V" not valid.
+WARNING: In a call to the COUNTW function or routine, the modifier "V" not valid.
+WARNING: In a call to the COUNTW function or routine, the modifier "R" not valid.
+M2 M=vr r1=1 r3=17 r6=2 r7=0 r8=0 [E2	f.G;h 3          ]
+WARNING: In a call to the SCAN function or routine, the modifier "V" not valid.
+WARNING: In a call to the COUNTW function or routine, the modifier "V" not valid.
+M2 M=vs r1=1 r3=14 r6=5 r7=0 r8=0 [d                   ]
+WARNING: In a call to the SCAN function or routine, the modifier "V" not valid.
+WARNING: In a call to the COUNTW function or routine, the modifier "V" not valid.
+M2 M=vt r1=1 r3=17 r6=2 r7=0 r8=0 [E2	f.G;h 3          ]
+WARNING: In a call to the SCAN function or routine, the modifier "V" not valid.
+WARNING: In a call to the COUNTW function or routine, the modifier "V" not valid.
+M2 M=vu r1=2 r3=14 r6=3 r7=0 r8=0 [2	f.                ]
+WARNING: In a call to the SCAN function or routine, the modifier "V" not valid.
+WARNING: In a call to the SCAN function or routine, the modifier "V" not valid.
+WARNING: In a call to the COUNTW function or routine, the modifier "V" not valid.
+WARNING: In a call to the COUNTW function or routine, the modifier "V" not valid.
+M2 M=vv r1=1 r3=17 r6=2 r7=0 r8=0 [E2	f.G;h 3          ]
+WARNING: In a call to the SCAN function or routine, the modifier "V" not valid.
+WARNING: In a call to the COUNTW function or routine, the modifier "V" not valid.
+M2 M=vw r1=11 r3=1 r6=1 r7=0 r8=0 [                    ]
+WARNING: In a call to the SCAN function or routine, the modifier "V" not valid.
+WARNING: In a call to the COUNTW function or routine, the modifier "V" not valid.
+M2 M=vx r1=3 r3=9 r6=4 r7=0 r8=0 [                    ]
+WARNING: In a call to the FINDC function or routine, the modifier "Y" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "Y" not valid.
+WARNING: In a call to the SCAN function or routine, the modifier "V" not valid.
+WARNING: In a call to the SCAN function or routine, the modifier "Y" not valid.
+WARNING: In a call to the COUNTW function or routine, the modifier "V" not valid.
+WARNING: In a call to the COUNTW function or routine, the modifier "Y" not valid.
+WARNING: In a call to the FINDW function or routine, the modifier "Y" not valid.
+WARNING: In a call to the FINDW function or routine, the modifier "Y" not valid.
+M2 M=vy r1=1 r3=17 r6=2 r7=0 r8=0 [E2	f.G;h 3          ]
+WARNING: In a call to the FINDC function or routine, the modifier "Z" not valid.
+WARNING: In a call to the COUNTC function or routine, the modifier "Z" not valid.
+WARNING: In a call to the SCAN function or routine, the modifier "V" not valid.
+WARNING: In a call to the SCAN function or routine, the modifier "Z" not valid.
+WARNING: In a call to the COUNTW function or routine, the modifier "V" not valid.
+WARNING: In a call to the COUNTW function or routine, the modifier "Z" not valid.
+WARNING: In a call to the FINDW function or routine, the modifier "Z" not valid.
+WARNING: In a call to the FINDW function or routine, the modifier "Z" not valid.
+M2 M=vz r1=1 r3=17 r6=2 r7=0 r8=0 [E2	f.G;h 3          ]
+R1 r1=4 r2=4 r3=0 r4=4 r5=0 r6=0
+R8 w=[a]
+R8 w=[a]
+R8 w=[b]
+R8 w=[ab  c]
+R8 w=[ b]
+R8 w=[ b]
+R8 w=[b]
+R9 w=b
+R9 w= 
+R9 w=c
+R9 w=B
+R9 w= 
+R10 r1=1 r2=2 r3=2 r4=2 r5=4 r6=2 r7=2 r8=4 r9=1
+WARNING: In a call to the COUNTC function or routine, the modifier "B" not valid.
+R11 r1=1 r2=2 r3=2 r4=2 r5=2 r6=2 r7=2 r8=2
+N1 w=[1|acd1|acbd|d]
+N3 r1=1 r2=3 r3=2 r4=2 r5=0 r6=1

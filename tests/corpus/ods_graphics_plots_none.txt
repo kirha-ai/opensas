@@ -1,0 +1,81 @@
+
+The SURVEYMEANS Procedure
+
+            Data Summary
+
+Number of Observations            30
+
+
+                                   Statistics
+ 
+                                               Std Error
+Variable               N            Mean         of Mean       95% CL for Mean
+---------------------------------------------------------------------------------
+y                     30        8.708333        0.393744    7.90303647 9.51363020
+---------------------------------------------------------------------------------
+
+The LOESS Procedure
+
+      Independent Variable Scaling
+ 
+          Scaling applied: None
+ 
+Statistic                               x
+
+Minimum Value                     1.20000
+Maximum Value                    14.40000
+
+The LOESS Procedure
+Smoothing Parameter: 0.5
+Dependent Variable: y
+
+                Fit Summary
+
+Fit Method                          kd Tree
+Blending                             Linear
+Number of Observations                   30
+Number of Fitting Points                 15
+kd Tree Bucket Size                       3
+Degree of Local Polynomials               1
+Smoothing Parameter                 0.50000
+Points in Local Neighborhood             15
+Residual Sum of Squares            28.59232
+
+The SURVEYREG Procedure
+ 
+Regression Analysis for Dependent Variable y
+
+            Data Summary
+
+Number of Observations            30
+Mean of y                    8.70833
+Sum of y                   261.25000
+
+
+      Fit Statistics
+
+R-Square            0.7623
+Root MSE            1.0701
+Denominator DF          29
+
+
+         Tests of Model Effects
+ 
+Effect       Num DF    F Value    Pr > F
+
+Model             1      84.69    <.0001
+Intercept         1     133.84    <.0001
+x                 1      84.69    <.0001
+
+NOTE: The denominator degrees of freedom for the F tests is 29.
+
+
+             Estimated Regression Coefficients
+ 
+                             Standard
+Parameter      Estimate         Error    t Value    Pr > |t|
+
+Intercept    5.07211807    0.43843134      11.57      <.0001
+x            0.49472316    0.05375897       9.20      <.0001
+
+NOTE: The degrees of freedom for the t tests is 29.

@@ -1,0 +1,217 @@
+# corpus assertions
+# Rows of the SAS 9.4 listing of this program, in order: PROC CONTENTS metadata and the BEST16
+# values of each ODS OUTPUT data set. Long decimals carry a last-digit tolerance.
+row MEMLABEL NAME TYPE LENGTH FORMAT FORMATL FORMATD LABEL
+row Product-Limit Survival Curve STRATUM 1 8 0 0
+row Product-Limit Survival Curve Time 1 8 0 0 t
+row Product-Limit Survival Curve Survival 1 8 0 0 Survival Probability
+row Product-Limit Survival Curve AtRisk 1 8 2 0 At Risk
+row Product-Limit Survival Curve Event 1 8 2 0
+row Product-Limit Survival Curve Censored 1 8 0 0
+row Product-Limit Survival Curve Stratum2 2 8 0 0 g
+row Product-Limit Survival Curve StratumNum 1 8 0 0
+row Obs STRATUM Time Survival AtRisk Event Censored Stratum2 StratumNum
+row 1 1 0 1 10 0 . 1
+row 2 1 2 . 10 0 1 1
+row 3 1 3 0.88888888888889~2e-12 9 1 . 1
+row 4 1 5 0.77777777777778~2e-12 8 1 . 1
+row 5 1 6 0.66666666666667~2e-12 7 1 . 1
+row 6 1 7 0.55555555555556~2e-12 6 1 . 1
+row 7 1 8 . 5 0 0.55555555555556~2e-12 1
+row 8 1 10 0.41666666666667~2e-12 4 1 . 1
+row 9 1 11 0.27777777777778~2e-12 3 1 . 1
+row 10 1 12 0.13888888888889~2e-12 2 1 . 1
+row 11 1 13 0 1 1 . 1
+row MEMLABEL NAME TYPE LENGTH FORMAT FORMATL FORMATD LABEL
+row Product-Limit Survival Curve STRATUM 1 8 0 0
+row Product-Limit Survival Curve Time 1 8 0 0 t
+row Product-Limit Survival Curve Survival 1 8 0 0 Survival Probability
+row Product-Limit Survival Curve AtRisk 1 8 2 0 At Risk
+row Product-Limit Survival Curve Event 1 8 2 0
+row Product-Limit Survival Curve Censored 1 8 0 0
+row Product-Limit Survival Curve Stratum2 2 8 0 0 c3
+row Product-Limit Survival Curve StratumNum 1 8 0 0
+row Obs STRATUM Time Survival AtRisk Event Censored Stratum2 StratumNum
+row 1 1 0 1 10 0 . 1
+row 2 1 2 . 10 0 1 1
+row 3 1 3 0.88888888888889~2e-12 9 1 . 1
+row 4 1 5 0.77777777777778~2e-12 8 1 . 1
+row 5 1 6 0.66666666666667~2e-12 7 1 . 1
+row 6 1 7 0.55555555555556~2e-12 6 1 . 1
+row 7 1 8 . 5 0 0.55555555555556~2e-12 1
+row 8 1 10 0.41666666666667~2e-12 4 1 . 1
+row 9 1 11 0.27777777777778~2e-12 3 1 . 1
+row 10 1 12 0.13888888888889~2e-12 2 1 . 1
+row 11 1 13 0 1 1 . 1
+row MEMLABEL NAME TYPE LENGTH FORMAT FORMATL FORMATD LABEL
+row Product-Limit Survival Curves Time 1 8 0 0 t
+row Product-Limit Survival Curves Survival 1 8 0 0 Survival Probability
+row Product-Limit Survival Curves AtRisk 1 8 1 0 At Risk
+row Product-Limit Survival Curves Event 1 8 1 0
+row Product-Limit Survival Curves Censored 1 8 0 0
+row Product-Limit Survival Curves Stratum 2 8 0 0 g2
+row Product-Limit Survival Curves StratumNum 1 8 0 0
+row Obs Time Survival AtRisk Event Censored Stratum StratumNum
+row 1 0 1 3 0 . . 1
+row 2 3 0.66666666666667~2e-12 3 1 . . 1
+row 3 6 0.33333333333333~2e-12 2 1 . . 1
+row 4 11 0 1 1 . . 1
+row 5 0 1 4 0 . 0 2
+row 6 2 . 4 0 1 0 2
+row 7 5 0.66666666666667~2e-12 3 1 . 0 2
+row 8 8 . 2 0 0.66666666666667~2e-12 0 2
+row 9 12 0 1 1 . 0 2
+row 10 0 1 3 0 . 1 3
+row 11 7 0.66666666666667~2e-12 3 1 . 1 3
+row 12 10 0.33333333333333~2e-12 2 1 . 1 3
+row 13 13 0 1 1 . 1 3
+row MEMLABEL NAME TYPE LENGTH FORMAT FORMATL FORMATD LABEL
+row Product-Limit Survival Curve STRATUM 1 8 0 0
+row Product-Limit Survival Curve Time 1 8 0 0 t
+row Product-Limit Survival Curve Survival 1 8 0 0 Survival Probability
+row Product-Limit Survival Curve AtRisk 1 8 2 0 At Risk
+row Product-Limit Survival Curve Event 1 8 2 0
+row Product-Limit Survival Curve Censored 1 8 0 0
+row Product-Limit Survival Curve StratumNum 1 8 0 0
+row Obs STRATUM Time Survival AtRisk Event Censored StratumNum
+row 1 1 0 1 12 0 . 1
+row 2 1 2 . 12 0 1 1
+row 3 1 3 0.90909090909091~2e-12 11 1 . 1
+row 4 1 5 0.81818181818182~2e-12 10 1 . 1
+row 5 1 6 0.72727272727273~2e-12 9 1 . 1
+row 6 1 7 0.63636363636364~2e-12 8 1 . 1
+row 7 1 8 . 7 0 0.63636363636364~2e-12 1
+row 8 1 10 0.53030303030303~2e-12 6 1 . 1
+row 9 1 11 0.42424242424242~2e-12 5 1 . 1
+row 10 1 12 0.31818181818182~2e-12 4 1 . 1
+row 11 1 13 0.10606060606061~2e-12 3 2 . 1
+row 12 1 13 0.10606060606061~2e-12 3 0 0.10606060606061~2e-12 1
+row MEMLABEL NAME TYPE LENGTH FORMAT FORMATL FORMATD LABEL
+row Product-Limit Survival Curve STRATUM 1 8 0 0
+row Product-Limit Survival Curve Time 1 8 0 0 t
+row Product-Limit Survival Curve Survival 1 8 0 0 Survival Probability
+row Product-Limit Survival Curve AtRisk 1 8 2 0 At Risk
+row Product-Limit Survival Curve Event 1 8 2 0
+row Product-Limit Survival Curve Censored 1 8 0 0
+row Product-Limit Survival Curve StratumNum 1 8 0 0
+row Obs STRATUM Time Survival AtRisk Event Censored StratumNum
+row 1 1 0 1 11 0 . 1
+row 2 1 0 . 11 0 1 1
+row 3 1 2 . 10 0 1 1
+row 4 1 3 0.88888888888889~2e-12 9 1 . 1
+row 5 1 5 0.77777777777778~2e-12 8 1 . 1
+row 6 1 6 0.66666666666667~2e-12 7 1 . 1
+row 7 1 7 0.55555555555556~2e-12 6 1 . 1
+row 8 1 8 . 5 0 0.55555555555556~2e-12 1
+row 9 1 10 0.41666666666667~2e-12 4 1 . 1
+row 10 1 11 0.27777777777778~2e-12 3 1 . 1
+row 11 1 12 0.13888888888889~2e-12 2 1 . 1
+row 12 1 13 0 1 1 . 1
+row MEMLABEL NAME TYPE LENGTH FORMAT FORMATL FORMATD LABEL
+row Product-Limit Survival Curve STRATUM 1 8 0 0
+row Product-Limit Survival Curve Time 1 8 0 0 t
+row Product-Limit Survival Curve Survival 1 8 0 0 Survival Probability
+row Product-Limit Survival Curve AtRisk 1 8 4 2 At Risk
+row Product-Limit Survival Curve Event 1 8 4 2
+row Product-Limit Survival Curve Censored 1 8 0 0
+row Product-Limit Survival Curve StratumNum 1 8 0 0
+row Obs STRATUM Time Survival AtRisk Event Censored StratumNum
+row 1 1 0 1 7.5 0 . 1
+row 2 1 2 . 7.5 0 1 1
+row 3 1 3 0.92307692307692~2e-12 6.5 0.5 . 1
+row 4 1 5 0.84615384615385~2e-12 6 0.5 . 1
+row 5 1 6 0.73076923076923~2e-12 5.5 0.75 . 1
+row 6 1 7 0.65384615384615~2e-12 4.75 0.5 . 1
+row 7 1 8 . 4.25 0 0.65384615384615~2e-12 1
+row 8 1 10 0.51373626373626~2e-12 3.5 0.75 . 1
+row 9 1 11 0.32692307692308~2e-12 2.75 1 . 1
+row 10 1 12 0.18681318681319~2e-12 1.75 0.75 . 1
+row 11 1 13 0 1 1 . 1
+row MEMLABEL NAME TYPE LENGTH FORMAT FORMATL FORMATD LABEL
+row Product-Limit Survival Curves Time 1 8 0 0 t
+row Product-Limit Survival Curves Survival 1 8 0 0 Survival Probability
+row Product-Limit Survival Curves AtRisk 1 8 4 2 At Risk
+row Product-Limit Survival Curves Event 1 8 4 2
+row Product-Limit Survival Curves Censored 1 8 0 0
+row Product-Limit Survival Curves Stratum 2 8 0 0 g2
+row Product-Limit Survival Curves StratumNum 1 8 0 0
+row Obs Time Survival AtRisk Event Censored Stratum StratumNum
+row 1 0 1 4 0 . 0 1
+row 2 2 . 4 0 1 0 1
+row 3 5 0.83333333333333~2e-12 3 0.5 . 0 1
+row 4 8 . 2.5 0 0.83333333333333~2e-12 0 1
+row 5 11 0.35714285714286~2e-12 1.75 1 . 0 1
+row 6 12 0 0.75 0.75 . 0 1
+row 7 0 1 3.5 0 . 1 2
+row 8 3 0.85714285714286~2e-12 3.5 0.5 . 1 2
+row 9 6 0.64285714285714~2e-12 3 0.75 . 1 2
+row 10 7 0.5 2.25 0.5 . 1 2
+row 11 10 0.28571428571429~2e-12 1.75 0.75 . 1 2
+row 12 13 0 1 1 . 1 2
+row MEMLABEL NAME TYPE LENGTH FORMAT FORMATL FORMATD LABEL
+row Product-Limit Survival Curve STRATUM 1 8 0 0
+row Product-Limit Survival Curve Time 1 8 0 0 t
+row Product-Limit Survival Curve Survival 1 8 0 0 Survival Probability
+row Product-Limit Survival Curve AtRisk 1 8 2 0 At Risk
+row Product-Limit Survival Curve Event 1 8 2 0
+row Product-Limit Survival Curve Censored 1 8 0 0
+row Product-Limit Survival Curve StratumNum 1 8 0 0
+row Obs STRATUM Time Survival AtRisk Event Censored StratumNum
+row 1 1 0 1 12 0 . 1
+row 2 1 0 0.91666666666667~2e-12 12 1 . 1
+row 3 1 0 . 12 0 0.91666666666667~2e-12 1
+row 4 1 2 . 10 0 0.91666666666667~2e-12 1
+row 5 1 3 0.81481481481481~2e-12 9 1 . 1
+row 6 1 5 0.71296296296296~2e-12 8 1 . 1
+row 7 1 6 0.61111111111111~2e-12 7 1 . 1
+row 8 1 7 0.50925925925926~2e-12 6 1 . 1
+row 9 1 8 . 5 0 0.50925925925926~2e-12 1
+row 10 1 10 0.38194444444444~2e-12 4 1 . 1
+row 11 1 11 0.25462962962963~2e-12 3 1 . 1
+row 12 1 12 0.12731481481481~2e-12 2 1 . 1
+row 13 1 13 0 1 1 . 1
+row MEMLABEL NAME TYPE LENGTH FORMAT FORMATL FORMATD LABEL
+row Product-Limit Survival Curves Time 1 8 0 0 t
+row Product-Limit Survival Curves Survival 1 8 0 0 Survival Probability
+row Product-Limit Survival Curves AtRisk 1 8 1 0 At Risk
+row Product-Limit Survival Curves Event 1 8 1 0
+row Product-Limit Survival Curves Censored 1 8 0 0
+row Product-Limit Survival Curves Stratum 2 16 0 0 c4
+row Product-Limit Survival Curves StratumNum 1 8 0 0
+row Obs Time Survival AtRisk Event Censored Stratum StratumNum
+row 1 0 1 3 0 . 1
+row 2 3 0.66666666666667~2e-12 3 1 . 1
+row 3 6 0.33333333333333~2e-12 2 1 . 1
+row 4 11 0 1 1 . 1
+row 5 0 1 7 0 . yes 2
+row 6 2 . 7 0 1 yes 2
+row 7 5 0.83333333333333~2e-12 6 1 . yes 2
+row 8 7 0.66666666666667~2e-12 5 1 . yes 2
+row 9 8 . 4 0 0.66666666666667~2e-12 yes 2
+row 10 10 0.44444444444444~2e-12 3 1 . yes 2
+row 11 12 0.22222222222222~2e-12 2 1 . yes 2
+row 12 13 0 1 1 . yes 2
+row NAME FORMATL FORMATD
+row AtRisk 4 2
+row Event 4 2
+row NAME FORMATL FORMATD
+row AtRisk 3 0
+row Event 3 0
+row NAME FORMATL FORMATD
+row AtRisk 4 0
+row Event 4 0
+row NAME FORMATL FORMATD
+row AtRisk 5 4
+row Event 5 4
+row NAME FORMATL FORMATD
+row AtRisk 4 2
+row Event 4 2
+row NAME FORMATL FORMATD
+row AtRisk 5 0
+row Event 5 0
+row NAME FORMATL FORMATD
+row AtRisk 4 1
+row Event 4 1
+stderr-count 0 ERROR
+stderr-count 0 WARNING
+stderr-count 2 for a single stratum SAS fills Stratum2 with null characters; opensas leaves it blank.

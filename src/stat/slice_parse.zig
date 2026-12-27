@@ -6,7 +6,7 @@ const diag = @import("../diag.zig");
 const proc = @import("../proc.zig");
 const eq = std.ascii.eqlIgnoreCase;
 pub const Rule = struct { factors: []const []const u8, values: []const []const u8 = &.{} };
-pub const Options = struct { means: bool = false, nof: bool = false, diff: bool = false, cl: bool = false, alpha: f64 = 0.05, df: ?f64 = null, singular: f64 = 1e-4, adjust: @import("lsmeans_inference.zig").Adjustment = .none };
+pub const Options = struct { plots_none: bool = false, means: bool = false, nof: bool = false, diff: bool = false, cl: bool = false, alpha: f64 = 0.05, df: ?f64 = null, singular: f64 = 1e-4, adjust: @import("lsmeans_inference.zig").Adjustment = .none };
 pub const Spec = struct { effect: []const lex.Token, rules: []const Rule, options: Options, line: usize };
 pub fn applicable(procedure: []const u8) bool {
     for ([_][]const u8{ "GEE", "GENMOD", "GLIMMIX", "LIFEREG", "LOGISTIC", "MIXED", "ORTHOREG", "PHREG", "PLM", "PROBIT", "SURVEYLOGISTIC", "SURVEYPHREG", "SURVEYREG", "RELIABILITY" }) |name| if (eq(name, procedure)) return true;
@@ -116,6 +116,12 @@ pub fn parse(cx: proc.ProcCtx, procedure: []const u8, t: []const lex.Token, line
             if (!r.at(.name)) return r.bad();
             if (!eq(t[r.i].text, "source")) return proc.failGap(cx.diags, line, "SLICE: rowwise adjustment degrees of freedom are not implemented", .{});
             r.i += 1;
+        } else if ((eq(name, "plots") or eq(name, "plot")) and proc.plotsNone(t, r.i - 1) != null) {
+            // SAS 9.4 run (PROC MIXED): PLOTS=NONE draws no DiffPlot or
+            // MeanPlot and changes no table; with ODS Graphics off it says
+            // nothing.
+            s.options.plots_none = true;
+            r.i = proc.plotsNone(t, r.i - 1).?;
         } else {
             for ([_][]const u8{ "at", "bylevel", "corr", "cov", "e", "exp", "ilink", "oddsratio", "om", "obsmargins", "plots", "lines", "stepdown", "seed", "simulate", "dunnett", "scheffe" }) |known| if (eq(name, known)) return proc.failGap(cx.diags, line, "SLICE: option {s} is not implemented", .{name});
             return r.bad();

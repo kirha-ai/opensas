@@ -1,0 +1,88 @@
+asserted, two keys
+                          The CONTENTS Procedure
+
+Data Set Name  d1
+Observations   3
+Variables      3
+
+              Alphabetic List of Variables and Attributes
+
+#  Variable  Type  Len  Format  Informat  Label
+1  g         Char    8
+2  x         Num     8
+3  y         Num     8
+
+  Sort Information
+
+Sortedby       g x
+Validated      NO
+Character Set  ASCII
+asserted, descending keys
+                          The CONTENTS Procedure
+
+Data Set Name  d3
+Observations   3
+Variables      3
+
+              Alphabetic List of Variables and Attributes
+
+#  Variable  Type  Len  Format  Informat  Label
+1  g         Char    8
+2  x         Num     8
+3  y         Num     8
+
+             Sort Information
+
+Sortedby       DESCENDING g x DESCENDING y
+Validated      NO
+Character Set  ASCII
+short
+                          The CONTENTS Procedure
+
+Data Set Name  d3
+Observations   3
+Variables      3
+
+g x y
+
+         SortedBy
+
+DESCENDING g x DESCENDING y
+trusted copy
+                          The CONTENTS Procedure
+
+Data Set Name  p1
+Observations   3
+Variables      3
+
+              Alphabetic List of Variables and Attributes
+
+#  Variable  Type  Len  Format  Informat  Label
+1  g         Char    8
+2  x         Num     8
+3  y         Num     8
+
+  Sort Information
+
+Sortedby       g x
+Validated      NO
+Character Set  ASCII
+after MODIFY
+                          The CONTENTS Procedure
+
+Data Set Name  a
+Observations   3
+Variables      3
+
+              Alphabetic List of Variables and Attributes
+
+#  Variable  Type  Len  Format  Informat  Label
+1  g         Char    8
+2  x         Num     8
+3  y         Num     8
+
+  Sort Information
+
+Sortedby       g
+Validated      NO
+Character Set  ASCII

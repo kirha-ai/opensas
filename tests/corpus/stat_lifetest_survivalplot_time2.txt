@@ -1,0 +1,38 @@
+# corpus assertions
+log-row V20 C NAME=time TYPE=1 LENGTH=8 VARNUM=1 LABEL=Elapsed days FORMAT=  FORMATL=0 FORMATD=0
+log-row V20 C NAME=Time2 TYPE=1 LENGTH=8 VARNUM=2 LABEL=Elapsed days FORMAT=  FORMATL=0 FORMATD=0
+log-row V20 C NAME=Survival TYPE=1 LENGTH=8 VARNUM=3 LABEL=Survival Probability FORMAT=  FORMATL=0 FORMATD=0
+log-row V20 C NAME=AtRisk TYPE=1 LENGTH=8 VARNUM=4 LABEL=At Risk FORMAT=  FORMATL=1 FORMATD=0
+log-row V20 C NAME=Event TYPE=1 LENGTH=8 VARNUM=5 LABEL=  FORMAT=  FORMATL=1 FORMATD=0
+log-row V20 C NAME=Censored TYPE=1 LENGTH=8 VARNUM=6 LABEL=  FORMAT=  FORMATL=0 FORMATD=0
+log-row V20 C NAME=Stratum TYPE=2 LENGTH=8 VARNUM=7 LABEL=g FORMAT=  FORMATL=0 FORMATD=0
+log-row V20 C NAME=StratumNum TYPE=1 LENGTH=8 VARNUM=8 LABEL=  FORMAT=  FORMATL=0 FORMATD=0
+log-row V20 R time=0 Time2=0 Survival=1 AtRisk=4 Event=0 Censored=. Stratum=a StratumNum=1
+log-row V20 R time=1 Time2=1 Survival=0.75 AtRisk=4 Event=1 Censored=. Stratum=a StratumNum=1
+log-row V20 R time=2 Time2=2 Survival=0.5 AtRisk=3 Event=1 Censored=. Stratum=a StratumNum=1
+log-row V20 R time=3 Time2=3 Survival=0.25 AtRisk=2 Event=1 Censored=. Stratum=a StratumNum=1
+log-row V20 R time=5 Time2=5 Survival=0.25 AtRisk=1 Event=0 Censored=0.25 Stratum=a StratumNum=1
+log-row V20 R time=0 Time2=0 Survival=1 AtRisk=6 Event=0 Censored=. Stratum=b StratumNum=2
+log-row V20 R time=1 Time2=1 Survival=. AtRisk=6 Event=0 Censored=1 Stratum=b StratumNum=2
+log-row V20 R time=2 Time2=2 Survival=. AtRisk=5 Event=0 Censored=1 Stratum=b StratumNum=2
+log-row V20 R time=4 Time2=4 Survival=0.5 AtRisk=4 Event=2 Censored=. Stratum=b StratumNum=2
+log-row V20 R time=6 Time2=6 Survival=. AtRisk=2 Event=0 Censored=0.5 Stratum=b StratumNum=2
+log-row V20 R time=7 Time2=7 Survival=0 AtRisk=1 Event=1 Censored=. Stratum=b StratumNum=2
+log-row V21 C NAME=STRATUM TYPE=1 LENGTH=8 VARNUM=1 LABEL=  FORMAT=  FORMATL=0 FORMATD=0
+log-row V21 C NAME=time TYPE=1 LENGTH=8 VARNUM=2 LABEL=Elapsed days FORMAT=  FORMATL=0 FORMATD=0
+log-row V21 C NAME=Time2 TYPE=1 LENGTH=8 VARNUM=3 LABEL=Elapsed days FORMAT=  FORMATL=0 FORMATD=0
+log-row V21 C NAME=Survival TYPE=1 LENGTH=8 VARNUM=4 LABEL=Survival Probability FORMAT=  FORMATL=0 FORMATD=0
+log-row V21 C NAME=AtRisk TYPE=1 LENGTH=8 VARNUM=5 LABEL=At Risk FORMAT=  FORMATL=2 FORMATD=0
+log-row V21 C NAME=Event TYPE=1 LENGTH=8 VARNUM=6 LABEL=  FORMAT=  FORMATL=2 FORMATD=0
+log-row V21 C NAME=Censored TYPE=1 LENGTH=8 VARNUM=7 LABEL=  FORMAT=  FORMATL=0 FORMATD=0
+log-row V21 C NAME=StratumNum TYPE=1 LENGTH=8 VARNUM=8 LABEL=  FORMAT=  FORMATL=0 FORMATD=0
+log-row V21 R STRATUM=1 time=0 Time2=0 Survival=1 AtRisk=10 Event=0 Censored=. StratumNum=1
+log-row V21 R STRATUM=1 time=1 Time2=1 Survival=0.9 AtRisk=10 Event=1 Censored=. StratumNum=1
+log-row V21 R STRATUM=1 time=1 Time2=1 Survival=. AtRisk=10 Event=0 Censored=0.9 StratumNum=1
+log-row V21 R STRATUM=1 time=2 Time2=2 Survival=0.7875 AtRisk=8 Event=1 Censored=. StratumNum=1
+log-row V21 R STRATUM=1 time=2 Time2=2 Survival=. AtRisk=8 Event=0 Censored=0.7875 StratumNum=1
+log-row V21 R STRATUM=1 time=3 Time2=3 Survival=0.65625 AtRisk=6 Event=1 Censored=. StratumNum=1
+log-row V21 R STRATUM=1 time=4 Time2=4 Survival=0.39375 AtRisk=5 Event=2 Censored=. StratumNum=1
+log-row V21 R STRATUM=1 time=5 Time2=5 Survival=. AtRisk=3 Event=0 Censored=0.39375 StratumNum=1
+log-row V21 R STRATUM=1 time=6 Time2=6 Survival=. AtRisk=2 Event=0 Censored=0.39375 StratumNum=1
+log-row V21 R STRATUM=1 time=7 Time2=7 Survival=0 AtRisk=1 Event=1 Censored=. StratumNum=1

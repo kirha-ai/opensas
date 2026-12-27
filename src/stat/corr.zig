@@ -572,7 +572,8 @@ pub fn compute(cx: proc.ProcCtx, s: Spec) diag.Error!Result {
 }
 
 fn number(a: std.mem.Allocator, x: f64, probability: bool) ![]const u8 {
-    if (std.math.isNan(x)) return ".";
+    // OPTIONS MISSING='X' shows in the listing (SAS 9.4 M9: Std Dev, r, p)
+    if (std.math.isNan(x)) return proc.missingDot();
     if (probability) return if (x < 0.0001) "<.0001" else try std.fmt.allocPrint(a, "{d:.4}", .{x});
     return try std.fmt.allocPrint(a, "{d:.5}", .{x});
 }
@@ -585,7 +586,7 @@ fn smallEstimate(a: std.mem.Allocator, x: f64) ![]const u8 {
     return number(a, x, false);
 }
 fn sixDecimals(a: std.mem.Allocator, x: f64) ![]const u8 {
-    return if (std.math.isFinite(x)) std.fmt.allocPrint(a, "{d:.6}", .{x}) else ".";
+    return if (std.math.isFinite(x)) std.fmt.allocPrint(a, "{d:.6}", .{x}) else proc.missingDot();
 }
 // The Cronbach ODS template uses 8.6. A negative fraction can use all six
 // decimals by omitting its leading zero; a larger magnitude reduces precision.
@@ -1123,7 +1124,7 @@ fn corrTable(a: std.mem.Allocator, out: *std.ArrayList(u8), s: Spec, g: Group, p
                 const blank = p.row == p.column and (!hoeffding or p.r == 1) and p.n > 2;
                 // SAS 9.4 N = 2: missing probability `.` sits on the decimal
                 // point of the 6.4 field (`         .    `), the diagonal too.
-                const text = if (blank) "" else if (std.math.isNan(p.p)) ".    " else try number(a, p.p, true);
+                const text = if (blank) "" else if (std.math.isNan(p.p)) try std.fmt.allocPrint(a, "{s}    ", .{proc.missingDot()}) else try number(a, p.p, true);
                 try padLeft(a, out, text, corrColumn(s, col));
             }
             try out.append(a, '\n');

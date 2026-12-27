@@ -1,4 +1,4 @@
-r1=[X Y ] l1=3
-r2=[XY ] l2=2
+r1=[X Y ] l1=200
+r2=[XY ] l2=200
 lengthc_empty=1
 eq_blank=yes

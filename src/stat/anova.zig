@@ -799,15 +799,12 @@ pub fn executeAll(cx: proc.ProcCtx, out: *std.ArrayList(u8), parsed: Parsed, mea
     const options = parsed.options;
     var boxes = graphs;
     if (boxes and spec.freq != null and (parsed.means.len != 0 or oneWay(spec))) {
-        try proc.missingDefaultGraph(cx.diags, 0, "PROC ANOVA: ODS Graphics box plots with a FREQ statement are not implemented; specify PLOTS=NONE", .{});
+        try proc.missingDefaultGraph(cx, 0, "PROC ANOVA: ODS Graphics box plots with a FREQ statement are not implemented; specify PLOTS=NONE", .{});
         boxes = false;
     }
-    // MODEL NOUNI draws no model box plot.
-    // ponytail: with MEANS it has no SAS reference here.
-    if (boxes and options.nouni) {
-        if (parsed.means.len != 0) try proc.missingDefaultGraph(cx.diags, 0, "PROC ANOVA: MODEL NOUNI with ODS Graphics is not implemented; specify PLOTS=NONE", .{});
-        boxes = false;
-    }
+    // SAS 9.4 runs: MODEL NOUNI draws no model box plot (it is skipped with
+    // the univariate tables below) and keeps the MEANS box plots, one for
+    // each effect and response.
     var warned = false;
     var order: usize = 0;
     const view = try selection.View.init(a, spec.input, .{ .by = spec.by, .frequency = spec.freq });
@@ -1124,7 +1121,7 @@ fn boxPlot(cx: proc.ProcCtx, spec: Spec, d: Design, effect: usize, kind: plots.K
     const name = spec.input.ds.columns.items[column].name;
     const bytes = plots.boxSvg(a, kind, d.y[0..d.n], groups, labels, response, name, inset) catch |err| switch (err) {
         error.OutOfMemory => return error.OutOfMemory,
-        else => return proc.missingDefaultGraph(cx.diags, 0, "PROC ANOVA: the box plot for {s} by {s} cannot be drawn (empty level or non-finite value)", .{ response, name }),
+        else => return proc.missingDefaultGraph(cx, 0, "PROC ANOVA: the box plot for {s} by {s} cannot be drawn (empty level or non-finite value)", .{ response, name }),
     };
     try plots.queue(session, order.*, try plots.boxObject(a, kind, by, response, name), bytes);
     order.* += 1;

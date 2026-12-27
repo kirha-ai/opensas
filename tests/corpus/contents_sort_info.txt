@@ -1,0 +1,222 @@
+unsorted: no block
+                          The CONTENTS Procedure
+
+Data Set Name  a
+Observations   3
+Variables      3
+
+              Alphabetic List of Variables and Attributes
+
+#  Variable  Type  Len  Format  Informat  Label
+1  g         Char    8
+2  x         Num     8
+3  y         Num     8
+one key
+                          The CONTENTS Procedure
+
+Data Set Name  s1
+Observations   3
+Variables      3
+
+              Alphabetic List of Variables and Attributes
+
+#  Variable  Type  Len  Format  Informat  Label
+1  g         Char    8
+2  x         Num     8
+3  y         Num     8
+
+  Sort Information
+
+Sortedby       g
+Validated      YES
+Character Set  ASCII
+descending key
+                          The CONTENTS Procedure
+
+Data Set Name  s2
+Observations   3
+Variables      3
+
+              Alphabetic List of Variables and Attributes
+
+#  Variable  Type  Len  Format  Informat  Label
+1  g         Char    8
+2  x         Num     8
+3  y         Num     8
+
+      Sort Information
+
+Sortedby       DESCENDING g x
+Validated      YES
+Character Set  ASCII
+varnum
+                          The CONTENTS Procedure
+
+Data Set Name  s2
+Observations   3
+Variables      3
+
+              Variables in Creation Order
+
+#  Variable  Type  Len  Format  Informat  Label
+1  g         Char    8
+2  x         Num     8
+3  y         Num     8
+
+      Sort Information
+
+Sortedby       DESCENDING g x
+Validated      YES
+Character Set  ASCII
+short
+                          The CONTENTS Procedure
+
+Data Set Name  s2
+Observations   3
+Variables      3
+
+g x y
+
+   SortedBy
+
+DESCENDING g x
+short, key shorter than the title
+                          The CONTENTS Procedure
+
+Data Set Name  s1
+Observations   3
+Variables      3
+
+g x y
+
+SortedBy
+
+g
+nodupkey
+                          The CONTENTS Procedure
+
+Data Set Name  s3
+Observations   2
+Variables      3
+
+              Alphabetic List of Variables and Attributes
+
+#  Variable  Type  Len  Format  Informat  Label
+1  g         Char    8
+2  x         Num     8
+3  y         Num     8
+
+   Sort Information
+
+Sortedby       g
+Validated      YES
+Character Set  ASCII
+Sort Option    NODUPKEY
+noduprec
+                          The CONTENTS Procedure
+
+Data Set Name  s4
+Observations   3
+Variables      3
+
+              Alphabetic List of Variables and Attributes
+
+#  Variable  Type  Len  Format  Informat  Label
+1  g         Char    8
+2  x         Num     8
+3  y         Num     8
+
+   Sort Information
+
+Sortedby       g x y
+Validated      YES
+Character Set  ASCII
+Sort Option    NODUPREC
+sql order by
+                          The CONTENTS Procedure
+
+Data Set Name  q
+Observations   3
+Variables      3
+
+              Alphabetic List of Variables and Attributes
+
+#  Variable  Type  Len  Format  Informat  Label
+1  g         Char    8
+2  x         Num     8
+3  y         Num     8
+
+      Sort Information
+
+Sortedby       DESCENDING x g
+Validated      YES
+Character Set  ASCII
+linguistic nodupkey
+                          The CONTENTS Procedure
+
+Data Set Name  s5
+Observations   2
+Variables      3
+
+              Alphabetic List of Variables and Attributes
+
+#  Variable  Type  Len  Format  Informat  Label
+1  g         Char    8
+2  x         Num     8
+3  y         Num     8
+
+       Sort Information
+
+Sortedby            g
+Validated           YES
+Character Set       ASCII
+Collating Sequence  LINGUISTIC
+Sort Option         NODUPKEY
+Locale              en_US
+Strength            3
+ICU Version Number  48
+data step copy: no block
+                          The CONTENTS Procedure
+
+Data Set Name  c
+Observations   3
+Variables      3
+
+              Alphabetic List of Variables and Attributes
+
+#  Variable  Type  Len  Format  Informat  Label
+1  g         Char    8
+2  x         Num     8
+3  y         Num     8
+out= noprint: nothing
+work._all_
+                          The CONTENTS Procedure
+
+Data Set Name  s1
+Observations   3
+Variables      3
+
+              Alphabetic List of Variables and Attributes
+
+#  Variable  Type  Len  Format  Informat  Label
+1  g         Char    8
+2  x         Num     8
+3  y         Num     8
+
+  Sort Information
+
+Sortedby       g
+Validated      YES
+Character Set  ASCII
+                          The CONTENTS Procedure
+
+Data Set Name  c
+Observations   3
+Variables      3
+
+              Alphabetic List of Variables and Attributes
+
+#  Variable  Type  Len  Format  Informat  Label
+1  g         Char    8
+2  x         Num     8
+3  y         Num     8

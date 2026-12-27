@@ -1,0 +1,7 @@
+w="b c"
+ERROR: In a call to the SCANQ function or routine, a quotation mark was found within the string of delimiters, ' "'.
+NOTE: scanq: argument out of domain (result set to missing)
+w= 
+w=  _ERROR_=1 _N_=1
+NOTE: The SAS System stopped processing this step because of errors.
+NOTE: The SAS System stopped processing this step because of errors.

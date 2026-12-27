@@ -5,6 +5,6 @@ a=48600 fn=48600 agree=SAME
 a=0 fn=0 agree=SAME
 a=37800 fn=37800 agree=SAME
 NOTE: Invalid numeric data, 'not a time', at line 7 column 1.
-NOTE: Invalid argument to function INPUT.
+NOTE: Invalid argument to function INPUT at line 14 column 8.
 a=. fn=. agree=SAME
 agree=SAME a=. fn=. _ERROR_=1 _N_=7

@@ -66,6 +66,11 @@ pub const Call = struct {
     /// reads; this field is the AST-level record of the source syntax
     /// (ArrayRef.line precedent).
     qq: u2 = 0,
+    /// Source line and 1-based column of the function NAME token (0 when the
+    /// call is synthesized): SAS's invalid-argument NOTEs print them
+    /// (NOTE-fnargnoteposition).
+    line: usize = 0,
+    col: usize = 0,
 };
 
 /// An ARRAY declared over a special variable list — `array v{*} _numeric_;`
@@ -122,7 +127,9 @@ pub const ArrayAssign = struct { array: ArrayRef, value: *const Expr };
 
 /// `substr(var, pos <, len>) = expr;` — the SUBSTR pseudo-variable: splice `value`
 /// into `target`'s char value at [pos, pos+len), leaving the rest untouched.
-pub const SubstrAssign = struct { target: []const u8, pos: *const Expr, len: ?*const Expr, value: *const Expr };
+/// `line`/`col`: the place of the SUBSTR keyword, which SAS prints in the
+/// pseudo-variable's invalid-argument NOTE (NOTE-fnargnoteposition).
+pub const SubstrAssign = struct { target: []const u8, pos: *const Expr, len: ?*const Expr, value: *const Expr, line: usize = 0, col: usize = 0 };
 
 /// `if c then s; else s;` — a bare subsetting `if c;` is both branches null.
 pub const If = struct {
@@ -268,6 +275,9 @@ pub const File = struct {
     notitles: bool = false,
     /// LRECL= of an external file, from FILE or its FILENAME: PUT wraps there.
     lrecl: ?usize = null,
+    /// LINESIZE=/LS=n: the line length PUT wraps at for this destination,
+    /// for the whole step (BUG-datefnshift; rules at Executor.putLineSize).
+    linesize: ?usize = null,
 };
 
 /// One argument to a hash method: `key: 1` (named) or `"k"` (positional, name null).

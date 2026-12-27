@@ -9,6 +9,13 @@ Variables      2
 #  Variable  Type  Len  Format  Informat  Label
 1  g         Char    8
 2  lvl       Char    2
+
+   Sort Information
+
+Sortedby       g
+Validated      YES
+Character Set  ASCII
+Sort Option    NODUPKEY
                           The CONTENTS Procedure
 
 Data Set Name  lohi
@@ -21,6 +28,13 @@ Variables      3
 1  g         Char    8
 3  hi        Char    2
 2  lo        Char    2
+
+   Sort Information
+
+Sortedby       g
+Validated      YES
+Character Set  ASCII
+Sort Option    NODUPKEY
                           The CONTENTS Procedure
 
 Data Set Name  ncase
@@ -32,6 +46,13 @@ Variables      2
 #  Variable  Type  Len  Format  Informat  Label
 1  g         Char    8
 2  nlvl      Num     8
+
+   Sort Information
+
+Sortedby       g
+Validated      YES
+Character Set  ASCII
+Sort Option    NODUPKEY
                           The CONTENTS Procedure
 
 Data Set Name  plaincol
@@ -54,6 +75,13 @@ Variables      2
 #  Variable  Type  Len  Format  Informat  Label
 1  g         Char    8
 2  zc        Char    9
+
+   Sort Information
+
+Sortedby       g
+Validated      YES
+Character Set  ASCII
+Sort Option    NODUPKEY
                           The CONTENTS Procedure
 
 Data Set Name  remr
@@ -66,6 +94,12 @@ Variables      3
 1  g         Char    8
 3  lvl       Char    2
 2  x         Num     8
+
+  Sort Information
+
+Sortedby       g
+Validated      YES
+Character Set  ASCII
                           The CONTENTS Procedure
 
 Data Set Name  empty
@@ -77,6 +111,13 @@ Variables      2
 #  Variable  Type  Len  Format  Informat  Label
 1  g         Char    8
 2  lvl       Char    2
+
+   Sort Information
+
+Sortedby       g
+Validated      YES
+Character Set  ASCII
+Sort Option    NODUPKEY
 g  lvl  w
 ---------
 A  9    2

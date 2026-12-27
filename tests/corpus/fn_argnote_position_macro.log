@@ -1,0 +1,5 @@
+NOTE: Invalid argument to function INPUT.
+NOTE: Invalid argument to function MORT.
+NOTE: Argument 2 to function KSUBSTR is invalid.
+NOTE: Invalid second argument to function SUBSTR.
+a=. c=  h=  _ERROR_=1 _N_=1

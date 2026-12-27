@@ -7,7 +7,6 @@ kf=a_b
 rp=abc
 rs=abc
 rd=ab
-ERROR: compress() modifier 'z' is not supported yet
+WARNING: In a call to the COMPRESS function or routine, the modifier "Z" not valid.
 bad= 
 badtype=C
-NOTE: The SAS System stopped processing this step because of errors.

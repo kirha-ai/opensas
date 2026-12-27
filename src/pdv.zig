@@ -158,8 +158,15 @@ pub const Var = struct {
     len: usize = 0, // declared (allocated) char length; 0 = none (VLENGTH — BUG-vlength)
     numlen: usize = 0, // declared numeric byte-length 3..7 (LENGTH/ATTRIB); 0/8 = full f64 (GH#46)
     // The data-set length a computed first assignment gives a char variable
-    // (exec exprDescLen, GH#68): reported by VLENGTH, never used to truncate.
+    // (exec exprDescLen, GH#68): reported by VLENGTH and read back padded to it.
+    // GAP-pdvpadmore: later stores truncate at it too, as in SAS (`a =
+    // substr(w,1,2); a = 'abcdefghijklmnopqrstuvwxyz';` with w $10 keeps 10 bytes).
     desc_len: usize = 0,
+    // GAP-pdvpadmore: the variable's first textual assignment is a computed
+    // expression, so its length is that expression's (known or not) and a LATER
+    // literal never sets it (`a = cats(w,'x'); a = '';` stays $200 in SAS; the
+    // literal used to stamp $1 and truncate every value to one byte).
+    computed_first: bool = false,
     // Declared by the compile-time pass with a STATICALLY-GUESSED type
     // (BUG-pdvcompilevars); the first runtime write corrects the type and
     // clears this, so executed paths keep exact runtime typing.
@@ -327,6 +334,12 @@ pub const Pdv = struct {
             vr.value = .{ .str = v.str[0..vr.len] };
             return;
         }
+        // GAP-pdvpadmore: the compiler-inferred length of a computed first
+        // assignment truncates like a declared one.
+        if (vr.type == .char and vr.len == 0 and vr.desc_len > 0 and v == .str and v.str.len > vr.desc_len) {
+            vr.value = .{ .str = v.str[0..vr.desc_len] };
+            return;
+        }
         if (vr.type == .num and v == .str) {
             // SAS implicit char→numeric conversion: it converts and CONTINUES,
             // but it is never silent (Language Reference: Concepts "Automatic Numeric-Character
@@ -411,7 +424,7 @@ pub const Pdv = struct {
     pub fn stampLiteralLen(self: *Pdv, name: []const u8, lit: []const u8) void {
         const i = self.indexOf(name) orelse return; // caller stored first: the var exists
         const vr = &self.vars.items[i];
-        if (vr.type != .char or vr.len != 0) return;
+        if (vr.type != .char or vr.len != 0 or vr.computed_first) return;
         // A var CREATED by a FORMAT/INFORMAT statement takes the spec's WIDTH as
         // its length (Language Reference: Concepts p.72 — BUG-informatwidth); that width
         // source outranks the literal and must not be stamped over. It rides the

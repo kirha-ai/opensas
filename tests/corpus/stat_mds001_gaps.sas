@@ -5,8 +5,8 @@
  * the default LEVEL=ORDINAL, LEVEL=RATIO, COEF=DIAGONAL, DIMENSION=3,
  * SHAPE=SQUARE, FIT=2, a WEIGHT statement, a missing dissimilarity, unequal
  * triangles, two matrices in one group, OUT=, the MATRIX statement and PLOTS=
- * requests. The same step under ODS GRAPHICS also warns that its default plots
- * are missing (D-035, STAT-MDS-008) and then hits the same configuration gap.
+ * requests. The same step under ODS GRAPHICS hits the same configuration gap
+ * and, as a step that failed, reports no missing default plots (D-035).
  * Published SASHELP.MILEAGES data.
  */
 options nosyntaxcheck;

@@ -301,7 +301,7 @@ pub fn parse(cx: proc.ProcCtx, t_in: []const lex.Token) diag.Error!Spec {
         if (plot_globals.max) |max| {
             for (predictions.items) |x| if (ds.indexOf(x.text) == null) return cx.diags.fail(error.ParseError, x.line, "Variable {s} not found.", .{try std.ascii.allocUpperString(cx.arena, x.text)});
             plot_limit = .{ .max = max, .heat = plot_globals.heat, .only = plot_globals.only, .named = named_plot != null, .line = named_plot orelse 0 };
-        } else if (!plot_globals.only and named_plot == null) try proc.missingDefaultGraph(cx.diags, 0, "PROC REG: default ODS graphics are not implemented; use ODS GRAPHICS OFF or PLOTS=NONE", .{});
+        } else if (!plot_globals.only and named_plot == null) try proc.missingDefaultGraph(cx, 0, "PROC REG: default ODS graphics are not implemented; use ODS GRAPHICS OFF or PLOTS=NONE", .{});
     }
     if (named_plot) |l| if (!graphics_off and plot_limit == null) {
         // MAXPOINTS= with a request and NOPRINT.
