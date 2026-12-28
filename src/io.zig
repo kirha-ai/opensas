@@ -86,6 +86,15 @@ pub var global_nobyline: bool = false;
 /// p.533; proc.zig BUG-sortseq). ASCII (byte order) is the default.
 pub var global_sortseq_linguistic: bool = false;
 
+/// `options dlcreatedir;` / `options nodlcreatedir;` (default, BUG-libnamedircreate
+/// GH#118). Whether a LIBNAME statement whose target directory does not exist
+/// may create the missing directory LEVELS. main.zig's per-statement
+/// `syncInvalidRef` reads this at the moment each LIBNAME statement executes —
+/// it must be set by an OPTIONS statement earlier in the SAME execution order,
+/// matching real SAS (the option is read when the libref is assigned, not
+/// retroactively).
+pub var global_dlcreatedir: bool = false;
+
 /// Restore every OPTIONS-set global above to its SAS default. `main.interpret`
 /// calls it at the start of each program: one process can run several
 /// programs (the wasm page, a test or driver calling interpret repeatedly),
@@ -102,6 +111,7 @@ pub fn resetOptions() void {
     global_dkrocond = .warn;
     global_nobyline = false;
     global_sortseq_linguistic = false;
+    global_dlcreatedir = false;
 }
 
 /// An OBS=/FIRSTOBS= value at toks[j]: an integer, optionally with a K/M/G

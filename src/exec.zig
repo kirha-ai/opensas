@@ -176,6 +176,13 @@ pub const Library = struct {
     /// Wired from main.zig; empty for pure in-memory runs so unit-test puts are
     /// never blocked. Output access to a member on one of these fails loud (GH#15).
     readonly_refs: []const []const u8 = &.{},
+    /// Librefs whose LIBNAME target directory did NOT exist on disk as of the
+    /// most recently executed LIBNAME statement for that name, and DLCREATEDIR
+    /// was not in effect (BUG-libnamedircreate GH#118b). Wired from main.zig's
+    /// per-statement `syncInvalidRef` — empty for pure in-memory runs, same as
+    /// `readonly_refs`. Output access to a member on one of these fails loud,
+    /// matching real SAS treating it like an unassigned libref.
+    invalid_refs: []const []const u8 = &.{},
     /// The run's reporter, so `put` can emit the SAS read-only ERROR. Set by main.
     diags: ?*diag.Diagnostics = null,
     /// Encryption requested by a DATA-step output, keyed by the canonical
@@ -319,6 +326,14 @@ pub const Library = struct {
         return false;
     }
 
+    /// True if `name` is a two-level `libref.member` whose libref's LIBNAME
+    /// target directory is missing (BUG-libnamedircreate GH#118b).
+    pub fn invalidOut(self: *const Library, name: []const u8) bool {
+        const dot = std.mem.indexOfScalar(u8, name, '.') orelse return false;
+        for (self.invalid_refs) |r| if (std.ascii.eqlIgnoreCase(r, name[0..dot])) return true;
+        return false;
+    }
+
     /// Report the SAS "read-only library" ERROR for `name` and hand back the abort
     /// error. Public so main.zig can guard PROC SORT's in-place path (which mutates
     /// the source directly, never through `put`) with the identical message.
@@ -327,6 +342,20 @@ pub const Library = struct {
         if (self.diags) |d| {
             const up = try std.ascii.allocUpperString(self.arena, name);
             try d.report(.err, 0, "You cannot open {s} for output access. Library {s} is a read-only library.", .{ up, up[0..dot] });
+        }
+        return error.ExecError;
+    }
+
+    /// BUG-libnamedircreate (GH#118b): the write-side twin of `failReadonly`.
+    /// Real SAS: a LIBNAME whose directory did not exist (no DLCREATEDIR) never
+    /// actually assigns the libref, so output access to it behaves exactly like
+    /// referencing a libref that was never assigned — same wording SAS gives
+    /// for that case.
+    pub fn failInvalid(self: *Library, name: []const u8) Error {
+        const dot = std.mem.indexOfScalar(u8, name, '.') orelse name.len;
+        if (self.diags) |d| {
+            const up = try std.ascii.allocUpperString(self.arena, name[0..dot]);
+            try d.report(.err, 0, "Libref {s} is not assigned.", .{up});
         }
         return error.ExecError;
     }
@@ -363,6 +392,7 @@ pub const Library = struct {
     /// INPUTS (legal read access) via `putInput`, which skips the guard.
     pub fn put(self: *Library, name: []const u8, ds: *Dataset) Error!void {
         if (self.readonlyOut(name)) return self.failReadonly(name);
+        if (self.invalidOut(name)) return self.failInvalid(name); // BUG-libnamedircreate GH#118b
         try self.putInput(name, ds);
         // BUG-syslastrefresh: a member was just CREATED or REPLACED — refresh
         // &SYSLAST/&SYSNOBS. This is the one place to do it: every producer
