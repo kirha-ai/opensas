@@ -238,9 +238,12 @@ pub const Library = struct {
 
     /// Dictionary queries have no key option. Exclude protected members just
     /// as we would if those files had never been opened during this run.
-    pub fn dictionaryView(self: *const Library, arena: std.mem.Allocator, comptime kind: enum { tables, columns }) !*Dataset {
-        const build = if (kind == .tables) io.buildVtable else io.buildVcolumn;
-        if (self.loaded_encrypted.count() == 0) return build(arena, self.names.items, self.sets.items);
+    pub fn dictionaryView(self: *const Library, arena: std.mem.Allocator, comptime kind: enum { tables, columns, members }) !*Dataset {
+        if (self.loaded_encrypted.count() == 0) return switch (kind) {
+            .tables => io.buildVtable(arena, self.names.items, self.sets.items),
+            .columns => io.buildVcolumn(arena, self.names.items, self.sets.items),
+            .members => io.buildVmember(arena, self.names.items, self.sets.items, self.catalogs.items),
+        };
         var names: std.ArrayList([]const u8) = .empty;
         var sets: std.ArrayList(*Dataset) = .empty;
         for (self.names.items, self.sets.items) |name, ds| {
@@ -248,7 +251,11 @@ pub const Library = struct {
             try names.append(arena, name);
             try sets.append(arena, ds);
         }
-        return build(arena, names.items, sets.items);
+        return switch (kind) {
+            .tables => io.buildVtable(arena, names.items, sets.items),
+            .columns => io.buildVcolumn(arena, names.items, sets.items),
+            .members => io.buildVmember(arena, names.items, sets.items, self.catalogs.items),
+        };
     }
 
     pub fn keyTag(cred: *const @import("sas7bdat.zig").Credential) [32]u8 {
