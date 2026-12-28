@@ -347,15 +347,19 @@ pub const Library = struct {
     }
 
     /// BUG-libnamedircreate (GH#118b): the write-side twin of `failReadonly`.
-    /// Real SAS: a LIBNAME whose directory did not exist (no DLCREATEDIR) never
-    /// actually assigns the libref, so output access to it behaves exactly like
-    /// referencing a libref that was never assigned — same wording SAS gives
-    /// for that case.
+    /// Measured on SAS 9.4M9 (ODA): `options nodlcreatedir; libname x
+    /// "<missing>/sub"; data x.t; v=1; run;` gives `NOTE: Library X does not
+    /// exist.` at the LIBNAME (syserr=0, main.zig's syncInvalidRef) and then
+    /// `ERROR: Library X does not exist.` — same wording, now ERROR — at the
+    /// write, &syserr=1012. Deliberately NOT the pre-existing "Libref X is not
+    /// assigned." (sql.zig) — that message is for a libref the program never
+    /// assigned at all; here the LIBNAME statement DID execute, the path is
+    /// just wrong, and real SAS's own message says so.
     pub fn failInvalid(self: *Library, name: []const u8) Error {
         const dot = std.mem.indexOfScalar(u8, name, '.') orelse name.len;
         if (self.diags) |d| {
             const up = try std.ascii.allocUpperString(self.arena, name[0..dot]);
-            try d.report(.err, 0, "Libref {s} is not assigned.", .{up});
+            try d.report(.err, 0, "Library {s} does not exist.", .{up});
         }
         return error.ExecError;
     }

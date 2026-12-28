@@ -998,9 +998,10 @@ fn rebindLibref(ctx: *StepCtx, lr: Libref) !void {
 /// (writeMemberWithIntent, below) — a typo'd libref path was silently accepted
 /// and the directory conjured into existence, rc 0. Real SAS 9.4M9, WITHOUT
 /// `options dlcreatedir;`: `NOTE: Library X does not exist.` at the LIBNAME
-/// statement itself, then a later write against that libref errors ("Libref X
-/// is not assigned", &syserr=1012) — the directory is never created. WITH the
-/// option: SAS creates the missing LEVELS right there and notes it was created.
+/// statement itself, then a later write against that libref ERRORS with the
+/// SAME wording ("Library X does not exist.", &syserr=1012, exec.zig's
+/// failInvalid) — the directory is never created. WITH the option: SAS
+/// creates the missing LEVELS right there and notes it was created.
 ///
 /// Checked once PER EXECUTED libname statement (called from `rebindLibref`,
 /// which already fires for every one, first declaration included — the setup
@@ -9280,11 +9281,13 @@ test "BUG-libnamedircreate (GH#118b, the serious half): a directory LIBNAME whos
     const a = arena.allocator();
     const io_ = std.testing.io;
 
-    // WITHOUT dlcreatedir (the default): real SAS 9.4M9 — `NOTE: Library X does
-    // not exist.` at the LIBNAME, then the write errors ("Libref X is not
-    // assigned.", &syserr=1012). The directory must NEVER be auto-vivified —
-    // that was the actual bug: a typo'd libref path ran clean at rc 0 and the
-    // path silently appeared on disk.
+    // WITHOUT dlcreatedir (the default): real SAS 9.4M9 (measured on ODA) —
+    // `NOTE: Library X does not exist.` at the LIBNAME, then the write ERRORS
+    // with the SAME wording, now ERROR (&syserr=1012) — never the pre-existing
+    // "Libref X is not assigned." (sql.zig), which is for a libref the program
+    // never assigned at all; here the LIBNAME DID execute. The directory must
+    // NEVER be auto-vivified — that was the actual bug: a typo'd libref path
+    // ran clean at rc 0 and the path silently appeared on disk.
     {
         var dir = std.testing.tmpDir(.{});
         defer dir.cleanup();
@@ -9294,10 +9297,11 @@ test "BUG-libnamedircreate (GH#118b, the serious half): a directory LIBNAME whos
         var d = sas.diag.Diagnostics.init(a);
         const src = try std.fmt.allocPrint(a, "libname x \"{s}\"; data x.t; v=1; run; %put SYSERR=&syserr;", .{target});
         try interpret(a, &out, &d, src, io_);
-        try std.testing.expect(diagHas(&d, "Library X does not exist."));
-        try std.testing.expect(diagHas(&d, "Libref X is not assigned."));
+        const log = try d.render();
+        try std.testing.expect(std.mem.indexOf(u8, log, "NOTE: Library X does not exist.") != null);
+        try std.testing.expect(std.mem.indexOf(u8, log, "ERROR: Library X does not exist.") != null);
         try std.testing.expectEqual(@as(u8, 1), processExitCode(&d)); // user error, not an opensas gap
-        try std.testing.expect(std.mem.indexOf(u8, try d.render(), "SYSERR=1012") != null); // %PUT logs, never to `out`
+        try std.testing.expect(std.mem.indexOf(u8, log, "SYSERR=1012") != null); // %PUT logs, never to `out`
         try std.testing.expectError(error.FileNotFound, dir.dir.access(io_, "sub", .{}));
     }
 
