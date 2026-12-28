@@ -381,6 +381,7 @@ they don't block 100% of the *feasible* set.
 - [~] JSONPP   (N/A: file-I/O (input/output files/filerefs), not in-memory)
 - [x] JULDATE
 - [x] JULDATE7
+- [x] KCVT   (UTF-8 <-> Latin-1/ISO-8859-1 + identity; other pairs are a named gap — GAP-kcvt)
 - [x] KURTOSIS
 - [x] LAG
 - [x] LARGEST

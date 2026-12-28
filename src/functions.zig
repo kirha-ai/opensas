@@ -560,6 +560,34 @@ pub fn dispatch(ev: *eval.Evaluator, name: []const u8, args: []const Value) eval
         if (args.len != 1) return badArity(ev, name, "1", args.len);
         return .{ .num = if (sio.fileExistsRaw(try toStr(ev, args[0]))) 1 else 0 };
     }
+    if (eqi(name, "kcvt")) {
+        // KCVT(text, intype, outtype <, options>) (GAP-kcvt, GH#120): see
+        // kcvtEncoding's comment for which pairs opensas actually transcodes
+        // (UTF-8 <-> Latin-1). Identity — intype and outtype naming the SAME
+        // encoding, including a spelling neither side recognizes — is always
+        // a true no-op: no bytes move, so there is nothing to get wrong.
+        // Every other pair is a real SAS feature opensas does not implement:
+        // a named gap, never a silent pass-through (that would hand back
+        // mojibake dressed up as success — the one shortcut this ticket
+        // explicitly rules out).
+        if (args.len < 3) return badArity(ev, name, "3 or more", args.len);
+        const text = try toStr(ev, args[0]);
+        const from_raw = std.mem.trim(u8, try toStr(ev, args[1]), " ");
+        const to_raw = std.mem.trim(u8, try toStr(ev, args[2]), " ");
+        const from_enc = kcvtEncoding(from_raw);
+        const to_enc = kcvtEncoding(to_raw);
+        if (from_enc != null and from_enc == to_enc) return .{ .str = text };
+        if (from_enc == null and to_enc == null and eqi(from_raw, to_raw)) return .{ .str = text };
+        if (from_enc == null or to_enc == null) {
+            diag.markGap();
+            ev.diags.report(.err, 0, "KCVT(): conversion from {s} to {s} is not supported (UTF-8 and LATIN1/ISO-8859-1 only)", .{ from_raw, to_raw }) catch {};
+            return .{ .str = "" }; // BUG-scanmissingtype: KCVT is CHARACTER too
+        }
+        return .{ .str = switch (from_enc.?) {
+            .utf8 => try kcvtUtf8ToLatin1(ev.arena, text),
+            .latin1 => try kcvtLatin1ToUtf8(ev.arena, text),
+        } };
+    }
     if (eqi(name, "pathname")) {
         // PATHNAME(ref[, type]) — SAS 9.4 (BUG-pathnamefileref):
         //   - no type (or any type but F/L): a LIBREF first, then a FILEREF —
@@ -2889,6 +2917,70 @@ pub fn htmlDecode(ev: *eval.Evaluator, s: []const u8) ![]const u8 {
             try out.append(ev.arena, s[i]);
             i += 1;
         }
+    }
+    return out.items;
+}
+
+/// The two encodings KCVT actually transcodes (GAP-kcvt, GH#120). opensas has
+/// no session-encoding concept — macro.zig's &SYSCHARWIDTH comment notes it's
+/// unimplemented, and LIBNAME's INENCODING=/OUTENCODING= are a named gap for
+/// the same reason (main.zig isDocLibnameGapOpt) — the engine runs UTF-8
+/// end-to-end. KCVT agrees with that: UTF-8 and Latin-1 (ISO-8859-1) are the
+/// one pair with real demand (the reporter's accented Portuguese names) and a
+/// closed, well-defined byte mapping; nothing else is attempted.
+const KcvtEnc = enum { utf8, latin1 };
+
+fn kcvtEncoding(raw: []const u8) ?KcvtEnc {
+    if (eqi(raw, "utf-8") or eqi(raw, "utf8")) return .utf8;
+    if (eqi(raw, "latin1") or eqi(raw, "iso-8859-1") or eqi(raw, "iso8859-1")) return .latin1;
+    return null;
+}
+
+/// UTF-8 -> Latin-1: Latin-1's repertoire IS Unicode's first 256 codepoints
+/// by definition, so a decoded codepoint <= 0xFF becomes that one byte;
+/// anything higher has no Latin-1 representation and becomes the SAS
+/// substitution byte 0x1A — oracle-verified (real SAS 9.4M9, sasrun): a
+/// codepoint outside Latin-1 (CJK U+65E5 tried) converts to 0x1A with NO
+/// ERROR/NOTE, never the untranscoded multi-byte sequence. A malformed or
+/// truncated UTF-8 lead byte is passed through as its own raw byte (already
+/// <= 0xFF, so no substitution is needed) and resynced by one byte — garbage
+/// input degrades instead of trapping.
+fn kcvtUtf8ToLatin1(a: std.mem.Allocator, s: []const u8) ![]const u8 {
+    var out: std.ArrayList(u8) = .empty;
+    var i: usize = 0;
+    while (i < s.len) {
+        const b0 = s[i];
+        const seqlen = std.unicode.utf8ByteSequenceLength(b0) catch {
+            try out.append(a, b0);
+            i += 1;
+            continue;
+        };
+        if (i + seqlen > s.len) {
+            try out.append(a, b0);
+            i += 1;
+            continue;
+        }
+        const cp = std.unicode.utf8Decode(s[i .. i + seqlen]) catch {
+            try out.append(a, b0);
+            i += 1;
+            continue;
+        };
+        try out.append(a, if (cp <= 0xFF) @intCast(cp) else 0x1A);
+        i += seqlen;
+    }
+    return out.items;
+}
+
+/// Latin-1 -> UTF-8: every Latin-1 byte IS a Unicode codepoint 0-255 by
+/// definition (oracle-verified: byte 0xE3 -> UTF-8 C3 A3, i.e. U+00E3), so
+/// this direction never fails — utf8Encode always succeeds for a codepoint
+/// this small.
+fn kcvtLatin1ToUtf8(a: std.mem.Allocator, s: []const u8) ![]const u8 {
+    var out: std.ArrayList(u8) = .empty;
+    var buf: [4]u8 = undefined;
+    for (s) |b| {
+        const n = std.unicode.utf8Encode(@as(u21, b), &buf) catch unreachable; // b <= 255, always representable
+        try out.appendSlice(a, buf[0..n]);
     }
     return out.items;
 }
@@ -8365,6 +8457,55 @@ test "GAP-fileexist (GH#119): FILEEXIST probes the OS path directly, never a fil
     try t.expectEqual(@as(f64, 1), (try dispatch(&e, "fileexist", &.{strV(dir)})).num);
     try t.expectEqual(@as(f64, 0), (try dispatch(&e, "fileexist", &.{strV("")})).num);
     try t.expectError(error.ExecError, dispatch(&e, "fileexist", &.{}));
+}
+
+test "GAP-kcvt (GH#120): KCVT transcodes UTF-8 <-> Latin-1 for real, never a same-bytes shortcut" {
+    var h = harness();
+    defer h.deinit();
+    h.prime();
+    var e = h.ev();
+
+    // Plain ASCII is byte-identical in both encodings — a TRUE pass-through,
+    // not a shortcut (real SAS 9.4M9 oracle: 'Joao' round-trips unchanged).
+    try t.expectEqualStrings("Joao", (try dispatch(&e, "kcvt", &.{ strV("Joao"), strV("utf-8"), strV("latin1") })).str);
+    // Identity — same encoding, any recognized spelling, or an unrecognized
+    // one neither side understands — is always a true no-op.
+    try t.expectEqualStrings("Joao", (try dispatch(&e, "kcvt", &.{ strV("Joao"), strV("UTF8"), strV("utf-8") })).str);
+    try t.expectEqualStrings("abc", (try dispatch(&e, "kcvt", &.{ strV("abc"), strV("wlatin1"), strV("WLATIN1") })).str);
+
+    // UTF-8 -> Latin-1: 'J' + U+00E3 (ã, UTF-8 bytes C3 A3) + 'o' really
+    // transcodes to the single Latin-1 byte E3 — collapsing two bytes into
+    // one, not leaving the UTF-8 sequence untouched (the forbidden shortcut:
+    // source != target must never come back byte-identical). Oracle-verified.
+    const utf8_joao = "J" ++ "\xC3\xA3" ++ "o"; // João, UTF-8
+    const latin1_joao = "J" ++ "\xE3" ++ "o"; // same text, Latin-1
+    const got1 = try dispatch(&e, "kcvt", &.{ strV(utf8_joao), strV("utf-8"), strV("latin1") });
+    try t.expectEqualStrings(latin1_joao, got1.str);
+    try t.expect(!std.mem.eql(u8, got1.str, utf8_joao)); // really converted, not passed through
+
+    // Latin-1 -> UTF-8: the reverse recovers the original UTF-8 bytes.
+    const got2 = try dispatch(&e, "kcvt", &.{ strV(latin1_joao), strV("latin1"), strV("utf-8") });
+    try t.expectEqualStrings(utf8_joao, got2.str);
+
+    // A codepoint with no Latin-1 representation at all (CJK U+65E5, UTF-8
+    // E6 97 A5) becomes the SAS substitution byte 0x1A — oracle-verified:
+    // real SAS 9.4M9 does exactly this, no ERROR/NOTE, never the untranscoded
+    // multi-byte sequence.
+    const got3 = try dispatch(&e, "kcvt", &.{ strV("\xE6\x97\xA5"), strV("utf-8"), strV("latin1") });
+    try t.expectEqualStrings("\x1A", got3.str);
+
+    // Any pair opensas does not implement fails LOUD — markGap + a message
+    // naming both sides — never a silent pass-through.
+    diag.resetGap();
+    const before = h.diags.count();
+    const bad = try dispatch(&e, "kcvt", &.{ strV("abc"), strV("utf-8"), strV("ebcdic037") });
+    try t.expect(bad == .str); // BUG-scanmissingtype class: character function, never a numeric missing
+    try t.expectEqualStrings("", bad.str);
+    try t.expect(diag.gapHit());
+    try t.expect(h.diags.count() > before);
+    try t.expect(std.mem.indexOf(u8, h.diags.list.items[h.diags.count() - 1].message, "KCVT(): conversion from utf-8 to ebcdic037 is not supported") != null);
+
+    try t.expectError(error.ExecError, dispatch(&e, "kcvt", &.{ strV("x"), strV("utf-8") }));
 }
 
 test "BUG-sclbind: SCL OPEN->FETCH->GETVARN returns a REAL value through dispatch" {

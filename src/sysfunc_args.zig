@@ -91,6 +91,7 @@ const signatures = [_]Sig{
     .{ .name = "kreverse", .args = "C", .ret = 'C' },  .{ .name = "kcompress", .args = "C", .ret = 'C' },
     .{ .name = "ktranslate", .args = "C", .ret = 'C' }, .{ .name = "klength", .args = "C" },
     .{ .name = "kcount", .args = "C" },                .{ .name = "kverify", .args = "C" },
+    .{ .name = "kcvt", .args = "C", .ret = 'C' },
     .{ .name = "kcompare", .args = "C" },
     // Perl regular expressions
     .{ .name = "prxmatch", .args = "C" },              .{ .name = "prxparse", .args = "C" },
