@@ -1,2 +1,3 @@
-NOTE(L8): X statement not executed: opensas does not run OS commands, so anything the command would have created does not exist
+NOTE: Library MYLIB does not exist.
+NOTE(L11): X statement not executed: opensas does not run OS commands, so anything the command would have created does not exist
 step still runs
