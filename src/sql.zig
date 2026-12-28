@@ -8433,8 +8433,10 @@ test "unimplemented dictionary tables fail loud NAMING the table (GAP-sqladvance
     var diags = diag.Diagnostics.init(a);
     var lib = Library.init(a);
     g_test_last_unsup = "";
-    try runSql(a, &lib, &diags, "proc sql; select * from dictionary.members; quit;");
-    try t.expect(std.mem.indexOf(u8, g_test_last_unsup, "dictionary.members") != null);
+    // dictionary.members is now implemented (GAP-dictmembers); dictionary.indexes
+    // stays a genuine gap (opensas has no index-creation support) for this check.
+    try runSql(a, &lib, &diags, "proc sql; select * from dictionary.indexes; quit;");
+    try t.expect(std.mem.indexOf(u8, g_test_last_unsup, "dictionary.indexes") != null);
     try t.expect(std.mem.indexOf(u8, g_test_last_unsup, "not supported") != null);
     try t.expect(std.mem.indexOf(u8, g_test_last_unsup, "not found") == null); // never the misleading wording
     g_test_last_unsup = "";
