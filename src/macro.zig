@@ -2666,6 +2666,16 @@ fn handleInclude(st: *State, src: []const u8, from: usize, out: *std.ArrayList(u
     while (k < src.len and src[k] != ';') k += 1;
     if (k < src.len) k += 1; // consume the terminating `;`
 
+    // GAP-includemacrovar (GH#117): the PATH is %statement text just like a
+    // %let value or %put text — resolveText (the same helper those use) runs
+    // &vars/%funcs in it before the file is ever opened, quoted or bare alike.
+    // Previously only the file's own CONTENTS got a macro pass (the process()
+    // call below); the path text that names the file never did, so
+    // `%include "&DIR./inc.sas"` looked for a file literally named "&DIR./inc.sas".
+    // Verified against real SAS 9.4M9: that resolves, the file is included, and
+    // &syserr=0.
+    path = std.mem.trim(u8, try resolveText(st, path), " \t\r\n");
+
     if (bare) {
         if (st.fileref_fn) |resolve| path = resolve(path) orelse path;
     }
@@ -6245,6 +6255,33 @@ test "NOTE-macroloudlabels: missing %include is a loud ERROR, not a NOTE" {
     try std.testing.expectEqualStrings("AFTER", out);
     try std.testing.expectEqualStrings("ERROR: %include: cannot open file \"/no/such/file_opensas_xyz.sas\"\n", try d.render());
     try std.testing.expect(d.hasErrors());
+}
+
+test "GAP-includemacrovar: a macro var in a quoted (and bare) %include path resolves before the file is opened" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    // Neither path below exists, so %include still fails — the point is WHICH
+    // path the ERROR names: the fully-resolved one, not the literal "&DIR./…"
+    // (GH#117 — real SAS 9.4M9 resolves &vars in the path before opening the
+    // file: %include "&DIR./inc.sas"; opens it, &syserr=0).
+    // No space after the %let's ';' — open-code text between statements
+    // (including blanks) passes straight through to the generated program,
+    // so a stray space there would just be literal program text, not a sign
+    // of anything macro-related; keeping the source tight isolates the
+    // %include path-resolution behavior this test is pinning.
+    var d = diag.Diagnostics.init(a);
+    const out = try expand(a, "%let DIR=/no/such/opensas_xyz;%include \"&DIR./missing.sas\";AFTER", &d);
+    try std.testing.expectEqualStrings("AFTER", out);
+    try std.testing.expectEqualStrings("ERROR: %include: cannot open file \"/no/such/opensas_xyz/missing.sas\"\n", try d.render());
+
+    // Bare (unquoted) path resolves the same way: both branches now share the
+    // one resolveText() call, so a macro var naming a bare token/fileref also
+    // expands — the fix makes the two consistent, not just the quoted one.
+    var d2 = diag.Diagnostics.init(a);
+    const out2 = try expand(a, "%let BASE=opensas_xyz_bare;%include &BASE;AFTER", &d2);
+    try std.testing.expectEqualStrings("AFTER", out2);
+    try std.testing.expectEqualStrings("ERROR: %include: cannot open file \"opensas_xyz_bare\"\n", try d2.render());
 }
 
 test "NOTE-macroloudlabels: /parmbuff populates &SYSPBUFF with the raw arg list" {
