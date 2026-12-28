@@ -22,6 +22,7 @@ const diag = @import("diag.zig");
 const format = @import("format.zig");
 const prx = @import("prx.zig");
 const dsfns = @import("dsfns.zig");
+const sio = @import("io.zig");
 const Value = @import("value.zig").Value;
 
 /// Pure one-f64-in/one-f64-out numeric functions: arity 1, missing propagates,
@@ -547,6 +548,17 @@ pub fn dispatch(ev: *eval.Evaluator, name: []const u8, args: []const Value) eval
             if (ty.len != 0 and !eqi(ty, "data")) return .{ .num = 0 };
         }
         return .{ .num = dsfns.exist(try toStr(ev, args[0])) };
+    }
+    if (eqi(name, "fileexist")) {
+        // FILEEXIST(file-specification) (GAP-fileexist, GH#119): a physical
+        // OS pathname, NOT a fileref (that is FEXIST, still unsupported) — a
+        // directory counts too, and an empty path is just 0, never an error
+        // (verified against real SAS 9.4M9 via the sasrun oracle — the two
+        // doc pages disagree on the directory case, so the docs alone did
+        // not settle it). D-008: the portable std.fs probe (io.fileExistsRaw),
+        // never raw posix.
+        if (args.len != 1) return badArity(ev, name, "1", args.len);
+        return .{ .num = if (sio.fileExistsRaw(try toStr(ev, args[0]))) 1 else 0 };
     }
     if (eqi(name, "pathname")) {
         // PATHNAME(ref[, type]) — SAS 9.4 (BUG-pathnamefileref):
@@ -8326,6 +8338,33 @@ test "PATHNAME: libref, then fileref; F/L restrict; blank for an unknown ref (GA
     // WORK is never blank — real SAS always has a WORK temp dir; study macros
     // probe PATHNAME(WORK) as a health check (QA-pathnamework).
     try t.expectEqualStrings("/tmp", (try dispatch(&e, "pathname", &.{strV("WORK")})).str);
+}
+
+test "GAP-fileexist (GH#119): FILEEXIST probes the OS path directly, never a fileref" {
+    var h = harness();
+    defer h.deinit();
+    h.prime();
+    var e = h.ev();
+
+    const io_ = std.Io.Threaded.global_single_threaded.io();
+    const file = ".zig-cache/gap_fileexist_probe.sas";
+    const dir = ".zig-cache/gap_fileexist_probe_dir";
+    try t.expect(sio.writeFileRaw(file, "data _null_; run;\n"));
+    defer std.Io.Dir.cwd().deleteFile(io_, file) catch {};
+    try std.Io.Dir.cwd().createDirPath(io_, dir);
+    defer std.Io.Dir.cwd().deleteDir(io_, dir) catch {};
+
+    // exists=1, missing=0, a directory counts too, and an empty path is
+    // simply 0 (never an error) — all four verified directly against real
+    // SAS 9.4M9 (ODA, ../saspy sasrun oracle): FILE=1 DIR=1 MISSING=0 EMPTY=0,
+    // no ERROR/WARNING in the log. The two FILEEXIST doc pages disagree on
+    // whether a directory counts (SCL dictionary says yes, the base Functions
+    // reference is silent) — the oracle run, not the docs, settles it.
+    try t.expectEqual(@as(f64, 1), (try dispatch(&e, "fileexist", &.{strV(file)})).num);
+    try t.expectEqual(@as(f64, 0), (try dispatch(&e, "fileexist", &.{strV(".zig-cache/gap_fileexist_no_such_file.sas")})).num);
+    try t.expectEqual(@as(f64, 1), (try dispatch(&e, "fileexist", &.{strV(dir)})).num);
+    try t.expectEqual(@as(f64, 0), (try dispatch(&e, "fileexist", &.{strV("")})).num);
+    try t.expectError(error.ExecError, dispatch(&e, "fileexist", &.{}));
 }
 
 test "BUG-sclbind: SCL OPEN->FETCH->GETVARN returns a REAL value through dispatch" {

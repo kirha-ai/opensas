@@ -228,7 +228,7 @@ they don't block 100% of the *feasible* set.
 - [x] FETCHOBS
 - [~] FEXIST   (N/A: external file I/O)
 - [~] FGET   (N/A: external file I/O)
-- [~] FILEEXIST   (N/A: OS/engine external)
+- [x] FILEEXIST
 - [~] FILENAME   (N/A: OS/engine external)
 - [~] FILEREF   (N/A: OS/engine external)
 - [x] FINANCE
