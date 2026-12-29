@@ -1022,6 +1022,16 @@ fn syncInvalidRef(ctx: *StepCtx, lr: Libref) !void {
     }
     defer ctx.lib.invalid_refs = ctx.invalid_refs.items;
     if (sas.io.endsWithIgnoreCase(lr.dir, ".xpt") or sas.io.endsWithIgnoreCase(lr.dir, ".sas7bdat")) return;
+    // BUG-libnamexmkdir: an inert `X` statement ran earlier (D-022 — we parse
+    // OS commands but never execute them), so a directory that "should" exist
+    // by now may be one the program asked us to create and we declined. We
+    // cannot tell that apart from a typo, and `dcreate()` is unsupported, so
+    // refusing here would leave a program NO way to make a directory at all.
+    // Stand down for the rest of the run and let the write path create it, as
+    // it did before GH#118 — the X statement's own NOTE already told the user
+    // the command did not run. The check still fires for the common case: a
+    // program with no X statement in it.
+    if (ctx.diags.os_command_declined) return;
     const iov = ctx.io orelse return; // pure in-memory runs: no disk, nothing to check
     if (Io.Dir.cwd().access(iov, lr.dir, .{})) |_| return else |_| {}
     const up = try std.ascii.allocUpperString(ctx.a, lr.name);
@@ -9321,6 +9331,57 @@ test "BUG-libnamedircreate (GH#118b, the serious half): a directory LIBNAME whos
         try std.testing.expect(!diagHas(&d, "does not exist"));
         try std.testing.expect(std.mem.indexOf(u8, try d.render(), "SYSERR=0") != null); // %PUT logs, never to `out`
         try dir.dir.access(io_, "sub", .{}); // the directory now exists
+    }
+}
+
+test "BUG-libnamexmkdir: an inert X statement stands the missing-directory check down, so `x \"mkdir d\"; libname d \"d\";` still writes" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const io_ = std.testing.io;
+
+    // GH#118b made a missing directory refuse every write. Right for a typo —
+    // but it also broke the one pattern that DID work before: `X "mkdir d"` to
+    // stage the directory. D-022 makes X inert, so the directory never
+    // appears, and dcreate() is unsupported, leaving a program no way at all
+    // to create one. Once we have declined an OS command we cannot tell "typo"
+    // from "we refused to make this", so the check stands down for the rest of
+    // the run and the write path creates it, as it did before GH#118.
+    {
+        var dir = std.testing.tmpDir(.{});
+        defer dir.cleanup();
+        const root = try dir.dir.realPathFileAlloc(io_, ".", a);
+        const target = try std.fmt.allocPrint(a, "{s}/sub", .{root});
+        var out: std.ArrayList(u8) = .empty;
+        var d = sas.diag.Diagnostics.init(a);
+        const src = try std.fmt.allocPrint(a, "x \"mkdir sub\"; libname x \"{s}\"; data x.t; v=1; run; %put SYSERR=&syserr;", .{target});
+        try interpret(a, &out, &d, src, io_);
+        const log = try d.render();
+        // The X NOTE still fires: the user is told the command did not run.
+        try std.testing.expect(std.mem.indexOf(u8, log, "X statement not executed") != null);
+        // But the libref is not condemned and the write goes through. Match the
+        // LIBRARY line specifically: the X NOTE itself ends "...does not exist",
+        // so a bare substring check here would always trip.
+        try std.testing.expect(!diagHas(&d, "Library X does not exist."));
+        try std.testing.expectEqual(@as(u8, 0), processExitCode(&d));
+        try std.testing.expect(std.mem.indexOf(u8, log, "SYSERR=0") != null);
+        try dir.dir.access(io_, "sub/t.sas7bdat", .{});
+    }
+
+    // Same program WITHOUT the X statement: the GH#118b check must still bite,
+    // because that is the typo case it exists for.
+    {
+        var dir = std.testing.tmpDir(.{});
+        defer dir.cleanup();
+        const root = try dir.dir.realPathFileAlloc(io_, ".", a);
+        const target = try std.fmt.allocPrint(a, "{s}/sub", .{root});
+        var out: std.ArrayList(u8) = .empty;
+        var d = sas.diag.Diagnostics.init(a);
+        const src = try std.fmt.allocPrint(a, "libname x \"{s}\"; data x.t; v=1; run;", .{target});
+        try interpret(a, &out, &d, src, io_);
+        try std.testing.expect(diagHas(&d, "Library X does not exist."));
+        try std.testing.expectEqual(@as(u8, 1), processExitCode(&d));
+        try std.testing.expectError(error.FileNotFound, dir.dir.access(io_, "sub", .{}));
     }
 }
 

@@ -86,6 +86,15 @@ pub const Diagnostics = struct {
     /// property (CLIN-failloud). Set by main's OPTIONS branch exactly like
     /// suppress_notes; read by main's runExpanded gate (D-024).
     syntax_check: bool = true,
+    /// Set when an inert `X` statement was reported (D-022: opensas parses but
+    /// does not run OS commands). Once that has happened the interpreter can no
+    /// longer tell a mistyped LIBNAME path from a directory the program ASKED
+    /// us to create and we declined to — so the missing-directory check in
+    /// main.syncInvalidRef stands down for the rest of the run
+    /// (BUG-libnamexmkdir). Scoped to the whole program, not the one statement:
+    /// `x "mkdir a"; x "mkdir b"; libname one "a"; libname two "b";` must not
+    /// depend on us parsing shell syntax out of the command string.
+    os_command_declined: bool = false,
     /// How many entries `takePending` has already handed to the log.
     taken: usize = 0,
     /// The running DATA step's PUT-to-log buffer, and how much of it is already

@@ -232,8 +232,13 @@ pub fn isInertGlobalKw(text: []const u8) bool {
 pub fn noteUnexecuted(diags: *diag.Diagnostics, toks: []const Token) error{OutOfMemory}!void {
     if (toks.len == 0 or toks[0].tag != .name) return;
     const kw = toks[0];
-    if (std.ascii.eqlIgnoreCase(kw.text, "x"))
+    if (std.ascii.eqlIgnoreCase(kw.text, "x")) {
+        // BUG-libnamexmkdir: record that we declined an OS command, so the
+        // LIBNAME missing-directory check knows it can no longer distinguish a
+        // typo from a directory this program asked us to create.
+        diags.os_command_declined = true;
         return diags.note(kw.line, "X statement not executed: opensas does not run OS commands, so anything the command would have created does not exist", .{});
+    }
     if (std.ascii.eqlIgnoreCase(kw.text, "dm") and dmRedirectsToFile(toks[1..]))
         return diags.note(kw.line, "DM statement not executed: the FILE/OUT command did not run, so no log or output file was written", .{});
 }
