@@ -86,6 +86,15 @@ pub var global_nobyline: bool = false;
 /// p.533; proc.zig BUG-sortseq). ASCII (byte order) is the default.
 pub var global_sortseq_linguistic: bool = false;
 
+/// `options dlcreatedir;` / `options nodlcreatedir;` (default, BUG-libnamedircreate
+/// GH#118). Whether a LIBNAME statement whose target directory does not exist
+/// may create the missing directory LEVELS. main.zig's per-statement
+/// `syncInvalidRef` reads this at the moment each LIBNAME statement executes —
+/// it must be set by an OPTIONS statement earlier in the SAME execution order,
+/// matching real SAS (the option is read when the libref is assigned, not
+/// retroactively).
+pub var global_dlcreatedir: bool = false;
+
 /// Restore every OPTIONS-set global above to its SAS default. `main.interpret`
 /// calls it at the start of each program: one process can run several
 /// programs (the wasm page, a test or driver calling interpret repeatedly),
@@ -102,6 +111,7 @@ pub fn resetOptions() void {
     global_dkrocond = .warn;
     global_nobyline = false;
     global_sortseq_linguistic = false;
+    global_dlcreatedir = false;
 }
 
 /// An OBS=/FIRSTOBS= value at toks[j]: an integer, optionally with a K/M/G
@@ -2059,6 +2069,135 @@ pub fn buildVtable(a: std.mem.Allocator, names: []const []const u8, datasets: []
         }
     }
     return ds;
+}
+
+/// Build the `dictionary.members` / `sashelp.vmember` dictionary view: one row
+/// per library member, DATA and CATALOG alike — LIBNAME (the libref, WORK when
+/// the name is one-level), MEMNAME (the member), MEMTYPE ("DATA"/"CATALOG").
+/// Char values are upper-cased per SAS's dictionary convention. DATA rows reuse
+/// `buildVtable`'s exact two sources (in-memory + GAP-vtabledisk's bound-libref
+/// disk sweep) so the two views never disagree on which datasets exist; CATALOG
+/// rows come from `catalogs` (today always empty — nothing in opensas creates a
+/// catalog object yet; see dictionary.catalogs' synth comment in sql.zig),
+/// deduped per (libname, memname) since one catalog holds many objects.
+/// ponytail: real DICTIONARY.MEMBERS also carries DBMS_MEMTYPE, ENGINE, INDEX
+/// and PATH (verified against live SAS 9.4M9's `describe table`). None of those
+/// are columns here: opensas keeps no per-libref engine record, has no
+/// index-creation support (PROC DATASETS ... INDEX CREATE is unimplemented),
+/// and WORK has no backing directory to report a PATH for — a column we cannot
+/// source truthfully for every row must not exist at all, or `select engine`
+/// would silently return blank instead of failing loud (GAP-dictmembers).
+/// Selecting any of them errors "column not found", same as any other absent
+/// column, rather than a half-populated row set.
+pub fn buildVmember(a: std.mem.Allocator, names: []const []const u8, datasets: []const *Dataset, catalogs: anytype) std.mem.Allocator.Error!*Dataset {
+    const ds = try a.create(Dataset);
+    ds.* = Dataset.init(a, "vmember");
+    _ = try ds.addColumn("libname", .char);
+    _ = try ds.addColumn("memname", .char);
+    _ = try ds.addColumn("memtype", .char);
+    for (names, datasets) |nm, _| {
+        var libn: []const u8 = "WORK";
+        var memn = nm;
+        if (std.mem.indexOfScalar(u8, nm, '.')) |dot| {
+            libn = nm[0..dot];
+            memn = nm[dot + 1 ..];
+        }
+        try ds.appendRow(&.{
+            .{ .str = try upperDup(a, libn) },
+            .{ .str = try upperDup(a, memn) },
+            .{ .str = "DATA" },
+        });
+    }
+
+    // GAP-vtabledisk's disk-only sweep, mirrored here so DICTIONARY.MEMBERS
+    // sees never-loaded members too (see buildVtable above for the rationale).
+    var seen: std.StringHashMapUnmanaged(void) = .empty;
+    for (ds.rows.items) |r| { // in-memory rows, already upper-cased
+        try seen.put(a, try std.fmt.allocPrint(a, "{s}.{s}", .{ r[0].str, r[1].str }), {});
+    }
+    const rio = rawIo();
+    for (dsfns.boundLibrefs()) |lr| {
+        if (endsWithIgnoreCase(lr.dir, ".sas7bdat") or endsWithIgnoreCase(lr.dir, ".xpt")) continue;
+        var dir = std.Io.Dir.cwd().openDir(rio, lr.dir, .{ .iterate = true }) catch continue;
+        defer dir.close(rio);
+        var it = dir.iterate();
+        while (it.next(rio) catch null) |entry| {
+            if (entry.kind != .file) continue;
+            const stem = for (member_exts) |ext| {
+                if (endsWithIgnoreCase(entry.name, ext)) break entry.name[0 .. entry.name.len - ext.len];
+            } else continue;
+            if (std.mem.indexOfScalar(u8, stem, '.') != null) continue;
+            const key = try upperDup(a, try std.fmt.allocPrint(a, "{s}.{s}", .{ lr.name, stem }));
+            const gop = try seen.getOrPut(a, key);
+            if (gop.found_existing) continue;
+            const dot = std.mem.indexOfScalar(u8, key, '.').?;
+            try ds.appendRow(&.{
+                .{ .str = key[0..dot] },
+                .{ .str = key[dot + 1 ..] },
+                .{ .str = "DATA" },
+            });
+        }
+    }
+
+    var cat_seen: std.StringHashMapUnmanaged(void) = .empty;
+    for (catalogs) |entry| {
+        const key = try upperDup(a, try std.fmt.allocPrint(a, "{s}.{s}", .{ entry.libname, entry.memname }));
+        const gop = try cat_seen.getOrPut(a, key);
+        if (gop.found_existing) continue;
+        const dot = std.mem.indexOfScalar(u8, key, '.').?;
+        try ds.appendRow(&.{
+            .{ .str = key[0..dot] },
+            .{ .str = key[dot + 1 ..] },
+            .{ .str = "CATALOG" },
+        });
+    }
+    return ds;
+}
+
+test "buildVmember: DATA rows from in-memory members, CATALOG rows deduped from catalogs (GAP-dictmembers)" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+
+    var t1 = Dataset.init(a, "work.t1");
+    _ = try t1.addColumn("x", .num);
+    var t2 = Dataset.init(a, "lib1.t2");
+    _ = try t2.addColumn("y", .num);
+    const names = [_][]const u8{ "work.t1", "lib1.t2" };
+    const sets = [_]*Dataset{ &t1, &t2 };
+
+    // two objects in the same catalog member must collapse to one CATALOG row
+    const Entry = struct { libname: []const u8, memname: []const u8 };
+    const cats = [_]Entry{
+        .{ .libname = "WORK", .memname = "FMTS" },
+        .{ .libname = "WORK", .memname = "FMTS" },
+    };
+
+    const ds = try buildVmember(a, &names, &sets, &cats);
+    try std.testing.expectEqual(@as(usize, 3), ds.columns.items.len);
+    try std.testing.expectEqualStrings("libname", ds.columns.items[0].name);
+    try std.testing.expectEqualStrings("memname", ds.columns.items[1].name);
+    try std.testing.expectEqualStrings("memtype", ds.columns.items[2].name);
+    try std.testing.expectEqual(@as(usize, 3), ds.rowCount()); // T1, T2, FMTS — not 4
+
+    try std.testing.expectEqualStrings("WORK", ds.row(0)[0].str);
+    try std.testing.expectEqualStrings("T1", ds.row(0)[1].str);
+    try std.testing.expectEqualStrings("DATA", ds.row(0)[2].str);
+    try std.testing.expectEqualStrings("LIB1", ds.row(1)[0].str);
+    try std.testing.expectEqualStrings("T2", ds.row(1)[1].str);
+    try std.testing.expectEqualStrings("DATA", ds.row(1)[2].str);
+    try std.testing.expectEqualStrings("WORK", ds.row(2)[0].str);
+    try std.testing.expectEqualStrings("FMTS", ds.row(2)[1].str);
+    try std.testing.expectEqualStrings("CATALOG", ds.row(2)[2].str);
+
+    // ENGINE/INDEX/PATH/DBMS_MEMTYPE are deliberately absent columns, not
+    // blank ones — a selector must fail loud, not read a missing value.
+    for (ds.columns.items) |c| {
+        try std.testing.expect(!eqi(c.name, "engine"));
+        try std.testing.expect(!eqi(c.name, "index"));
+        try std.testing.expect(!eqi(c.name, "path"));
+        try std.testing.expect(!eqi(c.name, "dbms_memtype"));
+    }
 }
 
 /// Build the `dictionary.columns` / `sashelp.vcolumn` dictionary view: one row per

@@ -5911,7 +5911,7 @@ fn valueToken(arena: std.mem.Allocator, v: Value) !Token {
 
 /// `select *` or a plain column list, one output row per surviving input row.
 /// A `dictionary.*` (SQL) / `sashelp.v*` (view alias) introspection table.
-const DictKind = enum { columns, tables, macros, catalogs };
+const DictKind = enum { columns, tables, macros, catalogs, members };
 
 /// Classify a FROM name as a dictionary/sashelp introspection view, else null.
 /// `dictionary.X` and `sashelp.vX` name the same view (ISS-dictviews).
@@ -5920,6 +5920,7 @@ fn dictKind(name: []const u8) ?DictKind {
     if (eqi(name, "dictionary.tables") or eqi(name, "sashelp.vtable")) return .tables;
     if (eqi(name, "dictionary.macros") or eqi(name, "sashelp.vmacro")) return .macros;
     if (eqi(name, "dictionary.catalogs") or eqi(name, "sashelp.vcatalg")) return .catalogs;
+    if (eqi(name, "dictionary.members") or eqi(name, "sashelp.vmember")) return .members;
     return null;
 }
 
@@ -5934,18 +5935,19 @@ fn isUnsupportedDict(name: []const u8) bool {
 }
 
 fn unsupportedDict(arena: std.mem.Allocator, name: []const u8) void {
-    unsupported(std.fmt.allocPrint(arena, "PROC SQL: dictionary table {s} is not supported yet (only dictionary.columns / dictionary.tables / sashelp.vcolumn / sashelp.vtable are)", .{name}) catch "PROC SQL: dictionary table not supported yet");
+    unsupported(std.fmt.allocPrint(arena, "PROC SQL: dictionary table {s} is not supported yet (only dictionary.columns / dictionary.tables / dictionary.members / sashelp.vcolumn / sashelp.vtable / sashelp.vmember are)", .{name}) catch "PROC SQL: dictionary table not supported yet");
 }
 
 /// Synthesize a dictionary view fresh from live library state (ISS-dictviews).
-/// COLUMNS/TABLES read the in-memory members; MACROS is FAIL LOUD — PROC SQL only
-/// sees `Library.macro_vars` (CALL SYMPUT / SQL INTO), not the macro processor's
-/// symbol table (%let vars, %macro defs), so a vmacro built here would silently
-/// omit most symbols — worse than a visible error for clinical use.
+/// COLUMNS/TABLES/MEMBERS read the in-memory members; MACROS is FAIL LOUD — PROC
+/// SQL only sees `Library.macro_vars` (CALL SYMPUT / SQL INTO), not the macro
+/// processor's symbol table (%let vars, %macro defs), so a vmacro built here
+/// would silently omit most symbols — worse than a visible error for clinical use.
 fn synthDictView(arena: std.mem.Allocator, lib: *Library, name: []const u8) !?*Dataset {
     return switch (dictKind(name).?) {
         .columns => try lib.dictionaryView(arena, .columns),
         .tables => try lib.dictionaryView(arena, .tables),
+        .members => try lib.dictionaryView(arena, .members), // GAP-dictmembers
         .catalogs => blk: {
             // ponytail: CREATED, MODIFIED, ALIAS and LEVEL are not kept; the
             // identifying columns are (as VTABLE keeps a subset of TABLES).
@@ -8431,8 +8433,10 @@ test "unimplemented dictionary tables fail loud NAMING the table (GAP-sqladvance
     var diags = diag.Diagnostics.init(a);
     var lib = Library.init(a);
     g_test_last_unsup = "";
-    try runSql(a, &lib, &diags, "proc sql; select * from dictionary.members; quit;");
-    try t.expect(std.mem.indexOf(u8, g_test_last_unsup, "dictionary.members") != null);
+    // dictionary.members is now implemented (GAP-dictmembers); dictionary.indexes
+    // stays a genuine gap (opensas has no index-creation support) for this check.
+    try runSql(a, &lib, &diags, "proc sql; select * from dictionary.indexes; quit;");
+    try t.expect(std.mem.indexOf(u8, g_test_last_unsup, "dictionary.indexes") != null);
     try t.expect(std.mem.indexOf(u8, g_test_last_unsup, "not supported") != null);
     try t.expect(std.mem.indexOf(u8, g_test_last_unsup, "not found") == null); // never the misleading wording
     g_test_last_unsup = "";

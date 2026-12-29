@@ -158,9 +158,14 @@ filename_stmt  = "FILENAME" fileref [ device ] [ quoted_path ]
 include_stmt   = ( "%INCLUDE" | "%INC" ) ( quoted_path | fileref )
                  [ "/" { include_option } ] ";" ;                  (* opensas *)
                  (* the macro preprocessor reads the file and splices its source in
-                   place (recursively expanded); a missing file degrades to a NOTE,
-                   not an error; trailing options are swallowed (see include_option).
-                   Handled in src/macro.zig handleInclude(). Fixture include_basic. *)
+                   place (recursively expanded); a missing file is a loud ERROR (SAS
+                   9.4 treats it as a hard failure, not a NOTE — dropping expected
+                   code silently would be worse); trailing options are swallowed
+                   (see include_option). The PATH itself — quoted or bare alike — is
+                   macro-processor text: &vars/%funcs in it resolve before the file
+                   is opened (GAP-includemacrovar, GH#117; e.g. %include "&DIR./f.sas";
+                   fixture include_macrovar). Handled in src/macro.zig
+                   handleInclude(). Fixture include_basic. *)
 include_option = "SOURCE2" | "NOSOURCE" | name [ "=" value ] ;    (* opensas: parsed and swallowed —
                  SOURCE2's source echo is not modelled (audit probe: %include "f"
                  / source2; runs, echoes nothing extra). Accepted-inert → NOT marked. *)

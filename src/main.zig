@@ -359,6 +359,12 @@ const StepCtx = struct {
     // diagnostic after the first top-level `run;` was reported CHUNK-RELATIVE
     // (a typo on source line 9 came out as L3).
     line_off: usize = 0,
+    // BUG-libnamedircreate (GH#118b): libref names whose LIBNAME target
+    // directory is currently missing (checked once per EXECUTED libname
+    // statement by `syncInvalidRef`, mirrored into `lib.invalid_refs`).
+    // Rebuilt incrementally — NOT a full rescan each call — so re-binding one
+    // libref never re-emits another libref's already-reported NOTE.
+    invalid_refs: std.ArrayList([]const u8) = .empty,
 };
 
 /// The doc's step-halt NOTE, shared verbatim by the FAILING step (GH#3
@@ -984,6 +990,58 @@ fn rebindLibref(ctx: *StepCtx, lr: Libref) !void {
     }
     try bindDiskRefs(ctx.a, ctx.librefs.items, ctx.io != null);
     try syncReadonlyRefs(ctx.a, ctx.lib, ctx.librefs.items); // GH#15: readonly may flip at runtime
+    try syncInvalidRef(ctx, lr); // BUG-libnamedircreate GH#118b
+}
+
+/// BUG-libnamedircreate (GH#118b, GH#118a's write-side twin). opensas used to
+/// create a directory-LIBNAME's missing path UNCONDITIONALLY at write time
+/// (writeMemberWithIntent, below) — a typo'd libref path was silently accepted
+/// and the directory conjured into existence, rc 0. Real SAS 9.4M9, WITHOUT
+/// `options dlcreatedir;`: `NOTE: Library X does not exist.` at the LIBNAME
+/// statement itself, then a later write against that libref ERRORS with the
+/// SAME wording ("Library X does not exist.", &syserr=1012, exec.zig's
+/// failInvalid) — the directory is never created. WITH the option: SAS
+/// creates the missing LEVELS right there and notes it was created.
+///
+/// Checked once PER EXECUTED libname statement (called from `rebindLibref`,
+/// which already fires for every one, first declaration included — the setup
+/// pre-pass's own parseLibnames call is for INPUT preloading only and is not
+/// involved here). Scoped to a plain directory libname: a single-file
+/// `.sas7bdat`/`.xpt` member path, and the XPORT engine generally, are left
+/// alone — see the comment on writeMemberWithIntent's XPT branch for why.
+fn syncInvalidRef(ctx: *StepCtx, lr: Libref) !void {
+    // A fresh libname statement re-evaluates existence even when the libref
+    // NAME repeats (it may now point somewhere else) — drop any prior verdict
+    // for this name before replacing it, so unrelated librefs are untouched
+    // and this one's NOTE is not emitted twice.
+    var i: usize = 0;
+    while (i < ctx.invalid_refs.items.len) {
+        if (eqi(ctx.invalid_refs.items[i], lr.name)) {
+            _ = ctx.invalid_refs.swapRemove(i);
+        } else i += 1;
+    }
+    defer ctx.lib.invalid_refs = ctx.invalid_refs.items;
+    if (sas.io.endsWithIgnoreCase(lr.dir, ".xpt") or sas.io.endsWithIgnoreCase(lr.dir, ".sas7bdat")) return;
+    // BUG-libnamexmkdir: an inert `X` statement ran earlier (D-022 — we parse
+    // OS commands but never execute them), so a directory that "should" exist
+    // by now may be one the program asked us to create and we declined. We
+    // cannot tell that apart from a typo, and `dcreate()` is unsupported, so
+    // refusing here would leave a program NO way to make a directory at all.
+    // Stand down for the rest of the run and let the write path create it, as
+    // it did before GH#118 — the X statement's own NOTE already told the user
+    // the command did not run. The check still fires for the common case: a
+    // program with no X statement in it.
+    if (ctx.diags.os_command_declined) return;
+    const iov = ctx.io orelse return; // pure in-memory runs: no disk, nothing to check
+    if (Io.Dir.cwd().access(iov, lr.dir, .{})) |_| return else |_| {}
+    const up = try std.ascii.allocUpperString(ctx.a, lr.name);
+    if (sas.io.global_dlcreatedir) {
+        if (Io.Dir.cwd().createDirPath(iov, lr.dir)) |_| {
+            return ctx.diags.note(0, "Library {s} was created.", .{up});
+        } else |_| {} // fall through to the does-not-exist NOTE below
+    }
+    try ctx.diags.note(0, "Library {s} does not exist.", .{up});
+    try ctx.invalid_refs.append(ctx.a, lr.name);
 }
 
 /// `proc copy in=LIB out=LIB [memtype=data]; select m1 m2 …; run;` — the SDTM
@@ -1067,6 +1125,12 @@ fn runProcCopy(ctx: *StepCtx, toks: []const Token) sas.diag.Error!void {
             userErr(ctx.diags, "PROC COPY: {s} not found", .{full});
             return;
         };
+        // BUG-libnamedircreate GH#118b: this path writes straight to disk,
+        // bypassing Library.put's invalidOut guard (GAP-proccopy's own
+        // "disk-write only" ponytail) — repeat the check here so a typo'd
+        // out= libref fails the same way a DATA-step output to it would.
+        const out_full = try std.fmt.allocPrint(a, "{s}.{s}", .{ out_lr.name, m });
+        if (ctx.lib.invalidOut(out_full)) return ctx.lib.failInvalid(out_full);
         try writeMember(a, iov, out_lr, m, ds);
     }
 }
@@ -1412,6 +1476,20 @@ fn writeMemberWithIntent(a: std.mem.Allocator, io: Io, lr: Libref, ds_name: []co
         };
         // A real XPT-export macro makes the target dir via `X mkdir` — a no-op
         // global here — so create the parent ourselves.
+        //
+        // BUG-libnamedircreate GH#118b DECISION: left unconditional, NOT gated
+        // on DLCREATEDIR. XPORT's "library" is one transport FILE, not a SAS
+        // library directory — `syncInvalidRef` (above, keyed off the same
+        // `.xpt` suffix test) never marks an XPORT libref invalid, so this
+        // branch is never reached for one the DATA-step/PROC-COPY guards would
+        // have refused. Gating it here would instead regress every real
+        // XPT-export macro that stages its target dir via `X mkdir` (X is
+        // genuinely inert under opensas, D-022) and does not also set
+        // DLCREATEDIR — because real SAS's `X mkdir` DOES create the directory,
+        // such programs never needed the option. Reconciling the two inside
+        // this one branch is exactly the unsolvable half of the ticket's
+        // design tangle; scoping DLCREATEDIR to the BASE/V9 directory-member
+        // write below (where the reported bug actually lives) sidesteps it.
         if (std.fs.path.dirname(lr.dir)) |parent| Io.Dir.cwd().createDirPath(io, parent) catch {};
         Io.Dir.cwd().writeFile(io, .{ .sub_path = lr.dir, .data = bytes }) catch {};
         return;
@@ -1424,6 +1502,13 @@ fn writeMemberWithIntent(a: std.mem.Allocator, io: Io, lr: Libref, ds_name: []co
     const xpt = try std.fmt.allocPrint(a, "{s}/{s}.xpt", .{ lr.dir, ds_name });
     if (Io.Dir.cwd().access(io, xpt, .{})) |_| return else |_| {}
 
+    // BUG-libnamedircreate GH#118b: this used to run unconditionally — a
+    // typo'd directory LIBNAME was silently vivified at write time, rc 0. Any
+    // member reaching here already passed Library.put's `invalidOut` guard
+    // (or PROC COPY's own repeat of it), so the directory either already
+    // existed or `syncInvalidRef` created it under `options dlcreatedir;` at
+    // the LIBNAME statement itself — this stays a safe, idempotent backstop,
+    // never the FIRST thing to create a missing directory.
     Io.Dir.cwd().createDirPath(io, lr.dir) catch {};
     if (encrypted) {
         if (ds.columns.items.len == 0) {
@@ -1863,6 +1948,19 @@ fn handleGlobal(a: std.mem.Allocator, g: *Globals, diags: *sas.diag.Diagnostics,
                 i += 1;
             } else if (eqi(t.text, "syntaxcheck")) {
                 diags.syntax_check = true; // re-arm the stop-all (the default)
+                i += 1;
+            } else if (eqi(t.text, "dlcreatedir")) {
+                // GH#118a BUG-libnamedircreate: was rejected as unrecognized.
+                // Honoured, not accepted-and-ignored (D-002 carve-out would be
+                // the same failure the reporter already got told we would not
+                // do): a LIBNAME executed AFTER this takes effect lets opensas
+                // create the missing directory LEVELS it names, same as real
+                // SAS; the read side (`syncInvalidRef`, main.zig) is the
+                // consumer. Default NODLCREATEDIR.
+                sas.io.global_dlcreatedir = true;
+                i += 1;
+            } else if (eqi(t.text, "nodlcreatedir")) {
+                sas.io.global_dlcreatedir = false;
                 i += 1;
             } else if (eqi(t.text, "yearcutoff")) {
                 // `options yearcutoff=<n>;` — wire the shared YEARCUTOFF span
@@ -9167,6 +9265,123 @@ test "GH#15 ISS-readonlyguard: output access to ACCESS=READONLY libref fails lou
         var d = sas.diag.Diagnostics.init(a);
         try interpret(a, &out, &d, ro ++ "proc sort data=src.ec out=work.s; by x; run;", null);
         try std.testing.expect(std.mem.indexOf(u8, try d.render(), RO) == null);
+    }
+}
+
+test "BUG-libnamedircreate (GH#118a): OPTIONS DLCREATEDIR/NODLCREATEDIR are recognized system options" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    // (was: "ERROR: system option dlcreatedir is not recognized", rc 1 — the
+    // reject site this ticket's part (a) is about.)
+    for ([_][]const u8{ "dlcreatedir", "nodlcreatedir" }) |opt| {
+        var out: std.ArrayList(u8) = .empty;
+        var d = sas.diag.Diagnostics.init(a);
+        const src = try std.fmt.allocPrint(a, "options {s}; data _null_; put 'ok'; run; %put SYSERR=&syserr;", .{opt});
+        try interpret(a, &out, &d, src, null);
+        try std.testing.expect(!d.hasErrors());
+        try std.testing.expect(!diagHas(&d, "is not recognized"));
+        try std.testing.expect(std.mem.indexOf(u8, try d.render(), "SYSERR=0") != null); // %PUT logs, never to `out`
+    }
+}
+
+test "BUG-libnamedircreate (GH#118b, the serious half): a directory LIBNAME whose target is missing is REFUSED, not silently created; DLCREATEDIR makes it work" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const io_ = std.testing.io;
+
+    // WITHOUT dlcreatedir (the default): real SAS 9.4M9 (measured on ODA) —
+    // `NOTE: Library X does not exist.` at the LIBNAME, then the write ERRORS
+    // with the SAME wording, now ERROR (&syserr=1012) — never the pre-existing
+    // "Libref X is not assigned." (sql.zig), which is for a libref the program
+    // never assigned at all; here the LIBNAME DID execute. The directory must
+    // NEVER be auto-vivified — that was the actual bug: a typo'd libref path
+    // ran clean at rc 0 and the path silently appeared on disk.
+    {
+        var dir = std.testing.tmpDir(.{});
+        defer dir.cleanup();
+        const root = try dir.dir.realPathFileAlloc(io_, ".", a);
+        const target = try std.fmt.allocPrint(a, "{s}/sub", .{root});
+        var out: std.ArrayList(u8) = .empty;
+        var d = sas.diag.Diagnostics.init(a);
+        const src = try std.fmt.allocPrint(a, "libname x \"{s}\"; data x.t; v=1; run; %put SYSERR=&syserr;", .{target});
+        try interpret(a, &out, &d, src, io_);
+        const log = try d.render();
+        try std.testing.expect(std.mem.indexOf(u8, log, "NOTE: Library X does not exist.") != null);
+        try std.testing.expect(std.mem.indexOf(u8, log, "ERROR: Library X does not exist.") != null);
+        try std.testing.expectEqual(@as(u8, 1), processExitCode(&d)); // user error, not an opensas gap
+        try std.testing.expect(std.mem.indexOf(u8, log, "SYSERR=1012") != null); // %PUT logs, never to `out`
+        try std.testing.expectError(error.FileNotFound, dir.dir.access(io_, "sub", .{}));
+    }
+
+    // WITH `options dlcreatedir;`: real SAS creates the missing levels right
+    // there (`NOTE: Library X was created.`) and the write goes through clean.
+    {
+        var dir = std.testing.tmpDir(.{});
+        defer dir.cleanup();
+        const root = try dir.dir.realPathFileAlloc(io_, ".", a);
+        const target = try std.fmt.allocPrint(a, "{s}/sub", .{root});
+        var out: std.ArrayList(u8) = .empty;
+        var d = sas.diag.Diagnostics.init(a);
+        const src = try std.fmt.allocPrint(a, "options dlcreatedir; libname x \"{s}\"; data x.t; v=1; run; %put SYSERR=&syserr;", .{target});
+        try interpret(a, &out, &d, src, io_);
+        try std.testing.expect(!d.hasErrors());
+        try std.testing.expect(diagHas(&d, "Library X was created."));
+        try std.testing.expect(!diagHas(&d, "does not exist"));
+        try std.testing.expect(std.mem.indexOf(u8, try d.render(), "SYSERR=0") != null); // %PUT logs, never to `out`
+        try dir.dir.access(io_, "sub", .{}); // the directory now exists
+    }
+}
+
+test "BUG-libnamexmkdir: an inert X statement stands the missing-directory check down, so `x \"mkdir d\"; libname d \"d\";` still writes" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const io_ = std.testing.io;
+
+    // GH#118b made a missing directory refuse every write. Right for a typo —
+    // but it also broke the one pattern that DID work before: `X "mkdir d"` to
+    // stage the directory. D-022 makes X inert, so the directory never
+    // appears, and dcreate() is unsupported, leaving a program no way at all
+    // to create one. Once we have declined an OS command we cannot tell "typo"
+    // from "we refused to make this", so the check stands down for the rest of
+    // the run and the write path creates it, as it did before GH#118.
+    {
+        var dir = std.testing.tmpDir(.{});
+        defer dir.cleanup();
+        const root = try dir.dir.realPathFileAlloc(io_, ".", a);
+        const target = try std.fmt.allocPrint(a, "{s}/sub", .{root});
+        var out: std.ArrayList(u8) = .empty;
+        var d = sas.diag.Diagnostics.init(a);
+        const src = try std.fmt.allocPrint(a, "x \"mkdir sub\"; libname x \"{s}\"; data x.t; v=1; run; %put SYSERR=&syserr;", .{target});
+        try interpret(a, &out, &d, src, io_);
+        const log = try d.render();
+        // The X NOTE still fires: the user is told the command did not run.
+        try std.testing.expect(std.mem.indexOf(u8, log, "X statement not executed") != null);
+        // But the libref is not condemned and the write goes through. Match the
+        // LIBRARY line specifically: the X NOTE itself ends "...does not exist",
+        // so a bare substring check here would always trip.
+        try std.testing.expect(!diagHas(&d, "Library X does not exist."));
+        try std.testing.expectEqual(@as(u8, 0), processExitCode(&d));
+        try std.testing.expect(std.mem.indexOf(u8, log, "SYSERR=0") != null);
+        try dir.dir.access(io_, "sub/t.sas7bdat", .{});
+    }
+
+    // Same program WITHOUT the X statement: the GH#118b check must still bite,
+    // because that is the typo case it exists for.
+    {
+        var dir = std.testing.tmpDir(.{});
+        defer dir.cleanup();
+        const root = try dir.dir.realPathFileAlloc(io_, ".", a);
+        const target = try std.fmt.allocPrint(a, "{s}/sub", .{root});
+        var out: std.ArrayList(u8) = .empty;
+        var d = sas.diag.Diagnostics.init(a);
+        const src = try std.fmt.allocPrint(a, "libname x \"{s}\"; data x.t; v=1; run;", .{target});
+        try interpret(a, &out, &d, src, io_);
+        try std.testing.expect(diagHas(&d, "Library X does not exist."));
+        try std.testing.expectEqual(@as(u8, 1), processExitCode(&d));
+        try std.testing.expectError(error.FileNotFound, dir.dir.access(io_, "sub", .{}));
     }
 }
 

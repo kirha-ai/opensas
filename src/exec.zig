@@ -176,6 +176,13 @@ pub const Library = struct {
     /// Wired from main.zig; empty for pure in-memory runs so unit-test puts are
     /// never blocked. Output access to a member on one of these fails loud (GH#15).
     readonly_refs: []const []const u8 = &.{},
+    /// Librefs whose LIBNAME target directory did NOT exist on disk as of the
+    /// most recently executed LIBNAME statement for that name, and DLCREATEDIR
+    /// was not in effect (BUG-libnamedircreate GH#118b). Wired from main.zig's
+    /// per-statement `syncInvalidRef` — empty for pure in-memory runs, same as
+    /// `readonly_refs`. Output access to a member on one of these fails loud,
+    /// matching real SAS treating it like an unassigned libref.
+    invalid_refs: []const []const u8 = &.{},
     /// The run's reporter, so `put` can emit the SAS read-only ERROR. Set by main.
     diags: ?*diag.Diagnostics = null,
     /// Encryption requested by a DATA-step output, keyed by the canonical
@@ -238,9 +245,12 @@ pub const Library = struct {
 
     /// Dictionary queries have no key option. Exclude protected members just
     /// as we would if those files had never been opened during this run.
-    pub fn dictionaryView(self: *const Library, arena: std.mem.Allocator, comptime kind: enum { tables, columns }) !*Dataset {
-        const build = if (kind == .tables) io.buildVtable else io.buildVcolumn;
-        if (self.loaded_encrypted.count() == 0) return build(arena, self.names.items, self.sets.items);
+    pub fn dictionaryView(self: *const Library, arena: std.mem.Allocator, comptime kind: enum { tables, columns, members }) !*Dataset {
+        if (self.loaded_encrypted.count() == 0) return switch (kind) {
+            .tables => io.buildVtable(arena, self.names.items, self.sets.items),
+            .columns => io.buildVcolumn(arena, self.names.items, self.sets.items),
+            .members => io.buildVmember(arena, self.names.items, self.sets.items, self.catalogs.items),
+        };
         var names: std.ArrayList([]const u8) = .empty;
         var sets: std.ArrayList(*Dataset) = .empty;
         for (self.names.items, self.sets.items) |name, ds| {
@@ -248,7 +258,11 @@ pub const Library = struct {
             try names.append(arena, name);
             try sets.append(arena, ds);
         }
-        return build(arena, names.items, sets.items);
+        return switch (kind) {
+            .tables => io.buildVtable(arena, names.items, sets.items),
+            .columns => io.buildVcolumn(arena, names.items, sets.items),
+            .members => io.buildVmember(arena, names.items, sets.items, self.catalogs.items),
+        };
     }
 
     pub fn keyTag(cred: *const @import("sas7bdat.zig").Credential) [32]u8 {
@@ -312,6 +326,14 @@ pub const Library = struct {
         return false;
     }
 
+    /// True if `name` is a two-level `libref.member` whose libref's LIBNAME
+    /// target directory is missing (BUG-libnamedircreate GH#118b).
+    pub fn invalidOut(self: *const Library, name: []const u8) bool {
+        const dot = std.mem.indexOfScalar(u8, name, '.') orelse return false;
+        for (self.invalid_refs) |r| if (std.ascii.eqlIgnoreCase(r, name[0..dot])) return true;
+        return false;
+    }
+
     /// Report the SAS "read-only library" ERROR for `name` and hand back the abort
     /// error. Public so main.zig can guard PROC SORT's in-place path (which mutates
     /// the source directly, never through `put`) with the identical message.
@@ -320,6 +342,24 @@ pub const Library = struct {
         if (self.diags) |d| {
             const up = try std.ascii.allocUpperString(self.arena, name);
             try d.report(.err, 0, "You cannot open {s} for output access. Library {s} is a read-only library.", .{ up, up[0..dot] });
+        }
+        return error.ExecError;
+    }
+
+    /// BUG-libnamedircreate (GH#118b): the write-side twin of `failReadonly`.
+    /// Measured on SAS 9.4M9 (ODA): `options nodlcreatedir; libname x
+    /// "<missing>/sub"; data x.t; v=1; run;` gives `NOTE: Library X does not
+    /// exist.` at the LIBNAME (syserr=0, main.zig's syncInvalidRef) and then
+    /// `ERROR: Library X does not exist.` — same wording, now ERROR — at the
+    /// write, &syserr=1012. Deliberately NOT the pre-existing "Libref X is not
+    /// assigned." (sql.zig) — that message is for a libref the program never
+    /// assigned at all; here the LIBNAME statement DID execute, the path is
+    /// just wrong, and real SAS's own message says so.
+    pub fn failInvalid(self: *Library, name: []const u8) Error {
+        const dot = std.mem.indexOfScalar(u8, name, '.') orelse name.len;
+        if (self.diags) |d| {
+            const up = try std.ascii.allocUpperString(self.arena, name[0..dot]);
+            try d.report(.err, 0, "Library {s} does not exist.", .{up});
         }
         return error.ExecError;
     }
@@ -356,6 +396,7 @@ pub const Library = struct {
     /// INPUTS (legal read access) via `putInput`, which skips the guard.
     pub fn put(self: *Library, name: []const u8, ds: *Dataset) Error!void {
         if (self.readonlyOut(name)) return self.failReadonly(name);
+        if (self.invalidOut(name)) return self.failInvalid(name); // BUG-libnamedircreate GH#118b
         try self.putInput(name, ds);
         // BUG-syslastrefresh: a member was just CREATED or REPLACED — refresh
         // &SYSLAST/&SYSNOBS. This is the one place to do it: every producer
