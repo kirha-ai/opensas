@@ -59,6 +59,11 @@ tip as green. After a real green `zig build gate`, write `$tip` into `$gf`
 avoids re-running ~2k corpus fixtures on an unchanged tip. The file lives under
 `.git/` (not committed).
 
+**Stay awake.** On entry, background a
+`caffeinate -i -w "$(ps -o ppid= -p $$ | tr -d ' ')"` — a manager run is hours
+long and a sleeping Mac stalls every live dev mid-task; `-w` ties it to Claude
+Code so it releases itself when the session ends.
+
 0. **Baseline (first loop only).** Confirm `git branch --show-current` names a
    human-created working branch and is NOT `main` or `master`. If HEAD is detached
    or the current branch is protected, do not commit, dispatch, switch branches,
