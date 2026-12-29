@@ -81,9 +81,9 @@ bar and the fix commits themselves (see §5), not from bookkeeping.
 ## 0. Preconditions and the review range
 
 **Stay awake.** Before anything else, background a
-`caffeinate -i -m -s -w "$(ps -o ppid= -p $$ | tr -d ' ')"` — a review round
-plus its fix rounds runs for hours and a sleeping Mac strands it; `-w` ties it
-to Claude Code so it releases itself when the session ends.
+`caffeinate -i -w "$(ps -o ppid= -p $$ | tr -d ' ')"` — a review round plus its
+fix rounds runs for hours and a sleeping Mac strands it; `-w` ties it to Claude
+Code so it releases itself when the session ends.
 
 1. **Branch safety.** `git branch --show-current` must name the human's
    working branch — not `main`/`master`, not detached. If it is, stop and say
