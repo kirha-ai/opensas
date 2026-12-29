@@ -80,18 +80,10 @@ bar and the fix commits themselves (see §5), not from bookkeeping.
 
 ## 0. Preconditions and the review range
 
-**Stay awake.** A review round plus the fix rounds after it runs for hours; a
-sleeping Mac strands it mid-range. Before anything else:
-
-```sh
-[ "$(uname)" = Darwin ] && caffeinate -i -m -s -w "$(ps -o ppid= -p $$ | tr -d ' ')" >/dev/null 2>&1 &
-```
-
-`-w` ties it to the Claude Code process, so it releases itself when the session
-ends — there is nothing to clean up and a second arm is harmless. Bare
-`caffeinate` is `-i` only and misses `-s` (system sleep while on AC). Never run
-it in the foreground: the Bash call would never return. A laptop with the lid
-shut sleeps regardless — say so once to the human.
+**Stay awake.** Before anything else, background a
+`caffeinate -i -m -s -w "$(ps -o ppid= -p $$ | tr -d ' ')"` — a review round
+plus its fix rounds runs for hours and a sleeping Mac strands it; `-w` ties it
+to Claude Code so it releases itself when the session ends.
 
 1. **Branch safety.** `git branch --show-current` must name the human's
    working branch — not `main`/`master`, not detached. If it is, stop and say

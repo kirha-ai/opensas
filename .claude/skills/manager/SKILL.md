@@ -59,19 +59,10 @@ tip as green. After a real green `zig build gate`, write `$tip` into `$gf`
 avoids re-running ~2k corpus fixtures on an unchanged tip. The file lives under
 `.git/` (not committed).
 
-**Stay awake.** A manager run is hours long; if the Mac sleeps, every live dev
-stalls mid-task and the human comes back to a loop that silently stopped
-ticking. On entry:
-
-```sh
-[ "$(uname)" = Darwin ] && caffeinate -i -m -s -w "$(ps -o ppid= -p $$ | tr -d ' ')" >/dev/null 2>&1 &
-```
-
-`-w` ties it to the Claude Code process, so it releases itself when the session
-ends — there is nothing to clean up and a second arm is harmless. Bare
-`caffeinate` is `-i` only and misses `-s` (system sleep while on AC). Never run
-it in the foreground: the Bash call would never return. A laptop with the lid
-shut sleeps regardless — say so once to the human.
+**Stay awake.** On entry, background a
+`caffeinate -i -m -s -w "$(ps -o ppid= -p $$ | tr -d ' ')"` — a manager run is
+hours long and a sleeping Mac stalls every live dev mid-task; `-w` ties it to
+Claude Code so it releases itself when the session ends.
 
 0. **Baseline (first loop only).** Confirm `git branch --show-current` names a
    human-created working branch and is NOT `main` or `master`. If HEAD is detached
