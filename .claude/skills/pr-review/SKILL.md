@@ -80,23 +80,18 @@ bar and the fix commits themselves (see §5), not from bookkeeping.
 
 ## 0. Preconditions and the review range
 
-**Stay awake, before anything else.** A full-diff round — and the fix rounds
-that follow it — runs for hours; a sleeping Mac strands the review mid-range.
-Arm a `caffeinate` you own, then release it in §5:
+**Stay awake.** A review round plus the fix rounds after it runs for hours; a
+sleeping Mac strands it mid-range. Before anything else:
 
 ```sh
-cf="$(cd "$(git rev-parse --git-common-dir)" && pwd -P)/opensas-caffeinate.pid"
-if [ "$(uname)" = Darwin ] && ! { [ -s "$cf" ] && kill -0 "$(cat "$cf")" 2>/dev/null; }; then
-  nohup caffeinate -i -m -s >/dev/null 2>&1 & echo $! > "$cf"
-fi
+[ "$(uname)" = Darwin ] && caffeinate -i -m -s -w "$(ps -o ppid= -p $$ | tr -d ' ')" >/dev/null 2>&1 &
 ```
 
-`-i` idle sleep, `-m` disk, `-s` system sleep while on AC; no `-d`, the screen
-is not the point. The pid file lives under `.git/` (never committed) and the
-`kill -0` liveness check makes the arm idempotent. The `manager` skill arms the
-SAME file by design: across a review → manager → re-review cycle exactly one
-caffeinate ever exists, each side adopting the live one instead of stacking a
-second. A laptop with the lid shut sleeps anyway; say so once to the human.
+`-w` ties it to the Claude Code process, so it releases itself when the session
+ends — there is nothing to clean up and a second arm is harmless. Bare
+`caffeinate` is `-i` only and misses `-s` (system sleep while on AC). Never run
+it in the foreground: the Bash call would never return. A laptop with the lid
+shut sleeps regardless — say so once to the human.
 
 1. **Branch safety.** `git branch --show-current` must name the human's
    working branch — not `main`/`master`, not detached. If it is, stop and say
@@ -271,16 +266,6 @@ Loop rules the human relies on (state them in your verdict footer):
   branch only receives review-fix landings (scoped manager invocation). No
   backlog growth, no unrelated tickets.
 
-**Release the caffeinate** armed in §0 once the verdict is printed — unless the
-verdict hands the human a scoped manager invocation, in which case leave it
-armed and say so, because that manager run needs it and its own **Stay awake**
-check will adopt it:
-
-```sh
-cf="$(cd "$(git rev-parse --git-common-dir)" && pwd -P)/opensas-caffeinate.pid"
-[ -s "$cf" ] && kill "$(cat "$cf")" 2>/dev/null; rm -f "$cf"
-```
-
 ## Guardrails
 
 - **Never run the three hermetic suites.** `zig build test`, `zig build
@@ -291,8 +276,6 @@ cf="$(cd "$(git rev-parse --git-common-dir)" && pwd -P)/opensas-caffeinate.pid"
   "small-fix" anything — findings go through tickets exactly like QA's. Your
   probes live in `/tmp`.
 - **Only `jira.md` is writable**, committed by pathspec only, never pushed.
-- **Never leave a `caffeinate` behind** — on a CLEAN verdict the machine goes
-  back to sleeping normally before you finish (§5).
 - **Never touch `main`/`master` or `../opensas-devN`.** You never open,
   comment on, or merge a PR — that boundary is D-023 and belongs to the human.
 - **The docs outrank the diff.** A green suite, a confident commit message,

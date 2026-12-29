@@ -59,27 +59,19 @@ tip as green. After a real green `zig build gate`, write `$tip` into `$gf`
 avoids re-running ~2k corpus fixtures on an unchanged tip. The file lives under
 `.git/` (not committed).
 
-**Stay awake (EVERY entry, before anything else).** A manager run is hours long;
-if the Mac sleeps, every live dev stalls mid-task and the human comes back to a
-loop that silently stopped ticking. This is not part of step 0 — step 0 is
-first-loop-only, but a `/loop` re-entry or a crash-restart must re-check too, so
-run this on every entry into the skill. It is idempotent:
+**Stay awake.** A manager run is hours long; if the Mac sleeps, every live dev
+stalls mid-task and the human comes back to a loop that silently stopped
+ticking. On entry:
 
 ```sh
-cf="$(cd "$(git rev-parse --git-common-dir)" && pwd -P)/opensas-caffeinate.pid"
-if [ "$(uname)" = Darwin ] && ! { [ -s "$cf" ] && kill -0 "$(cat "$cf")" 2>/dev/null; }; then
-  nohup caffeinate -i -m -s >/dev/null 2>&1 & echo $! > "$cf"
-fi
+[ "$(uname)" = Darwin ] && caffeinate -i -m -s -w "$(ps -o ppid= -p $$ | tr -d ' ')" >/dev/null 2>&1 &
 ```
 
-`-i` idle sleep, `-m` disk, `-s` system sleep while on AC. No `-d` on purpose —
-the loop needs the CPU, not the screen. The pid file sits beside
-`opensas-last-green` under `.git/` (never committed); the `kill -0` liveness
-check is what makes re-entry adopt the running caffeinate instead of stacking a
-second one, and a stale pid file from a crash simply re-arms. **This is a
-process you own — the human-stop procedure MUST release it (§1 step 9, wind-down item 6).**
-State once to the human that a laptop with the lid shut sleeps regardless, so
-the lid stays open.
+`-w` ties it to the Claude Code process, so it releases itself when the session
+ends — there is nothing to clean up and a second arm is harmless. Bare
+`caffeinate` is `-i` only and misses `-s` (system sleep while on AC). Never run
+it in the foreground: the Bash call would never return. A laptop with the lid
+shut sleeps regardless — say so once to the human.
 
 0. **Baseline (first loop only).** Confirm `git branch --show-current` names a
    human-created working branch and is NOT `main` or `master`. If HEAD is detached
@@ -244,16 +236,6 @@ the lid stays open.
    5. Apply **Gate skip**; if still needed, run `zig build gate` on the
       working branch, record green, then push; report the branch name, tip
       SHA, suite counts (or skipped-same-SHA), and which tasks were discarded.
-   6. **Release the caffeinate** armed by **Stay awake** — the machine must be free to
-      sleep again the moment the loop ends. Do this last, after the push, and
-      do it even if an earlier step failed:
-
-      ```sh
-      cf="$(cd "$(git rev-parse --git-common-dir)" && pwd -P)/opensas-caffeinate.pid"
-      [ -s "$cf" ] && kill "$(cat "$cf")" 2>/dev/null; rm -f "$cf"
-      ```
-
-      Say in the stop report that power management is back to normal.
    Do NOT open or merge a PR, create a release, or touch `main`/`master` —
    the landings above are your last merges. The human
    then opens the PR, reviews it, waits for PR CI, and merges manually.
@@ -286,8 +268,6 @@ devs with assignable work remaining is a bug in your loop, not a finish line.
   worktrees), so it is either yours or the human's; if it isn't yours,
   **stop and ask**.
 - Run a second manager alongside a live one (step 0).
-- Leave the **Stay awake** `caffeinate` running after the loop ends — a machine that
-  never sleeps again is a bug the human discovers hours later, at the battery.
 - Let the backlog outrun reality — keep ~2 `TODO` per dev queued; the corpus
   decides the rest.
 
