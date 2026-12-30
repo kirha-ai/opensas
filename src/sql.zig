@@ -1230,12 +1230,77 @@ fn isInfixTruncOp(toks: []const Token, i: usize) bool {
     return prev_ok and next_ok;
 }
 
+/// An ORDER BY that SAS 9.4 rejects as a SYNTAX error (BUG-sqlinlinevieworderby).
+/// ORDER BY belongs to the END of a whole query-expression only:
+///   • `.in_subquery` — an ORDER BY inside a parenthesized query: an in-line
+///     view (`from (select … order by …)`, with or without an alias, nested, as
+///     a join operand, under CREATE TABLE AS / INSERT … SELECT / SELECT INTO),
+///     an IN / NOT IN / EXISTS / ANY / ALL / scalar subquery in any clause, or
+///     a parenthesized set-operator arm. Real SAS 9.4M9: `ERROR 79-322:
+///     Expecting a ).` (`ERROR 22-322: Syntax error, expecting one of …` in
+///     some placements), no listing, PROC SQL sets NOEXEC for the rest of the
+///     step, &SYSERR=1012.
+///   • `.before_set_op` — `select … order by … union select …`: an ORDER BY
+///     ahead of UNION / EXCEPT / INTERSECT / OUTER UNION (SAS: ERROR 22-322,
+///     same step halt). After the LAST arm it sorts the whole result and is fine.
+/// Returns the offending ORDER token, or null. Pure: tokens in, verdict out.
+/// ponytail: explicit pass-through text (`connection to db (…)`, `execute (…)
+/// by db`) is DBMS SQL, not PROC SQL, so both are left alone here.
+const OrderByFault = struct { tok: Token, kind: enum { in_subquery, before_set_op } };
+fn misplacedOrderBy(toks: []const Token) ?OrderByFault {
+    if (toks.len == 0 or tkKw(toks[0], "execute")) return null;
+    var depth: usize = 0;
+    var top_order: ?Token = null; // a depth-0 ORDER BY seen so far
+    for (toks, 0..) |tok, i| {
+        if (tok.tag == .lparen) {
+            depth += 1;
+        } else if (tok.tag == .rparen) {
+            if (depth > 0) depth -= 1;
+        } else if (tkKw(tok, "order") and atKw(toks, i + 1, "by")) {
+            if (depth == 0) {
+                if (top_order == null) top_order = tok;
+                continue;
+            }
+            // Walk back to the `(` that encloses this ORDER BY: a group that
+            // opens with SELECT is a query, anything else (a function call, an
+            // expression) is not ours to judge.
+            var d: usize = 0;
+            var k = i;
+            while (k > 0) {
+                k -= 1;
+                if (toks[k].tag == .rparen) d += 1 else if (toks[k].tag == .lparen) {
+                    if (d == 0) break;
+                    d -= 1;
+                }
+            }
+            if (!atKw(toks, k + 1, "select")) continue;
+            if (k >= 3 and toks[k - 1].tag == .name and tkKw(toks[k - 2], "to") and tkKw(toks[k - 3], "connection")) continue;
+            return .{ .tok = tok, .kind = .in_subquery };
+        } else if (depth == 0 and top_order != null and i > 0 and toks[i - 1].tag != .comma and !tkKw(toks[i - 1], "by") and
+            (tkKw(tok, "union") or tkKw(tok, "except") or tkKw(tok, "intersect")))
+        {
+            return .{ .tok = top_order.?, .kind = .before_set_op };
+        }
+    }
+    return null;
+}
+
 /// Runs one SQL statement and returns its `&SQLOBS` row count (rows selected /
 /// created / inserted / deleted). CREATE/INSERT/DELETE count the target table's
 /// size change around the op; UPDATE reports the table size (best-effort).
 fn runStmt(arena: std.mem.Allocator, out: *std.ArrayList(u8), lib: *Library, diags: *diag.Diagnostics, titles: *Titles, stmt_in: []const Token) !usize {
     const stmt = try sqlOperatorRules(arena, diags, stmt_in);
     if (stmt.len == 0) return 0;
+    // BUG-sqlinlinevieworderby: a misplaced ORDER BY is a syntax error in SAS —
+    // loud, nothing printed or written, and the rest of the step does not run
+    // (ExecError ends the step, like the INTO syntax errors in execSelect).
+    if (misplacedOrderBy(stmt)) |f| {
+        switch (f.kind) {
+            .in_subquery => try diags.report(.err, f.tok.line, "PROC SQL: ORDER BY is not allowed inside a subquery or an in-line view — it may only end the whole query (SAS 9.4: ERROR 79-322: Expecting a )., the rest of the step is not executed)", .{}),
+            .before_set_op => try diags.report(.err, f.tok.line, "PROC SQL: ORDER BY must follow the last query of a UNION / EXCEPT / INTERSECT — it sorts the whole result (SAS 9.4: ERROR 22-322: Syntax error, the rest of the step is not executed)", .{}),
+        }
+        return error.ExecError;
+    }
     if (tkKw(stmt[0], "select")) {
         // execSelect returns null for a SELECT … INTO (print suppressed) — read the
         // processed row count from g_select_rows so &SQLOBS is right either way.
@@ -12938,4 +13003,103 @@ test "BUG-sqlobsinlineview: OBS=/FIRSTOBS= window the tables an in-line view rea
     try t.expect(!dg.hasErrors());
     try t.expectEqual(@as(usize, 6), lib.find("o1").?.rowCount());
     try t.expectEqual(@as(f64, 13), lib.find("o1").?.row(5)[0].num);
+}
+
+test "BUG-sqlinlinevieworderby: misplacedOrderBy finds an ORDER BY that cannot end the query" {
+    // Oracle, real SAS 9.4M9, one PROC SQL per statement. `in_subquery` rows log
+    // ERROR 79-322 "Expecting a )." (22-322 in some placements), `before_set_op`
+    // rows ERROR 22-322; every one sets NOEXEC and &SYSERR=1012. The `null` rows
+    // run and list at &SYSERR=0.
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const K = @FieldType(OrderByFault, "kind");
+    const Case = struct { src: []const u8, want: ?K };
+    const cases = [_]Case{
+        .{ .src = "select x from (select x from a order by x desc)", .want = .in_subquery },
+        .{ .src = "select t.x from (select x from a order by x desc) as t", .want = .in_subquery },
+        .{ .src = "select x from (select x from (select x from a order by x) as u) as t", .want = .in_subquery },
+        .{ .src = "select x from ((select x from a order by x desc))", .want = .in_subquery },
+        .{ .src = "select a.x from a, (select x from b order by x) as t where a.x=t.x", .want = .in_subquery },
+        .{ .src = "select a.x from a left join (select x from b order by x) as t on a.x=t.x", .want = .in_subquery },
+        .{ .src = "create table c as select x from (select x from a order by x)", .want = .in_subquery },
+        .{ .src = "create table c as (select x from a order by x)", .want = .in_subquery },
+        .{ .src = "insert into c select x from (select x from a order by x)", .want = .in_subquery },
+        .{ .src = "select x into :m from (select x from a order by x)", .want = .in_subquery },
+        .{ .src = "select x from a where x in (select x from b order by x)", .want = .in_subquery },
+        .{ .src = "select x from a where x not in (select x from b order by x)", .want = .in_subquery },
+        .{ .src = "select x from a where exists (select x from b where b.x=a.x order by x)", .want = .in_subquery },
+        .{ .src = "select x from a where x = (select max(x) from b order by 1)", .want = .in_subquery },
+        .{ .src = "select x from a where x < all (select x from b order by x)", .want = .in_subquery },
+        .{ .src = "select x, (select max(y) from b order by 1) as m from a", .want = .in_subquery },
+        .{ .src = "select x from a group by x having count(*) = (select 1 from b order by 1)", .want = .in_subquery },
+        .{ .src = "delete from d where x in (select x from b order by x)", .want = .in_subquery },
+        .{ .src = "update d set x = (select max(x) from b order by 1)", .want = .in_subquery },
+        .{ .src = "select x from a union (select x from b order by x)", .want = .in_subquery },
+        .{ .src = "select x from (select x from a union select x from b order by x)", .want = .in_subquery },
+        .{ .src = "(select x from a order by x desc)", .want = .in_subquery },
+        .{ .src = "select x from a order by x desc union select x from b", .want = .before_set_op },
+        .{ .src = "select x from a order by x except select x from b", .want = .before_set_op },
+        .{ .src = "select x from a order by x intersect select x from b", .want = .before_set_op },
+        .{ .src = "select x from a order by x desc outer union corr select x from b", .want = .before_set_op },
+        // accepted by SAS — must stay untouched
+        .{ .src = "select x from a order by x desc", .want = null },
+        .{ .src = "select x from (select x from a) order by x desc", .want = null },
+        .{ .src = "select x from (select x from a) as t order by x desc", .want = null },
+        .{ .src = "select x from (select x from a where x in (1,2,3)) order by x desc", .want = null },
+        .{ .src = "select x from a where x in (select x from b) order by x desc", .want = null },
+        .{ .src = "select x from a union select x from b order by x desc", .want = null },
+        .{ .src = "select x from a except select x from b order by x desc", .want = null },
+        .{ .src = "select x from a outer union corr select x from b order by x desc", .want = null },
+        .{ .src = "select x from a as o where x in (select x from b) union select x from b order by 1 desc", .want = null },
+        .{ .src = "create table c as select x from a union select x from b order by x desc", .want = null },
+        .{ .src = "create view v as select x from a order by x desc", .want = null },
+        .{ .src = "select x from a order by (select max(x) from b), x desc", .want = null },
+        // pass-through text is DBMS SQL, not PROC SQL
+        .{ .src = "select * from connection to db (select x from t order by x)", .want = null },
+        .{ .src = "execute (select x from t order by x) by db", .want = null },
+    };
+    for (cases) |c| {
+        var d = diag.Diagnostics.init(a);
+        const all = try lex.tokenize(a, c.src, &d);
+        const toks = all[0..stmtEnd(all, 0)];
+        const got = misplacedOrderBy(toks);
+        if (c.want) |w| {
+            try t.expect(got != null);
+            try t.expectEqual(w, got.?.kind);
+            try t.expect(tkKw(got.?.tok, "order"));
+        } else try t.expect(got == null);
+    }
+}
+
+test "BUG-sqlinlinevieworderby: a misplaced ORDER BY is a loud syntax ERROR that halts the step" {
+    // Asserted through the CAPTURED diagnostics reporter, never a real abort.
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    inline for (.{
+        .{ "select id from (select id from s order by id desc)", "not allowed inside a subquery" },
+        .{ "select id from s where id in (select id from s order by id)", "not allowed inside a subquery" },
+        .{ "select id from s order by id union select id from s", "must follow the last query" },
+    }) |c| {
+        diag.resetGap();
+        var d = diag.Diagnostics.init(a);
+        var lib = Library.init(a);
+        const ds = try a.create(Dataset);
+        ds.* = Dataset.init(a, "s");
+        _ = try ds.addColumn("id", .num);
+        try ds.appendRow(&.{numV(1)});
+        try ds.appendRow(&.{numV(2)});
+        try lib.put("s", ds);
+        const src = "proc sql noprint; select id into :ok trimmed from s; " ++ c[0] ++ "; select count(*) into :after from s; quit;";
+        runSql(a, &lib, &d, src) catch {};
+        try t.expectEqualStrings("1", lib.macroVar("ok").?); // the statement before it ran
+        var seen = false;
+        for (d.list.items) |m| {
+            if (m.severity == .err and std.mem.indexOf(u8, m.message, c[1]) != null) seen = true;
+        }
+        try t.expect(seen); // loud …
+        try t.expect(!diag.gapHit()); // … as a user error, not an opensas gap
+        try t.expect(lib.macroVar("after") == null); // the rest of the step did not run
+    }
 }
