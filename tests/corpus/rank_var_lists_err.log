@@ -1,0 +1,28 @@
+ERROR(L20): Variable c in list does not match type prescribed for this list.
+NOTE: The SAS System stopped processing this step because of errors.
+ERROR(L21): Variable c in list does not match type prescribed for this list.
+NOTE: The SAS System stopped processing this step because of errors.
+ERROR(L22): Variable c in list does not match type prescribed for this list.
+NOTE: The SAS System stopped processing this step because of errors.
+ERROR(L23): Variable c in list does not match type prescribed for this list.
+NOTE: The SAS System stopped processing this step because of errors.
+ERROR(L24): Variable c in list does not match type prescribed for this list.
+NOTE: The SAS System stopped processing this step because of errors.
+ERROR(L25): Number of VAR statement variables was not equal to the number of RANKS statement variables.
+NOTE: The SAS System stopped processing this step because of errors.
+ERROR: Starting variable after ending variable in data set.
+ERROR(L27): Variable NOPE not found.
+NOTE: The SAS System stopped processing this step because of errors.
+ERROR(L28): Variable NOPE not found.
+WARNING(L28): No variables found beginning with 'Q' in data set WORK.A.
+NOTE: The SAS System stopped processing this step because of errors.
+ERROR(L29): Variable X3 not found.
+NOTE: The SAS System stopped processing this step because of errors.
+WARNING(L30): No variables found beginning with 'Q' in data set WORK.A.
+WARNING(L30): No variables to rank. Output data set will be identical to input data set.
+ERROR(L30): RANKS statement given but the VAR statement was missing.
+NOTE: The SAS System stopped processing this step because of errors.
+WARNING(L32): No character variables found in data set WORK.N.
+WARNING(L32): No variables to rank. Output data set will be identical to input data set.
+ERROR(L33): Variable c in list does not match type prescribed for this list.
+NOTE: The SAS System stopped processing this step because of errors.

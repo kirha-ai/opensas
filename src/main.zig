@@ -3715,7 +3715,7 @@ fn runProc(a: std.mem.Allocator, listing_out: *std.ArrayList(u8), lib: *sas.exec
     const base_lists = for ([_][]const u8{ "print", "means", "summary", "sort", "transpose", "tabulate", "report", "compare", "rank", "standard", "export", "append", "datasets", "contents", "delete" }) |b| {
         if (eqi(proc, b)) break true;
     } else false;
-    const resolved: []const []const u8 = if (eqi(proc, "print")) &.{ "var", "id" } else if (eqi(proc, "means") or eqi(proc, "summary")) &.{ "var", "class", "id" } else &.{};
+    const resolved: []const []const u8 = if (eqi(proc, "print")) &.{ "var", "id" } else if (eqi(proc, "means") or eqi(proc, "summary")) &.{ "var", "class", "id" } else if (eqi(proc, "rank")) &.{"var"} else &.{};
     try sas.parser.nameRangeGuard(toks, diags, !base_lists, resolved);
     var discard: std.ArrayList(u8) = .empty;
     // STAT-CALIS-003: CALIS tests its tables itself (calis_groups.zig) and

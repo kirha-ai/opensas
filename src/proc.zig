@@ -7509,8 +7509,10 @@ pub fn runRank(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) diag.E
         if (tkKw(toks[i], "by") and vars.items.len == 0) by_first = true;
         if (tkKw(toks[i], "var")) {
             i += 1;
+            // GAP-rankvarlists: `pfx:`, `a--b`, `a-numeric-b` and the special
+            // lists stay in wire form until the data set is known
             while (i < toks.len and toks[i].tag != .semicolon) : (i += 1)
-                if (toks[i].tag == .name) try vars.append(arena, toks[i].text);
+                _ = try appendMeansListItem(arena, toks, &i, &vars);
         } else if (tkKw(toks[i], "ranks")) {
             i += 1;
             while (i < toks.len and toks[i].tag != .semicolon) : (i += 1)
@@ -7531,6 +7533,58 @@ pub fn runRank(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) diag.E
     const ds = try procInput(arena, raw, toks, diags); // WHERE stmt / data= options (BUG-procwhere)
     if (vars.items.len == 0) return unsupported("PROC RANK: no VAR variable");
 
+    // GAP-rankvarlists (SAS 9.4 runs): the VAR list resolves through the
+    // shared list expander BEFORE the name checks below — `_numeric_`,
+    // `_all_`, `_character_`, `x:`, `a--b`, `a-numeric-b`, `a-character-b`,
+    // in data set order, duplicates kept. These used to be looked up as one
+    // variable of that spelling ("Variable _NUMERIC_ not found."). A character
+    // variable a list brings in is the same type ERROR as one named outright.
+    // A prefix or special list matching nothing is a WARNING and drops out;
+    // a VAR list emptied that way ranks nothing and copies the input. An
+    // unknown name-range endpoint is "Variable X not found." like any name.
+    var var_unknown: std.ArrayList([]const u8) = .empty; // unknown name-range endpoints
+    var var_empty: std.ArrayList([]const u8) = .empty; // warnings for lists matching nothing
+    {
+        const shown = try @import("stat/variable_lists.zig").datasetName(arena, ds);
+        var w: usize = 0;
+        for (vars.items) |raw_n| {
+            const n = if (eqi(raw_n, "_char_")) "_character_" else raw_n; // the short alias
+            if (n.len > 0 and n[0] == 3) {
+                var parts = std.mem.splitScalar(u8, n[1..], 0);
+                var unknown = false;
+                for (0..2) |_| {
+                    const end = parts.next() orelse "";
+                    if (ds.indexOf(end) == null) {
+                        unknown = true;
+                        try var_unknown.append(arena, end);
+                    }
+                }
+                if (unknown) continue;
+            } else if (n.len > 1 and n[n.len - 1] == ':') {
+                const hit = for (ds.columns.items) |c| {
+                    if (std.ascii.startsWithIgnoreCase(c.name, n[0 .. n.len - 1])) break true;
+                } else false;
+                if (!hit) {
+                    try var_empty.append(arena, try std.fmt.allocPrint(arena, "No variables found beginning with '{s}' in data set {s}.", .{ try std.ascii.allocUpperString(arena, n[0 .. n.len - 1]), shown }));
+                    continue;
+                }
+            } else if (eqi(n, "_numeric_") or eqi(n, "_character_")) {
+                const want: VarType = if (eqi(n, "_numeric_")) .num else .char;
+                const hit = for (ds.columns.items) |c| {
+                    if (c.type == want) break true;
+                } else false;
+                if (!hit) {
+                    try var_empty.append(arena, try std.fmt.allocPrint(arena, "No {s} variables found in data set {s}.", .{ if (want == .num) @as([]const u8, "numeric") else "character", shown }));
+                    continue;
+                }
+            }
+            vars.items[w] = n;
+            w += 1;
+        }
+        vars.items.len = w;
+        try expandVarListPrefixes(arena, ds, &vars, diags, toks[1].line, "PROC RANK");
+    }
+
     // BUG-rankmissingvar (SAS 9.4 runs): every VAR and BY name must resolve,
     // a VAR variable must be numeric, and RANKS must name exactly one variable
     // per VAR variable. Each stops the step with an ERROR and writes no OUT=.
@@ -7549,14 +7603,27 @@ pub fn runRank(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) diag.E
                 bad = true;
                 diags.report(.err, toks[1].line, "Variable {s} not found.", .{try std.ascii.allocUpperString(arena, bn)}) catch {};
             };
-            if (!by_pass) for (vars.items) |vn| {
-                if (ds.indexOf(vn)) |vi| {
-                    if (ds.columns.items[vi].type == .num) continue;
-                    diags.report(.err, toks[1].line, "Variable {s} in list does not match type prescribed for this list.", .{ds.columns.items[vi].name}) catch {};
-                } else diags.report(.err, toks[1].line, "Variable {s} not found.", .{try std.ascii.allocUpperString(arena, vn)}) catch {};
-                bad = true;
-            };
+            if (!by_pass) {
+                for (vars.items) |vn| {
+                    if (ds.indexOf(vn)) |vi| {
+                        if (ds.columns.items[vi].type == .num) continue;
+                        diags.report(.err, toks[1].line, "Variable {s} in list does not match type prescribed for this list.", .{ds.columns.items[vi].name}) catch {};
+                    } else diags.report(.err, toks[1].line, "Variable {s} not found.", .{try std.ascii.allocUpperString(arena, vn)}) catch {};
+                    bad = true;
+                }
+                for (var_unknown.items) |vn| {
+                    bad = true;
+                    diags.report(.err, toks[1].line, "Variable {s} not found.", .{try std.ascii.allocUpperString(arena, vn)}) catch {};
+                }
+                for (var_empty.items) |msg| try diags.warnStatus(toks[1].line, "{s}", .{msg});
+            }
             if (bad) return; // the first failing statement ends the step
+        }
+        if (vars.items.len == 0 and ranks.items.len > 0) {
+            // every VAR list matched nothing (SAS 9.4 run)
+            try diags.warnStatus(toks[1].line, "No variables to rank. Output data set will be identical to input data set.", .{});
+            diags.report(.err, toks[1].line, "RANKS statement given but the VAR statement was missing.", .{}) catch {};
+            return;
         }
         if (!bad and ranks.items.len > 0 and ranks.items.len != vars.items.len) {
             bad = true;
@@ -7564,6 +7631,8 @@ pub fn runRank(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) diag.E
         }
         if (bad) return;
     }
+    if (vars.items.len == 0)
+        try diags.warnStatus(toks[1].line, "No variables to rank. Output data set will be identical to input data set.", .{});
 
     // output = a copy of the input, plus a RANKS column per ranks name (else the
     // rank replaces the VAR value in place).
