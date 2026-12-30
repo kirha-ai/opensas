@@ -2007,14 +2007,27 @@ pub fn readCsv(a: std.mem.Allocator, text: []const u8, name: []const u8) diag.Er
 /// reference (exec.resolveDataset) so it reflects the current library state —
 /// %XPT_CREAT enumerates TARGET members from it to drive its XPORT copy loop, and
 /// any dataset-listing program can read it (BUG-xptcreat-novtable).
+/// FEAT-dictcrdate (GH#130): CRDATE / MODATE sit where SAS 9.4's `describe table
+/// dictionary.tables` has them (after the member-type columns, before NOBS):
+/// `num format=DATETIME informat=DATETIME label='Date Created'` / `'Date
+/// Modified'`. The values are the Dataset's own stamps — the ones CONTENTS OUT=
+/// and ATTRN(dsid,'CRDTE'/'MODTE') report (SAS 9.4 run: all three agree).
+/// DICTIONARY.MEMBERS has neither column in SAS, so `buildVmember` has none.
 pub fn buildVtable(a: std.mem.Allocator, names: []const []const u8, datasets: []const *Dataset) std.mem.Allocator.Error!*Dataset {
     const ds = try a.create(Dataset);
     ds.* = Dataset.init(a, "vtable");
     _ = try ds.addColumn("libname", .char);
     _ = try ds.addColumn("memname", .char);
     _ = try ds.addColumn("memtype", .char);
+    _ = try ds.addColumn("crdate", .num);
+    _ = try ds.addColumn("modate", .num);
     _ = try ds.addColumn("nobs", .num);
     _ = try ds.addColumn("nvar", .num);
+    inline for (.{ .{ "crdate", "Date Created" }, .{ "modate", "Date Modified" } }) |c| {
+        ds.setFormat(c[0], "DATETIME.");
+        ds.setInformat(c[0], "DATETIME.");
+        ds.setLabel(c[0], c[1]);
+    }
     for (names, datasets) |nm, d| {
         var libn: []const u8 = "WORK";
         var memn = nm;
@@ -2026,6 +2039,8 @@ pub fn buildVtable(a: std.mem.Allocator, names: []const []const u8, datasets: []
             .{ .str = try upperDup(a, libn) },
             .{ .str = try upperDup(a, memn) },
             .{ .str = "DATA" },
+            if (d.crdate) |t| Value{ .num = t } else Value.missing,
+            if (d.modate orelse d.crdate) |t| Value{ .num = t } else Value.missing,
             .{ .num = @floatFromInt(d.rowCount()) },
             .{ .num = @floatFromInt(d.columns.items.len) },
         });
@@ -2037,6 +2052,8 @@ pub fn buildVtable(a: std.mem.Allocator, names: []const []const u8, datasets: []
     // against loaded members and across engine extensions (dm.sas7bdat + dm.csv
     // = one member DM). ponytail: disk-only rows carry MISSING nobs/nvar —
     // counting means parsing every member file; add when a program reads them.
+    // Their crdate/modate are MISSING for the same reason (a member is stamped
+    // when it is loaded, see Dataset.crdate).
     var seen: std.StringHashMapUnmanaged(void) = .empty;
     for (ds.rows.items) |r| { // in-memory rows, already upper-cased
         try seen.put(a, try std.fmt.allocPrint(a, "{s}.{s}", .{ r[0].str, r[1].str }), {});
@@ -2063,6 +2080,8 @@ pub fn buildVtable(a: std.mem.Allocator, names: []const []const u8, datasets: []
                 .{ .str = key[0..dot] },
                 .{ .str = key[dot + 1 ..] },
                 .{ .str = "DATA" },
+                Value.missing,
+                Value.missing,
                 Value.missing,
                 Value.missing,
             });
