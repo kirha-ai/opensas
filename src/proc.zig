@@ -8698,7 +8698,22 @@ fn appendRows(cx: ProcCtx, proc: []const u8, bn: []const u8, base: *Dataset, vie
     // BASE is mutated in place like PROC SORT's no-OUT= target — guard the
     // read-only libref BEFORE touching rows (GH#15 pattern, main.zig runSort).
     if (lib.readonlyOut(bn)) return lib.failReadonly(bn);
-    for (data.rows.items) |dr| {
+    // BASE= and DATA= can be the SAME member (`proc append base=a data=a;`
+    // doubles it in SAS 9.4): the loop below grows base.rows, which would
+    // free the very buffer it is iterating (BUG-appendselfcrash, a segfault
+    // past the first reallocation). Snapshot the source row list whenever the
+    // two buffers overlap, so exactly the rows present at entry are appended.
+    const src_rows: []const []const Value = blk: {
+        const d = data.rows.items;
+        const b = base.rows.allocatedSlice();
+        const d0 = @intFromPtr(d.ptr);
+        const b0 = @intFromPtr(b.ptr);
+        const overlap = d.len > 0 and b.len > 0 and
+            d0 < b0 + b.len * @sizeOf([]const Value) and b0 < d0 + d.len * @sizeOf([]const Value);
+        break :blk if (data == @as(*const Dataset, base) or overlap) try arena.dupe([]const Value, d) else d;
+    };
+    try base.rows.ensureUnusedCapacity(base.arena, src_rows.len);
+    for (src_rows) |dr| {
         const row = try arena.alloc(Value, base.columns.items.len);
         for (base.columns.items, 0..) |bc, k| {
             var v: Value = if (map[k] != null and compat[k]) dr[map[k].?] else if (bc.type == .char) .{ .str = "" } else Value.missing;
@@ -8925,6 +8940,14 @@ fn appendRun(cx: ProcCtx, proc: []const u8, bn: []const u8, raw: *Dataset, args:
     }
     if (cx.lib.encryptedMember(bn) != null or (cx.lib.find(bn) == null and dsfns.encryptedOnDisk(bn)))
         return failGap(diags, ln, "{s}: appending to encrypted member {s} is not supported", .{ proc, bn });
+    // SAS 9.4 run: a member appended to ITSELF doubles, but not under a WHERE
+    // on the DATA= side (where= option or WHERE statement) — that ERRORs and
+    // adds nothing. A where= on BASE= alone is fine (BUG-appendselfcrash).
+    if (cx.lib.find(bn) == raw and (wstmt != null or (try splitWhereOpts(arena, args.data_opts)).where.len > 0)) {
+        const q = if (std.mem.indexOfScalar(u8, raw.name, '.') == null) try std.fmt.allocPrint(arena, "WORK.{s}", .{raw.name}) else raw.name;
+        try diags.report(.err, ln, "Cannot append the file {s} to itself.", .{try std.ascii.allocUpperString(arena, q)});
+        return diags.fail(error.ExecError, ln, "File cannot be appended to itself when a WHERE statement is in effect.", .{});
+    }
     const data = (try procInputWith(arena, raw, args.data_opts, wstmt, diags, true)).ds;
     if (cx.lib.find(bn)) |base| {
         const view: ?[]const ?[]const u8 = if (args.base_opts.len > 0) try appendBaseView(arena, diags, base, args.base_opts, ln) else null;

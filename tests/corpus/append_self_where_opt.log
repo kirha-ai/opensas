@@ -1,0 +1,2 @@
+ERROR(L7): Cannot append the file WORK.C to itself.
+ERROR(L7): File cannot be appended to itself when a WHERE statement is in effect.
