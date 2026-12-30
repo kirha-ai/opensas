@@ -1746,6 +1746,10 @@ pub fn fileExistsRaw(path: []const u8) bool {
 /// (BUG-datasetsdeletedisk). Returns the number of files removed; a
 /// missing/unreadable dir is 0 (nothing to delete).
 pub fn deleteMemberFiles(a: std.mem.Allocator, dir_path: []const u8, stem: []const u8, prefix: bool) usize {
+    return deleteMemberFilesEx(a, dir_path, stem, prefix, false);
+}
+
+pub fn deleteMemberFilesEx(a: std.mem.Allocator, dir_path: []const u8, stem: []const u8, prefix: bool, skip_suppressed: bool) usize {
     const io = rawIo();
     var dir = std.Io.Dir.cwd().openDir(io, dir_path, .{ .iterate = true }) catch return 0;
     defer dir.close(io);
@@ -1762,7 +1766,8 @@ pub fn deleteMemberFiles(a: std.mem.Allocator, dir_path: []const u8, stem: []con
             std.ascii.startsWithIgnoreCase(e.name[0..dot], stem)
         else
             std.ascii.eqlIgnoreCase(e.name[0..dot], stem);
-        if (hit) victims.append(a, a.dupe(u8, e.name) catch continue) catch continue;
+        if (hit and !(skip_suppressed and dsfns.isSuppressed(dir_path, e.name[0..dot])))
+            victims.append(a, a.dupe(u8, e.name) catch continue) catch continue;
     }
     var removed: usize = 0;
     for (victims.items) |v| {
@@ -2093,6 +2098,7 @@ pub fn buildVtable(a: std.mem.Allocator, names: []const []const u8, datasets: []
             } else continue;
             // a dotted stem can't be a SAS member name (also skips odd sidecars)
             if (std.mem.indexOfScalar(u8, stem, '.') != null) continue;
+            if (dsfns.isSuppressed(lr.dir, stem)) continue;
             const key = try upperDup(a, try std.fmt.allocPrint(a, "{s}.{s}", .{ lr.name, stem }));
             const gop = try seen.getOrPut(a, key);
             if (gop.found_existing) continue;
@@ -2167,6 +2173,7 @@ pub fn buildVmember(a: std.mem.Allocator, names: []const []const u8, datasets: [
                 if (endsWithIgnoreCase(entry.name, ext)) break entry.name[0 .. entry.name.len - ext.len];
             } else continue;
             if (std.mem.indexOfScalar(u8, stem, '.') != null) continue;
+            if (dsfns.isSuppressed(lr.dir, stem)) continue;
             const key = try upperDup(a, try std.fmt.allocPrint(a, "{s}.{s}", .{ lr.name, stem }));
             const gop = try seen.getOrPut(a, key);
             if (gop.found_existing) continue;

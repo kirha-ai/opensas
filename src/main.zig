@@ -947,7 +947,12 @@ fn parseLibnames(a: std.mem.Allocator, diags: ?*sas.diag.Diagnostics, toks: []co
                 while (j < toks.len and toks[j].tag != .semicolon) j += 1;
             }
         }
-        try list.append(a, .{ .name = try a.dupe(u8, toks[i + 1].text), .dir = try normalizeSeps(a, toks[pi].text), .readonly = readonly });
+        // Keep the first declaration per libref name in the pre-pass so
+        // syncReadonlyRefs and bindDiskRefs agree with first-match findLibref;
+        // later runtime LIBNAME statements still validate above and replace the
+        // slot in execution order via rebindLibref.
+        if (findLibref(list.items, toks[i + 1].text) == null)
+            try list.append(a, .{ .name = try a.dupe(u8, toks[i + 1].text), .dir = try normalizeSeps(a, toks[pi].text), .readonly = readonly });
     }
     return list;
 }
@@ -1045,12 +1050,98 @@ fn syncReadonlyRefs(a: std.mem.Allocator, lib: *sas.exec.Library, librefs: []con
     lib.readonly_refs = ro.items;
 }
 
+/// Flush dirty members and pending PROC DATASETS CHANGE renames belonging to
+/// `old_lr` before `old_lr` is rebound to a different directory or flipped to
+/// read-only. Writes every dirty member through `old_lr` FIRST and unlinks a
+/// renamed source only after a verified write of its target (and only if the
+/// old name was not itself written back). When `dir_changed`, evicts all
+/// `old_lr.*` members from `ctx.lib` so the rebound libref never inherits or
+/// overwrites files in the new directory.
+fn flushPendingChangesForLibref(ctx: *StepCtx, old_lr: Libref, dir_changed: bool) !void {
+    const iov = ctx.io orelse return;
+    if (sas.io.endsWithIgnoreCase(old_lr.dir, ".sas7bdat") or sas.io.endsWithIgnoreCase(old_lr.dir, ".xpt")) return;
+
+    var written: std.ArrayList([]const u8) = .empty;
+    var i: usize = 0;
+    while (i < ctx.lib.names.items.len) {
+        const nm = ctx.lib.names.items[i];
+        const dot = std.mem.indexOfScalar(u8, nm, '.') orelse {
+            i += 1;
+            continue;
+        };
+        if (!eqi(nm[0..dot], old_lr.name)) {
+            i += 1;
+            continue;
+        }
+        const member = nm[dot + 1 ..];
+        const ds = ctx.lib.sets.items[i];
+        var wrote = false;
+        if (!old_lr.readonly and shouldPersist(ds, ctx.loaded_ro.items)) {
+            var intent = try ctx.lib.takeOutputIntent(nm);
+            defer {
+                if (intent) |*in| in.deinit();
+            }
+            const blocked = ds.write_blocked or (if (intent) |in| in.blocked else false);
+            var enc_ok = true;
+            if (!blocked) if (ctx.lib.encryptedMember(nm)) |em| {
+                if (intent == null or intent.?.algorithm != em.algorithm) {
+                    failLoud("Cannot save {s} without its original encryption settings.", .{nm});
+                    enc_ok = false;
+                }
+            };
+            if (!blocked and enc_ok) {
+                var intent_ptr: ?*const sas.io.EncryptionIntent = null;
+                if (intent) |*in| intent_ptr = in;
+                wrote = try writeMemberWithIntent(ctx.a, iov, old_lr, member, ds, intent_ptr);
+                if (wrote) try written.append(ctx.a, try ctx.a.dupe(u8, member));
+            }
+        }
+        if (dir_changed) {
+            ctx.lib.removeAt(i);
+            sas.dsfns.evictDiskCacheDir(old_lr.dir, member);
+        } else {
+            if (wrote) ds.read_only_loaded = true;
+            i += 1;
+        }
+    }
+
+    var idx: usize = 0;
+    while (idx < ctx.lib.pending_unlinks.items.len) {
+        const u = ctx.lib.pending_unlinks.items[idx];
+        if (!(sas.dsfns.dirsEqual(u.dir, old_lr.dir) and eqi(u.libref, old_lr.name))) {
+            idx += 1;
+            continue;
+        }
+        if (u.unlink_old) {
+            const target_written = for (written.items) |m| {
+                if (eqi(m, u.target_member)) break true;
+            } else false;
+            const old_written = for (written.items) |m| {
+                if (eqi(m, u.old_member)) break true;
+            } else false;
+            if (target_written and !old_written) {
+                _ = sas.io.deleteMemberFiles(ctx.a, u.dir, u.old_member, false);
+            }
+        }
+        // Always unsuppress when dropping the pending entry: either old_member
+        // was unlinked (file is gone) or the write failed (file is still on disk
+        // and must stay visible instead of staying permanently hidden).
+        sas.dsfns.unsuppressDiskDir(u.dir, u.old_member);
+        sas.dsfns.evictDiskCacheDir(u.dir, u.old_member);
+        _ = ctx.lib.pending_unlinks.swapRemove(idx);
+    }
+}
+
 /// Apply one runtime `libname` statement: update the existing entry in place
 /// (findLibref is first-match, so the slot must be REPLACED, not shadowed) or
 /// append a brand-new libref, then re-mirror into dsfns either way.
 fn rebindLibref(ctx: *StepCtx, lr: Libref) !void {
     blk: {
         for (ctx.librefs.items) |*old_ref| if (eqi(old_ref.name, lr.name)) {
+            const dir_changed = !sas.dsfns.dirsEqual(old_ref.dir, lr.dir);
+            const became_readonly = !old_ref.readonly and lr.readonly;
+            if (dir_changed or became_readonly)
+                try flushPendingChangesForLibref(ctx, old_ref.*, dir_changed);
             old_ref.* = lr;
             break :blk;
         };
@@ -1199,8 +1290,20 @@ fn runProcCopy(ctx: *StepCtx, toks: []const Token) sas.diag.Error!void {
         // out= libref fails the same way a DATA-step output to it would.
         const out_full = try std.fmt.allocPrint(a, "{s}.{s}", .{ out_lr.name, m });
         if (ctx.lib.invalidOut(out_full)) return ctx.lib.failInvalid(out_full);
-        try writeMember(a, iov, out_lr, m, ds);
-        sas.dsfns.evictDiskCache(out_full);
+        if (try writeMemberWithIntent(a, iov, out_lr, m, ds, null)) {
+            if (!sas.io.endsWithIgnoreCase(out_lr.dir, ".xpt") and !sas.io.endsWithIgnoreCase(out_lr.dir, ".sas7bdat")) {
+                // If `m` was a pending CHANGE target in `out_lr.dir`, its old
+                // file can now be unlinked; evict any stale in-memory copy of
+                // `m` in `out_lr.dir` so later reads and writeLibOutputs do not
+                // shadow or overwrite the freshly copied file.
+                ctx.lib.flushDeletedTarget(a, out_lr.dir, m);
+                _ = ctx.lib.evictDirAliases(out_lr.dir, m);
+                ctx.lib.cancelPendingUnlinkDir(out_lr.dir, m);
+                sas.dsfns.unsuppressDiskDir(out_lr.dir, m);
+                sas.dsfns.evictDiskCacheDir(out_lr.dir, m);
+            }
+            sas.dsfns.evictDiskCache(out_full);
+        }
     }
 }
 
@@ -1488,6 +1591,7 @@ fn loadLibInputs(a: std.mem.Allocator, io: Io, lib: *sas.exec.Library, librefs: 
                         if (sas.io.endsWithIgnoreCase(entry.name, ext)) break entry.name[0 .. entry.name.len - ext.len];
                     } else continue;
                     if (std.mem.indexOfScalar(u8, stem, '.') != null) continue;
+                    if (sas.dsfns.isSuppressed(two.lr.dir, stem)) continue;
                     const full = try std.fmt.allocPrint(a, "{s}.{s}", .{ two.lr.name, stem });
                     const key = try std.ascii.allocLowerString(a, full);
                     if ((try seen.getOrPut(a, key)).found_existing) continue;
@@ -1666,6 +1770,7 @@ fn loadLibInputs(a: std.mem.Allocator, io: Io, lib: *sas.exec.Library, librefs: 
         // Directory libref: discover the member file by name, auto-picking the
         // engine from its extension (`dir/member.csv|.xpt|.sas7bdat`). Encryption
         // options restrict the search to SAS7BDAT: no plaintext fallback.
+        if (sas.dsfns.isSuppressed(two.lr.dir, two.ds)) continue;
         for (sas.io.member_exts) |ext| {
             if (no_plaintext and !sas.io.endsWithIgnoreCase(ext, ".sas7bdat")) continue;
             var pbuf: [1024]u8 = undefined;
@@ -1781,6 +1886,8 @@ fn shouldPersist(ds: *sas.dataset.Dataset, loaded_ro: []const *sas.dataset.Datas
 }
 
 fn writeLibOutputs(a: std.mem.Allocator, io: Io, lib: *sas.exec.Library, librefs: []const Libref, loaded_ro: []const *sas.dataset.Dataset) !void {
+    const Written = struct { dir: []const u8, member: []const u8 };
+    var written: std.ArrayList(Written) = .empty;
     for (lib.names.items, 0..) |nm, i| {
         const two = splitTwoLevel(librefs, nm) orelse continue;
         if (two.lr.readonly) continue;
@@ -1802,12 +1909,25 @@ fn writeLibOutputs(a: std.mem.Allocator, io: Io, lib: *sas.exec.Library, librefs
         }
         var intent_ptr: ?*const sas.io.EncryptionIntent = null;
         if (intent) |*in| intent_ptr = in;
-        try writeMemberWithIntent(a, io, two.lr, two.ds, lib.sets.items[i], intent_ptr);
+        if (try writeMemberWithIntent(a, io, two.lr, two.ds, lib.sets.items[i], intent_ptr)) {
+            try written.append(a, .{ .dir = two.lr.dir, .member = two.ds });
+        }
     }
-    // Unlink old files from PROC DATASETS CHANGE only after all renamed targets
-    // have been written above (prevents data loss on early abort/error).
+    // Unlink old files from PROC DATASETS CHANGE only after the renamed target
+    // was verified written to the same directory AND the old name was not itself
+    // written back to disk (prevents data loss on abort, write error, or rebind,
+    // while still unlinking stale pre-CHANGE files if a 0-col recreation failed).
     for (lib.pending_unlinks.items) |u| {
-        _ = sas.io.deleteMemberFiles(a, u.dir, u.member, false);
+        if (!u.unlink_old) continue;
+        const target_written = for (written.items) |w| {
+            if (sas.dsfns.dirsEqual(w.dir, u.dir) and eqi(w.member, u.target_member)) break true;
+        } else false;
+        const old_written = for (written.items) |w| {
+            if (sas.dsfns.dirsEqual(w.dir, u.dir) and eqi(w.member, u.old_member)) break true;
+        } else false;
+        if (!target_written or old_written) continue;
+        _ = sas.io.deleteMemberFiles(a, u.dir, u.old_member, false);
+        sas.dsfns.unsuppressDiskDir(u.dir, u.old_member);
     }
     lib.pending_unlinks.clearRetainingCapacity();
 }
@@ -1817,7 +1937,7 @@ fn writeLibOutputs(a: std.mem.Allocator, io: Io, lib: *sas.exec.Library, librefs
 /// write through the binding CURRENT at copy time — the end-of-run pass only
 /// sees the libref's FINAL binding.
 fn writeMember(a: std.mem.Allocator, io: Io, lr: Libref, ds_name: []const u8, ds: *sas.dataset.Dataset) sas.diag.Error!void {
-    return writeMemberWithIntent(a, io, lr, ds_name, ds, null);
+    _ = try writeMemberWithIntent(a, io, lr, ds_name, ds, null);
 }
 
 fn replaceEncryptedMember(io: Io, path: []const u8, bytes: []const u8) !void {
@@ -1828,24 +1948,25 @@ fn replaceEncryptedMember(io: Io, path: []const u8, bytes: []const u8) !void {
     try file.replace(io);
 }
 
-fn writeMemberWithIntent(a: std.mem.Allocator, io: Io, lr: Libref, ds_name: []const u8, ds: *sas.dataset.Dataset, intent: ?*const sas.io.EncryptionIntent) sas.diag.Error!void {
-    if (ds.write_blocked) return;
+/// Returns `true` only when the target member was verified written to disk.
+fn writeMemberWithIntent(a: std.mem.Allocator, io: Io, lr: Libref, ds_name: []const u8, ds: *sas.dataset.Dataset, intent: ?*const sas.io.EncryptionIntent) sas.diag.Error!bool {
+    if (ds.write_blocked) return false;
     const encrypted = if (intent) |in| in.algorithm != .none else false;
     // A native companion may contain a unique index. Replacing the data
     // alone would leave the index pointing at the old observations.
     if (encrypted and try sas.io.hasIndex(a, lr.dir, ds_name)) {
         failLoud("Cannot replace indexed encrypted member {s}: SAS7BNDX updates are not supported.", .{ds_name});
-        return;
+        return false;
     }
     if (encrypted) {
         const in = intent.?;
         if (in.blocked or in.credential == null) {
             failLoud("SAS7BDAT encryption for {s}/{s} is blocked: no file was written", .{ lr.dir, ds_name });
-            return;
+            return false;
         }
         if (sas.io.endsWithIgnoreCase(lr.dir, ".xpt") or sas.io.endsWithIgnoreCase(lr.dir, ".sas7bdat")) {
             failLoud("ENCRYPT= is only supported for directory .sas7bdat members; {s} was not written", .{lr.dir});
-            return;
+            return false;
         }
     }
     // `libname o xport "f.xpt"` writes the member out as XPORT v5 to that file
@@ -1861,7 +1982,7 @@ fn writeMemberWithIntent(a: std.mem.Allocator, io: Io, lr: Libref, ds_name: []co
                     (ds_name.len > 8 and held.len == 8 and eqi(ds_name[0..8], held));
                 if (!same) {
                     failLoud("XPORT: {s} already holds member {s} — one member per transport file is supported; use a separate .xpt path per member (member {s} NOT written, {s} preserved)", .{ lr.dir, held, ds_name, held });
-                    return;
+                    return false;
                 }
             }
         } else |_| {}
@@ -1874,7 +1995,7 @@ fn writeMemberWithIntent(a: std.mem.Allocator, io: Io, lr: Libref, ds_name: []co
             error.OutOfMemory => return error.OutOfMemory,
             error.NotXport => { // reader-side tag; the writer can't hit it, but fail loud if it ever does
                 failLoud("XPORT write of {s} failed", .{ds_name});
-                return;
+                return false;
             },
         };
         // A real XPT-export macro makes the target dir via `X mkdir` — a no-op
@@ -1894,16 +2015,19 @@ fn writeMemberWithIntent(a: std.mem.Allocator, io: Io, lr: Libref, ds_name: []co
         // design tangle; scoping DLCREATEDIR to the BASE/V9 directory-member
         // write below (where the reported bug actually lives) sidesteps it.
         if (std.fs.path.dirname(lr.dir)) |parent| Io.Dir.cwd().createDirPath(io, parent) catch {};
-        Io.Dir.cwd().writeFile(io, .{ .sub_path = lr.dir, .data = bytes }) catch {};
-        return;
+        Io.Dir.cwd().writeFile(io, .{ .sub_path = lr.dir, .data = bytes }) catch |err| {
+            failLoud("Could not write XPORT member {s} ({t}).", .{ lr.dir, err });
+            return false;
+        };
+        return true;
     }
     // A `.sas7bdat` libref is a read-only source (no member path): skip.
-    if (sas.io.endsWithIgnoreCase(lr.dir, ".sas7bdat")) return;
+    if (sas.io.endsWithIgnoreCase(lr.dir, ".sas7bdat")) return false;
     // Don't shadow an `.xpt` source we read from (BUG-csvshadow): the loader
     // prefers binaries, so writing next to a `dir/member.xpt` would stop
     // exercising the XPORT reader on the next run.
     const xpt = try std.fmt.allocPrint(a, "{s}/{s}.xpt", .{ lr.dir, ds_name });
-    if (Io.Dir.cwd().access(io, xpt, .{})) |_| return else |_| {}
+    if (Io.Dir.cwd().access(io, xpt, .{})) |_| return false else |_| {}
 
     // BUG-libnamedircreate GH#118b: this used to run unconditionally — a
     // typo'd directory LIBNAME was silently vivified at write time, rc 0. Any
@@ -1916,7 +2040,7 @@ fn writeMemberWithIntent(a: std.mem.Allocator, io: Io, lr: Libref, ds_name: []co
     if (encrypted) {
         if (ds.columns.items.len == 0) {
             failLoud("SAS7BDAT encryption: {s}/{s}.sas7bdat NOT written — a 0-variable data set has no native representation", .{ lr.dir, ds_name });
-            return;
+            return false;
         }
         const in = intent.?;
         var wopts: sas.sas7bdat.WriteOptions = .{ .encryption = in.algorithm };
@@ -1925,13 +2049,13 @@ fn writeMemberWithIntent(a: std.mem.Allocator, io: Io, lr: Libref, ds_name: []co
             error.OutOfMemory => return error.OutOfMemory,
             error.KeyRequired, error.WrongKey, error.UnsupportedEncryption, error.PasswordRequired, error.Unsupported, error.NotSas7bdat, error.Damaged => {
                 failLoud("SAS7BDAT encryption for {s}/{s} failed — no encrypted or plaintext file was written", .{ lr.dir, ds_name });
-                return;
+                return false;
             },
         };
         const s7 = try std.fmt.allocPrint(a, "{s}/{s}.sas7bdat", .{ lr.dir, ds_name });
         replaceEncryptedMember(io, s7, s7bytes) catch |err| {
             failLoud("Could not write encrypted member {s} ({t}).", .{ s7, err });
-            return;
+            return false;
         };
         // Only remove old sidecars after the encrypted replacement succeeds.
         // Try both even if the first removal fails.
@@ -1942,7 +2066,7 @@ fn writeMemberWithIntent(a: std.mem.Allocator, io: Io, lr: Libref, ds_name: []co
                 else => failLoud("Encrypted member written but could not remove plaintext sidecar {s} ({t}).", .{ path, err }),
             };
         }
-        return;
+        return true;
     }
     // E-sas7write-hookup: persist a directory-LIBNAME member as native
     // `.sas7bdat` — the AUTHORITATIVE reload format (io.member_exts prefers it),
@@ -1989,26 +2113,40 @@ fn writeMemberWithIntent(a: std.mem.Allocator, io: Io, lr: Libref, ds_name: []co
         },
         error.KeyRequired, error.WrongKey, error.UnsupportedEncryption, error.PasswordRequired => {
             failLoud("SAS7BDAT write of {s}/{s} failed — no unencrypted copy was created", .{ lr.dir, ds_name });
-            return;
+            return false;
         },
     };
+    var wrote_s7 = false;
     if (s7bytes.len > 0) {
         const s7 = try std.fmt.allocPrint(a, "{s}/{s}.sas7bdat", .{ lr.dir, ds_name });
-        Io.Dir.cwd().writeFile(io, .{ .sub_path = s7, .data = s7bytes }) catch {};
+        Io.Dir.cwd().writeFile(io, .{ .sub_path = s7, .data = s7bytes }) catch |err| {
+            failLoud("Could not write member {s} ({t}).", .{ s7, err });
+            return false;
+        };
+        wrote_s7 = true;
     }
     const path = try std.fmt.allocPrint(a, "{s}/{s}.csv", .{ lr.dir, ds_name });
     const text = try sas.io.writeCsv(a, ds);
     // BUG-csvzerocolphantom: an empty body means the writer REFUSED (0 variables
     // — CSV has no encoding for it; it reported the gap itself). Skip the write
     // rather than leave a file that reloads as a lie, same shape as `s7bytes`.
-    if (text.len > 0) Io.Dir.cwd().writeFile(io, .{ .sub_path = path, .data = text }) catch {};
+    if (text.len > 0) {
+        Io.Dir.cwd().writeFile(io, .{ .sub_path = path, .data = text }) catch |err| {
+            failLoud("Could not write member {s} ({t}).", .{ path, err });
+            return false;
+        };
+    }
     // variable labels go in a SEPARATE `.labels` sidecar (the sas7bdat writer
     // carries type/length but not labels/formats yet) — unchanged behavior
     // (BUG-labelspersist); no file is written when nothing is labeled.
     if (try sas.io.labelSidecar(a, ds)) |meta| {
         const lpath = try std.fmt.allocPrint(a, "{s}/{s}{s}", .{ lr.dir, ds_name, sas.io.label_ext });
-        Io.Dir.cwd().writeFile(io, .{ .sub_path = lpath, .data = meta }) catch {};
+        Io.Dir.cwd().writeFile(io, .{ .sub_path = lpath, .data = meta }) catch |err| {
+            failLoud("Could not write member sidecar {s} ({t}).", .{ lpath, err });
+            return false;
+        };
     }
+    return wrote_s7;
 }
 
 /// Indices where a step begins: a `data`/`proc` name token at the very start or
@@ -12872,11 +13010,11 @@ test "GH#123 hold_retired clears when REG/GLM session ends" {
     try lib.put("big", d2);
     lib.endStep();
     try std.testing.expect(lib.hold_retired);
-    try std.testing.expectEqual(@as(usize, 1), lib.deferred_frees.items.len);
+    try std.testing.expectEqual(@as(usize, 1), lib.deferredFreeCount());
 
     lib.releaseRetiredHold();
     try std.testing.expect(!lib.hold_retired);
-    try std.testing.expectEqual(@as(usize, 0), lib.deferred_frees.items.len);
+    try std.testing.expectEqual(@as(usize, 0), lib.deferredFreeCount());
 }
 
 test "GH#123 OPEN disk cache evicts on DELETE and DSNAME preserves libref" {
@@ -13263,4 +13401,362 @@ test "GH#123 adversarial cache eviction, encrypted delete reuse, deferred CHANGE
     try dir.dir.writeFile(std.testing.io, .{ .sub_path = "bad3.sas7bdat", .data = "not a SAS data set" });
     try std.testing.expectEqual(@as(u8, 0), try rcOfIo(a, &out, try std.mem.concat(a, u8, &.{ prefix,
         "data a; x=1; run; proc contents data=a out=o._all_; run;" }), &log, std.testing.io));
+}
+
+test "GH#123 Round-4 two-run disk tests: CHANGE + rebind, readers, COPY, _ALL_ _LAST_, and follow-up matrix" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    defer resetRcSignals();
+    const a = arena.allocator();
+    const io_ = std.testing.io;
+    var out: std.ArrayList(u8) = .empty;
+    var log: []const u8 = "";
+
+    // Case 1: CHANGE a=b followed by LIBNAME o "alt" rebind must flush b to lib,
+    // unlink lib/a, and leave alt/b (88) and alt/a (99) untouched.
+    {
+        var libd = std.testing.tmpDir(.{});
+        defer libd.cleanup();
+        var altd = std.testing.tmpDir(.{});
+        defer altd.cleanup();
+        const lp = try libd.dir.realPathFileAlloc(io_, ".", a);
+        const ap = try altd.dir.realPathFileAlloc(io_, ".", a);
+        // Seed
+        try std.testing.expectEqual(@as(u8, 0), try rcOfIo(a, &out, try std.fmt.allocPrint(a,
+            "libname o '{s}'; libname p '{s}'; data o.a; do k=3,1,2; output; end; run; data p.b; k=88; run; data p.a; k=99; run;", .{ lp, ap }), &log, io_));
+        // Run 1: CHANGE + rebind + alias read after rebind
+        try std.testing.expectEqual(@as(u8, 0), try rcOfIo(a, &out, try std.fmt.allocPrint(a,
+            "libname o '{s}'; libname o2 '{s}/'; libname p '{s}'; proc datasets lib=o nolist; change a=b; quit; libname o '{s}'; proc print data=o2.b noobs; run; proc print data=o.b noobs; run;", .{ lp, lp, ap, ap }), &log, io_));
+        try std.testing.expect(std.mem.indexOf(u8, out.items, "3") != null);
+        try std.testing.expect(std.mem.indexOf(u8, out.items, "88") != null);
+        // Disk state check
+        try libd.dir.access(io_, "b.sas7bdat", .{});
+        try std.testing.expectError(error.FileNotFound, libd.dir.access(io_, "a.sas7bdat", .{}));
+        try altd.dir.access(io_, "b.sas7bdat", .{});
+        try altd.dir.access(io_, "a.sas7bdat", .{});
+        // Run 2: fresh read from disk
+        try std.testing.expectEqual(@as(u8, 0), try rcOfIo(a, &out, try std.fmt.allocPrint(a,
+            "libname o '{s}'; libname p '{s}'; data _null_; set o.b; put 'OB=' k; run; data _null_; set p.b; put 'PB=' k; run; data _null_; set p.a; put 'PA=' k; run;", .{ lp, ap }), &log, io_));
+        try std.testing.expect(std.mem.indexOf(u8, log, "OB=3") != null);
+        try std.testing.expect(std.mem.indexOf(u8, log, "OB=1") != null);
+        try std.testing.expect(std.mem.indexOf(u8, log, "OB=2") != null);
+        try std.testing.expect(std.mem.indexOf(u8, log, "PB=88") != null);
+        try std.testing.expect(std.mem.indexOf(u8, log, "PA=99") != null);
+        try std.testing.expect(std.mem.indexOf(u8, log, "PB=3") == null);
+    }
+
+    // Case 1b: CHANGE a=b followed by LIBNAME o "lib" access=readonly flushes before flipping readonly.
+    {
+        var libd = std.testing.tmpDir(.{});
+        defer libd.cleanup();
+        const lp = try libd.dir.realPathFileAlloc(io_, ".", a);
+        try std.testing.expectEqual(@as(u8, 0), try rcOfIo(a, &out, try std.fmt.allocPrint(a,
+            "libname o '{s}'; data o.a; k=42; run;", .{lp}), &log, io_));
+        try std.testing.expectEqual(@as(u8, 0), try rcOfIo(a, &out, try std.fmt.allocPrint(a,
+            "libname o '{s}'; proc datasets lib=o nolist; change a=b; quit; libname o '{s}' access=readonly;", .{ lp, lp }), &log, io_));
+        try libd.dir.access(io_, "b.sas7bdat", .{});
+        try std.testing.expectError(error.FileNotFound, libd.dir.access(io_, "a.sas7bdat", .{}));
+        try std.testing.expectEqual(@as(u8, 0), try rcOfIo(a, &out, try std.fmt.allocPrint(a,
+            "libname o '{s}'; data _null_; set o.b; put 'RO=' k; run;", .{lp}), &log, io_));
+        try std.testing.expect(std.mem.indexOf(u8, log, "RO=42") != null);
+    }
+
+    // Case 2a & 2b & 2c: CHANGE a=b + CONTENTS _ALL_ + alias o2.a + OPEN cache + dictionary.tables/members.
+    {
+        var libd = std.testing.tmpDir(.{});
+        defer libd.cleanup();
+        const lp = try libd.dir.realPathFileAlloc(io_, ".", a);
+        try std.testing.expectEqual(@as(u8, 0), try rcOfIo(a, &out, try std.fmt.allocPrint(a,
+            "libname o '{s}'; data o.a; do k=3,1,2; output; end; run;", .{lp}), &log, io_));
+        // 2a + 2c: EXIST before/after CONTENTS _ALL_, dictionary.tables, dictionary.members
+        try std.testing.expectEqual(@as(u8, 0), try rcOfIo(a, &out, try std.fmt.allocPrint(a,
+            "libname o '{s}'; libname o2 '{s}/';" ++
+                "%let d0=%sysfunc(open(o2.a)); %let c0=%sysfunc(close(&d0));" ++
+                "proc datasets lib=o nolist; change a=b; quit;" ++
+                "data _null_; e=exist('o.a'); e2=exist('o2.a'); d2=open('o2.a'); put 'BEFORE=' e e2 d2; run;" ++
+                "proc contents data=o._all_ short; run;" ++
+                "data _null_; e=exist('o.a'); put 'AFTER=' e; run;" ++
+                "proc sql noprint; select memname into :vt separated by ',' from dictionary.tables where libname='O';" ++
+                "select memname into :vm separated by ',' from dictionary.members where libname='O'; quit;" ++
+                "%put VT=&vt VM=&vm;", .{ lp, lp }), &log, io_));
+        try std.testing.expect(std.mem.indexOf(u8, log, "BEFORE=0 0 0") != null);
+        try std.testing.expect(std.mem.indexOf(u8, log, "AFTER=0") != null);
+        try std.testing.expect(std.mem.indexOf(u8, log, "VT=B VM=B") != null);
+        try libd.dir.access(io_, "b.sas7bdat", .{});
+        try std.testing.expectError(error.FileNotFound, libd.dir.access(io_, "a.sas7bdat", .{}));
+        // 2b: Alias read o2.a after CHANGE a=b must fail does-not-exist and still leave only b on disk.
+        var libd2 = std.testing.tmpDir(.{});
+        defer libd2.cleanup();
+        const lp2 = try libd2.dir.realPathFileAlloc(io_, ".", a);
+        try std.testing.expectEqual(@as(u8, 0), try rcOfIo(a, &out, try std.fmt.allocPrint(a,
+            "libname o '{s}'; data o.a; do k=3,1,2; output; end; run;", .{lp2}), &log, io_));
+        try std.testing.expectEqual(@as(u8, 1), try rcOfIo(a, &out, try std.fmt.allocPrint(a,
+            "libname o '{s}'; libname o2 '{s}/'; proc datasets lib=o nolist; change a=b; quit; proc print data=o2.a; run;", .{ lp2, lp2 }), &log, io_));
+        try std.testing.expect(std.mem.indexOf(u8, log, "PROC PRINT with no dataset") != null);
+        try std.testing.expectEqual(@as(usize, 0), out.items.len);
+        try libd2.dir.access(io_, "b.sas7bdat", .{});
+        try std.testing.expectError(error.FileNotFound, libd2.dir.access(io_, "a.sas7bdat", .{}));
+    }
+
+    // Case 3: CHANGE a=b + PROC COPY in=p out=o; select a; preserves both o.b (3,1,2) and o.a (99).
+    {
+        var libd = std.testing.tmpDir(.{});
+        defer libd.cleanup();
+        var altd = std.testing.tmpDir(.{});
+        defer altd.cleanup();
+        const lp = try libd.dir.realPathFileAlloc(io_, ".", a);
+        const ap = try altd.dir.realPathFileAlloc(io_, ".", a);
+        try std.testing.expectEqual(@as(u8, 0), try rcOfIo(a, &out, try std.fmt.allocPrint(a,
+            "libname o '{s}'; libname p '{s}'; data o.a; do k=3,1,2; output; end; run; data p.a; k=99; run;", .{ lp, ap }), &log, io_));
+        try std.testing.expectEqual(@as(u8, 0), try rcOfIo(a, &out, try std.fmt.allocPrint(a,
+            "libname o '{s}'; libname p '{s}'; proc datasets lib=o nolist; change a=b; quit; proc copy in=p out=o; select a; run;", .{ lp, ap }), &log, io_));
+        try libd.dir.access(io_, "a.sas7bdat", .{});
+        try libd.dir.access(io_, "b.sas7bdat", .{});
+        try std.testing.expectEqual(@as(u8, 0), try rcOfIo(a, &out, try std.fmt.allocPrint(a,
+            "libname o '{s}'; data _null_; set o.a; put 'OA=' k; run; data _null_; set o.b; put 'OB=' k; run;", .{lp}), &log, io_));
+        try std.testing.expect(std.mem.indexOf(u8, log, "OA=99") != null);
+        try std.testing.expect(std.mem.indexOf(u8, log, "OB=3") != null);
+    }
+
+    // Case 4: PROC CONTENTS data=o._all_ short; run; proc sort; by k; run; errors _last_ and leaves o.a unsorted.
+    {
+        var libd = std.testing.tmpDir(.{});
+        defer libd.cleanup();
+        const lp = try libd.dir.realPathFileAlloc(io_, ".", a);
+        try std.testing.expectEqual(@as(u8, 0), try rcOfIo(a, &out, try std.fmt.allocPrint(a,
+            "libname o '{s}'; data o.a; do k=3,1,2; output; end; run;", .{lp}), &log, io_));
+        try std.testing.expectEqual(@as(u8, 1), try rcOfIo(a, &out, try std.fmt.allocPrint(a,
+            "libname o '{s}'; proc contents data=o._all_ short; run; proc sort; by k; run;", .{lp}), &log, io_));
+        try std.testing.expect(std.mem.indexOf(u8, log, "File _last_ does not exist") != null);
+        try std.testing.expectEqual(@as(u8, 0), try rcOfIo(a, &out, try std.fmt.allocPrint(a,
+            "libname o '{s}'; data _null_; set o.a; length s $20; retain s ''; s=catx(',',s,k); if _n_=3 then put 'ORD=' s; run;", .{lp}), &log, io_));
+        try std.testing.expect(std.mem.indexOf(u8, log, "ORD=3,1,2") != null);
+    }
+
+    // Follow-up matrix: chained CHANGE, swap-back, reuse old name, DELETE target, DELETE old, KILL, APPEND, ENDSAS, ABORT.
+    {
+        var d = std.testing.tmpDir(.{});
+        defer d.cleanup();
+        const lp = try d.dir.realPathFileAlloc(io_, ".", a);
+        const pfx = try std.fmt.allocPrint(a, "libname o '{s}'; ", .{lp});
+
+        // Chained CHANGE a=b; CHANGE b=c;
+        try std.testing.expectEqual(@as(u8, 0), try rcOfIo(a, &out, try std.mem.concat(a, u8, &.{ pfx, "data o.a; k=11; run;" }), &log, io_));
+        try std.testing.expectEqual(@as(u8, 0), try rcOfIo(a, &out, try std.mem.concat(a, u8, &.{ pfx, "proc datasets lib=o nolist; change a=b; change b=c; quit;" }), &log, io_));
+        try d.dir.access(io_, "c.sas7bdat", .{});
+        try std.testing.expectError(error.FileNotFound, d.dir.access(io_, "a.sas7bdat", .{}));
+        try std.testing.expectError(error.FileNotFound, d.dir.access(io_, "b.sas7bdat", .{}));
+        try std.testing.expectEqual(@as(u8, 0), try rcOfIo(a, &out, try std.mem.concat(a, u8, &.{ pfx, "data _null_; set o.c; put 'C=' k; run;" }), &log, io_));
+        try std.testing.expect(std.mem.indexOf(u8, log, "C=11") != null);
+
+        // CHANGE c=d; DELETE d; must remove both d and old c from disk!
+        try std.testing.expectEqual(@as(u8, 0), try rcOfIo(a, &out, try std.mem.concat(a, u8, &.{ pfx, "proc datasets lib=o nolist; change c=d; delete d; quit;" }), &log, io_));
+        try std.testing.expectError(error.FileNotFound, d.dir.access(io_, "c.sas7bdat", .{}));
+        try std.testing.expectError(error.FileNotFound, d.dir.access(io_, "d.sas7bdat", .{}));
+
+        // CHANGE a=b; CHANGE c=a; (reuse old name via second CHANGE)
+        try std.testing.expectEqual(@as(u8, 0), try rcOfIo(a, &out, try std.mem.concat(a, u8, &.{ pfx, "data o.a; k=1; run; data o.c; k=3; run;" }), &log, io_));
+        try std.testing.expectEqual(@as(u8, 0), try rcOfIo(a, &out, try std.mem.concat(a, u8, &.{ pfx, "proc datasets lib=o nolist; change a=b; change c=a; quit;" }), &log, io_));
+        try d.dir.access(io_, "a.sas7bdat", .{});
+        try d.dir.access(io_, "b.sas7bdat", .{});
+        try std.testing.expectError(error.FileNotFound, d.dir.access(io_, "c.sas7bdat", .{}));
+        try std.testing.expectEqual(@as(u8, 0), try rcOfIo(a, &out, try std.mem.concat(a, u8, &.{ pfx, "data _null_; set o.a; put 'A=' k; run; data _null_; set o.b; put 'B=' k; run;" }), &log, io_));
+        try std.testing.expect(std.mem.indexOf(u8, log, "A=3") != null);
+        try std.testing.expect(std.mem.indexOf(u8, log, "B=1") != null);
+
+        // CHANGE b=z; DELETE b; (deleting old name must note not-found and keep z on disk)
+        try std.testing.expectEqual(@as(u8, 0), try rcOfIo(a, &out, try std.mem.concat(a, u8, &.{ pfx, "proc datasets lib=o nolist; change b=z; delete b; quit;" }), &log, io_));
+        try std.testing.expect(std.mem.indexOf(u8, log, "was not found") != null);
+        try d.dir.access(io_, "z.sas7bdat", .{});
+        try std.testing.expectError(error.FileNotFound, d.dir.access(io_, "b.sas7bdat", .{}));
+
+        // CHANGE z=q; PROC APPEND base=o.z data=work.x; keeps both q (1) and new z (55).
+        try std.testing.expectEqual(@as(u8, 0), try rcOfIo(a, &out, try std.mem.concat(a, u8, &.{ pfx, "proc datasets lib=o nolist; change z=q; quit; data work.x; k=55; run; proc append base=o.z data=work.x; run;" }), &log, io_));
+        try d.dir.access(io_, "q.sas7bdat", .{});
+        try d.dir.access(io_, "z.sas7bdat", .{});
+        try std.testing.expectEqual(@as(u8, 0), try rcOfIo(a, &out, try std.mem.concat(a, u8, &.{ pfx, "data _null_; set o.q; put 'Q=' k; run; data _null_; set o.z; put 'Z=' k; run;" }), &log, io_));
+        try std.testing.expect(std.mem.indexOf(u8, log, "Q=1") != null);
+        try std.testing.expect(std.mem.indexOf(u8, log, "Z=55") != null);
+
+        // CHANGE q=r; KILL; clears everything including suppressed q, and recreating o.q works.
+        try std.testing.expectEqual(@as(u8, 0), try rcOfIo(a, &out, try std.mem.concat(a, u8, &.{ pfx, "proc datasets lib=o nolist; change q=r; quit; proc datasets lib=o kill nolist; quit; data o.q; k=99; run;" }), &log, io_));
+        try d.dir.access(io_, "q.sas7bdat", .{});
+        try std.testing.expectError(error.FileNotFound, d.dir.access(io_, "r.sas7bdat", .{}));
+        try std.testing.expectError(error.FileNotFound, d.dir.access(io_, "a.sas7bdat", .{}));
+        try std.testing.expectError(error.FileNotFound, d.dir.access(io_, "z.sas7bdat", .{}));
+
+        // CHANGE q=w; ENDSAS; persists w and unlinks q; CHANGE w=v; ABORT ABEND 3;
+        // still flushes the completed prior CHANGE (v persists with k=99, w unlinked).
+        try std.testing.expectEqual(@as(u8, 0), try rcOfIo(a, &out, try std.mem.concat(a, u8, &.{ pfx, "proc datasets lib=o nolist; change q=w; quit; endsas;" }), &log, io_));
+        try d.dir.access(io_, "w.sas7bdat", .{});
+        try std.testing.expectError(error.FileNotFound, d.dir.access(io_, "q.sas7bdat", .{}));
+
+        try std.testing.expectEqual(@as(u8, 3), try rcOfIo(a, &out, try std.mem.concat(a, u8, &.{ pfx, "proc datasets lib=o nolist; change w=v; quit; data _null_; abort abend 3; run;" }), &log, io_));
+        try d.dir.access(io_, "v.sas7bdat", .{});
+        try std.testing.expectError(error.FileNotFound, d.dir.access(io_, "w.sas7bdat", .{}));
+        try std.testing.expectEqual(@as(u8, 0), try rcOfIo(a, &out, try std.mem.concat(a, u8, &.{ pfx, "data _null_; set o.v; put 'V=' k; run;" }), &log, io_));
+        try std.testing.expect(std.mem.indexOf(u8, log, "V=99") != null);
+    }
+}
+
+test "GH#123 OPEN->replace->CLOSE loop sweeps deferred_frees at step end without REG/GLM" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var lib = sas.exec.Library.init(a);
+    lib.backing = std.testing.allocator;
+    defer lib.deinit();
+    sas.dsfns.resetPerRun();
+    defer sas.dsfns.resetPerRun();
+    sas.dsfns.bind(&lib);
+
+    const init_ds = try lib.createDataset("big");
+    _ = try init_ds.addColumn("x", .num);
+    try init_ds.appendRow(&.{.{ .num = 0 }});
+    try lib.put("big", init_ds);
+
+    // Repeat 25 times: OPEN(big) -> replace big while cursor is open -> CLOSE -> endStep.
+    // deferredFreeCount must be 1 while open and 0 right after CLOSE's step ends.
+    for (1..26) |iter| {
+        const dsid = sas.dsfns.open("big");
+        try std.testing.expect(dsid > 0);
+        lib.beginStep();
+        const next_ds = try lib.createDataset("big");
+        _ = try next_ds.addColumn("x", .num);
+        try next_ds.appendRow(&.{.{ .num = @floatFromInt(iter) }});
+        try lib.put("big", next_ds);
+        lib.endStep();
+        try std.testing.expectEqual(@as(usize, 1), lib.deferredFreeCount());
+
+        lib.beginStep();
+        try std.testing.expectEqual(@as(f64, 0), sas.dsfns.close(dsid));
+        lib.endStep();
+        try std.testing.expectEqual(@as(usize, 0), lib.deferredFreeCount());
+    }
+}
+
+test "GH#123 Round-4 auditor edge cases: swap-back, 3-way cycle, dirty rebind, alias DELETE/COPY/APPEND, 0-col, path norm" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    defer resetRcSignals();
+    const a = arena.allocator();
+    const io_ = std.testing.io;
+    var out: std.ArrayList(u8) = .empty;
+    var log: []const u8 = "";
+
+    // 1. Swap-back + rename (`CHANGE a=b; CHANGE b=a; CHANGE a=c;`) and 3-way cycle + rename/delete.
+    {
+        var d = std.testing.tmpDir(.{});
+        defer d.cleanup();
+        const lp = try d.dir.realPathFileAlloc(io_, ".", a);
+        const pfx = try std.fmt.allocPrint(a, "libname o '{s}'; ", .{lp});
+        try std.testing.expectEqual(@as(u8, 0), try rcOfIo(a, &out, try std.mem.concat(a, u8, &.{ pfx, "data o.a; k=1; run;" }), &log, io_));
+        try std.testing.expectEqual(@as(u8, 0), try rcOfIo(a, &out, try std.mem.concat(a, u8, &.{ pfx, "proc datasets lib=o nolist; change a=b; change b=a; change a=c; quit;" }), &log, io_));
+        try d.dir.access(io_, "c.sas7bdat", .{});
+        try std.testing.expectError(error.FileNotFound, d.dir.access(io_, "a.sas7bdat", .{}));
+        try std.testing.expectError(error.FileNotFound, d.dir.access(io_, "b.sas7bdat", .{}));
+
+        // 3-way swap + rename (`a->tmp, b->a, tmp->b, b->c`): leaves a (old b=2) and c (old a=1), no b/tmp.
+        try std.testing.expectEqual(@as(u8, 0), try rcOfIo(a, &out, try std.mem.concat(a, u8, &.{ pfx, "proc datasets lib=o kill nolist; quit; data o.a; k=1; run; data o.b; k=2; run;" }), &log, io_));
+        try std.testing.expectEqual(@as(u8, 0), try rcOfIo(a, &out, try std.mem.concat(a, u8, &.{ pfx, "proc datasets lib=o nolist; change a=tmp; change b=a; change tmp=b; change b=c; quit;" }), &log, io_));
+        try d.dir.access(io_, "a.sas7bdat", .{});
+        try d.dir.access(io_, "c.sas7bdat", .{});
+        try std.testing.expectError(error.FileNotFound, d.dir.access(io_, "b.sas7bdat", .{}));
+        try std.testing.expectError(error.FileNotFound, d.dir.access(io_, "tmp.sas7bdat", .{}));
+        try std.testing.expectEqual(@as(u8, 0), try rcOfIo(a, &out, try std.mem.concat(a, u8, &.{ pfx, "data _null_; set o.a; put 'A=' k; run; data _null_; set o.c; put 'C=' k; run;" }), &log, io_));
+        try std.testing.expect(std.mem.indexOf(u8, log, "A=2") != null);
+        try std.testing.expect(std.mem.indexOf(u8, log, "C=1") != null);
+
+        // 3-way swap + DELETE a: leaves only b (old a=1), no a.
+        try std.testing.expectEqual(@as(u8, 0), try rcOfIo(a, &out, try std.mem.concat(a, u8, &.{ pfx, "proc datasets lib=o kill nolist; quit; data o.a; k=1; run; data o.b; k=2; run;" }), &log, io_));
+        try std.testing.expectEqual(@as(u8, 0), try rcOfIo(a, &out, try std.mem.concat(a, u8, &.{ pfx, "proc datasets lib=o nolist; change a=tmp; change b=a; change tmp=b; delete a; quit;" }), &log, io_));
+        try d.dir.access(io_, "b.sas7bdat", .{});
+        try std.testing.expectError(error.FileNotFound, d.dir.access(io_, "a.sas7bdat", .{}));
+        try std.testing.expectEqual(@as(u8, 0), try rcOfIo(a, &out, try std.mem.concat(a, u8, &.{ pfx, "data _null_; set o.b; put 'B=' k; run;" }), &log, io_));
+        try std.testing.expect(std.mem.indexOf(u8, log, "B=1") != null);
+    }
+
+    // 2. CHANGE a=b + recreate o.a (k=5) + LIBNAME o 'alt': flushes BOTH b (1) and a (5) to lib, leaves alt/a (99) untouched.
+    {
+        var libd = std.testing.tmpDir(.{});
+        defer libd.cleanup();
+        var altd = std.testing.tmpDir(.{});
+        defer altd.cleanup();
+        const lp = try libd.dir.realPathFileAlloc(io_, ".", a);
+        const ap = try altd.dir.realPathFileAlloc(io_, ".", a);
+        try std.testing.expectEqual(@as(u8, 0), try rcOfIo(a, &out, try std.fmt.allocPrint(a,
+            "libname o '{s}'; libname p '{s}'; data o.a; k=1; run; data p.a; k=99; run;", .{ lp, ap }), &log, io_));
+        try std.testing.expectEqual(@as(u8, 0), try rcOfIo(a, &out, try std.fmt.allocPrint(a,
+            "libname o '{s}'; proc datasets lib=o nolist; change a=b; quit; data o.a; k=5; run; libname o '{s}';", .{ lp, ap }), &log, io_));
+        try std.testing.expectEqual(@as(u8, 0), try rcOfIo(a, &out, try std.fmt.allocPrint(a,
+            "libname o '{s}'; libname p '{s}'; data _null_; set o.a; put 'OA=' k; run; data _null_; set o.b; put 'OB=' k; run; data _null_; set p.a; put 'PA=' k; run;", .{ lp, ap }), &log, io_));
+        try std.testing.expect(std.mem.indexOf(u8, log, "OA=5") != null);
+        try std.testing.expect(std.mem.indexOf(u8, log, "OB=1") != null);
+        try std.testing.expect(std.mem.indexOf(u8, log, "PA=99") != null);
+    }
+
+    // 3. Alias libref DELETE / DROP TABLE / DELETE pfx: / KILL / APPEND / path normalization (`//`, `/./`).
+    {
+        var d = std.testing.tmpDir(.{});
+        defer d.cleanup();
+        const lp = try d.dir.realPathFileAlloc(io_, ".", a);
+        // Alias DELETE b after CHANGE a=b removes both b and lib/a without spurious not-found.
+        try std.testing.expectEqual(@as(u8, 0), try rcOfIo(a, &out, try std.fmt.allocPrint(a,
+            "libname o '{s}'; data o.a; k=1; run;", .{lp}), &log, io_));
+        try std.testing.expectEqual(@as(u8, 0), try rcOfIo(a, &out, try std.fmt.allocPrint(a,
+            "libname o '{s}'; libname o2 '{s}/./'; proc datasets lib=o nolist; change a=b; quit; proc datasets lib=o2 nolist; delete b; quit;", .{ lp, lp }), &log, io_));
+        try std.testing.expect(std.mem.indexOf(u8, log, "was not found") == null);
+        try std.testing.expectError(error.FileNotFound, d.dir.access(io_, "a.sas7bdat", .{}));
+        try std.testing.expectError(error.FileNotFound, d.dir.access(io_, "b.sas7bdat", .{}));
+
+        // Alias KILL after CHANGE a=b removes o.b from memory too so nothing is written back.
+        try std.testing.expectEqual(@as(u8, 0), try rcOfIo(a, &out, try std.fmt.allocPrint(a,
+            "libname o '{s}'; data o.a; k=1; run;", .{lp}), &log, io_));
+        try std.testing.expectEqual(@as(u8, 0), try rcOfIo(a, &out, try std.fmt.allocPrint(a,
+            "libname o '{s}'; libname o2 '{s}//'; proc datasets lib=o nolist; change a=b; quit; proc datasets lib=o2 kill nolist; quit;", .{ lp, lp }), &log, io_));
+        try std.testing.expectError(error.FileNotFound, d.dir.access(io_, "a.sas7bdat", .{}));
+        try std.testing.expectError(error.FileNotFound, d.dir.access(io_, "b.sas7bdat", .{}));
+
+        // Alias APPEND base=o2.b after CHANGE a=b appends to o.b (keeps k=1 and k=55).
+        try std.testing.expectEqual(@as(u8, 0), try rcOfIo(a, &out, try std.fmt.allocPrint(a,
+            "libname o '{s}'; data o.a; k=1; run;", .{lp}), &log, io_));
+        try std.testing.expectEqual(@as(u8, 0), try rcOfIo(a, &out, try std.fmt.allocPrint(a,
+            "libname o '{s}'; libname o2 '{s}//.'; proc datasets lib=o nolist; change a=b; quit; data work.x; k=55; run; proc append base=o2.b data=work.x; run;", .{ lp, lp }), &log, io_));
+        try std.testing.expectError(error.FileNotFound, d.dir.access(io_, "a.sas7bdat", .{}));
+        try std.testing.expectEqual(@as(u8, 0), try rcOfIo(a, &out, try std.fmt.allocPrint(a,
+            "libname o '{s}'; data _null_; set o.b end=e; retain s 0; s+k; if e then put 'N=' _n_ 'S=' s; run;", .{lp}), &log, io_));
+        try std.testing.expect(std.mem.indexOf(u8, log, "N=2 S=56") != null);
+    }
+
+    // 4. PROC COPY in=p out=o; select b; after CHANGE a=b evicts stale o.b and unlinks lib/a.
+    {
+        var libd = std.testing.tmpDir(.{});
+        defer libd.cleanup();
+        var altd = std.testing.tmpDir(.{});
+        defer altd.cleanup();
+        const lp = try libd.dir.realPathFileAlloc(io_, ".", a);
+        const ap = try altd.dir.realPathFileAlloc(io_, ".", a);
+        try std.testing.expectEqual(@as(u8, 0), try rcOfIo(a, &out, try std.fmt.allocPrint(a,
+            "libname o '{s}'; libname p '{s}'; data o.a; k=1; run; data p.b; k=88; run;", .{ lp, ap }), &log, io_));
+        try std.testing.expectEqual(@as(u8, 0), try rcOfIo(a, &out, try std.fmt.allocPrint(a,
+            "libname o '{s}'; libname p '{s}'; proc datasets lib=o nolist; change a=b; quit; proc copy in=p out=o; select b; run; data _null_; set o.b; put 'LIVE=' k; run;", .{ lp, ap }), &log, io_));
+        try std.testing.expect(std.mem.indexOf(u8, log, "LIVE=88") != null);
+        try std.testing.expectError(error.FileNotFound, libd.dir.access(io_, "a.sas7bdat", .{}));
+        try std.testing.expectEqual(@as(u8, 0), try rcOfIo(a, &out, try std.fmt.allocPrint(a,
+            "libname o '{s}'; data _null_; set o.b; put 'DISK=' k; run;", .{lp}), &log, io_));
+        try std.testing.expect(std.mem.indexOf(u8, log, "DISK=88") != null);
+    }
+
+    // 5. Recreating o.a as a 0-column dataset after CHANGE a=b refuses to write o.a and still unlinks stale lib/a.
+    {
+        var d = std.testing.tmpDir(.{});
+        defer d.cleanup();
+        const lp = try d.dir.realPathFileAlloc(io_, ".", a);
+        try std.testing.expectEqual(@as(u8, 0), try rcOfIo(a, &out, try std.fmt.allocPrint(a,
+            "libname o '{s}'; data o.a; k=1; run;", .{lp}), &log, io_));
+        try std.testing.expectEqual(@as(u8, 2), try rcOfIo(a, &out, try std.fmt.allocPrint(a,
+            "libname o '{s}'; proc datasets lib=o nolist; change a=b; quit; data o.a; run;", .{lp}), &log, io_));
+        try d.dir.access(io_, "b.sas7bdat", .{});
+        try std.testing.expectError(error.FileNotFound, d.dir.access(io_, "a.sas7bdat", .{}));
+    }
 }

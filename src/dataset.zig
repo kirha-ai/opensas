@@ -66,6 +66,9 @@ pub const Dataset = struct {
     /// Null for caller-arena datasets in standalone unit tests.
     owned_arena: ?*std.heap.ArenaAllocator = null,
     backing: ?std.mem.Allocator = null,
+    /// Intrusive link for `Library`'s zero-allocation retirement queues
+    /// (`step_retired` and `deferred_frees`). Null when live in the library.
+    next_retired: ?*Dataset = null,
 
     /// Allocate a self-owned `Dataset` whose rows, schema, and metadata all live
     /// in a dedicated arena that `deinit()` releases immediately.

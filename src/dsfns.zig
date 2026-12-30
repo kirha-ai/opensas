@@ -29,10 +29,57 @@ const OpenDs = struct {
 var g_arena: ?std.heap.ArenaAllocator = null;
 var opens: std.ArrayList(OpenDs) = .empty;
 var bound: ?*Library = null;
+/// Owned disk-only datasets evicted while an SCL cursor was still open;
+/// intrusive list (zero allocation), swept on `close()` and `resetPerRun()`.
+var retired_disk: ?*Dataset = null;
+
+fn freeDiskDataset(ds: *Dataset) void {
+    if (ds.owned_arena != null) ds.deinit();
+}
+
+fn retireDiskDataset(ds: *Dataset) void {
+    if (ds.owned_arena == null) return;
+    if (isOpen(ds)) {
+        std.debug.assert(ds.next_retired == null);
+        ds.next_retired = retired_disk;
+        retired_disk = ds;
+    } else {
+        ds.deinit();
+    }
+}
+
+fn sweepRetiredDisk() void {
+    var prev: ?*Dataset = null;
+    var cur = retired_disk;
+    while (cur) |ds| {
+        const next = ds.next_retired;
+        if (isOpen(ds)) {
+            prev = ds;
+        } else {
+            if (prev) |p| {
+                p.next_retired = next;
+            } else {
+                retired_disk = next;
+            }
+            ds.next_retired = null;
+            ds.deinit();
+        }
+        cur = next;
+    }
+}
 
 /// Drop all handles from a prior run (taste #12) — open dsids point at that
-/// run's (now-freed) Library, the disk-load cache at this module's arena.
+/// run's (now-freed) Library, the disk-load cache at its own per-dataset arenas.
 pub fn resetPerRun() void {
+    for (disk_loaded.items) |e| freeDiskDataset(e.ds);
+    var cur = retired_disk;
+    retired_disk = null;
+    while (cur) |ds| {
+        const next = ds.next_retired;
+        ds.next_retired = null;
+        freeDiskDataset(ds);
+        cur = next;
+    }
     if (g_arena) |*ar| ar.deinit();
     g_arena = null;
     opens = .empty;
@@ -73,6 +120,7 @@ var librefs: []const Libref = &.{};
 /// run's libref dirs.
 pub fn bindLibrefs(refs: []const Libref) void {
     librefs = refs;
+    for (disk_loaded.items) |e| retireDiskDataset(e.ds);
     disk_loaded.clearRetainingCapacity();
 }
 
@@ -140,20 +188,113 @@ fn memberPath(dir: []const u8, member: []const u8) ?[]const u8 {
 const SuppressedDisk = struct { dir: []const u8, member: []const u8 };
 var suppressed: std.ArrayList(SuppressedDisk) = .empty;
 
+/// Normalize a directory path into `buf` (collapsing `//`, `/./`, `\\`, and
+/// `dir/..` segments) so alias librefs spelling the same path differently match.
+fn normalizeDirBuf(p: []const u8, buf: []u8) ?[]const u8 {
+    if (p.len == 0) return "";
+    const abs = p[0] == '/' or p[0] == '\\';
+    var comps: [128][]const u8 = undefined;
+    var n: usize = 0;
+    var i: usize = 0;
+    while (i < p.len) {
+        while (i < p.len and (p[i] == '/' or p[i] == '\\')) i += 1;
+        const start = i;
+        while (i < p.len and p[i] != '/' and p[i] != '\\') i += 1;
+        const seg = p[start..i];
+        if (seg.len == 0 or std.mem.eql(u8, seg, ".")) continue;
+        if (std.mem.eql(u8, seg, "..")) {
+            if (n > 0 and !std.mem.eql(u8, comps[n - 1], "..")) {
+                n -= 1;
+            } else if (!abs) {
+                if (n >= comps.len) return null;
+                comps[n] = seg;
+                n += 1;
+            }
+            continue;
+        }
+        if (n >= comps.len) return null;
+        comps[n] = seg;
+        n += 1;
+    }
+    var out_len: usize = 0;
+    if (abs) {
+        if (out_len >= buf.len) return null;
+        buf[out_len] = '/';
+        out_len += 1;
+    } else if (n == 0) {
+        if (out_len >= buf.len) return null;
+        buf[out_len] = '.';
+        out_len += 1;
+        return buf[0..out_len];
+    }
+    for (comps[0..n], 0..) |c, ci| {
+        if (ci > 0) {
+            if (out_len >= buf.len) return null;
+            buf[out_len] = '/';
+            out_len += 1;
+        }
+        if (out_len + c.len > buf.len) return null;
+        @memcpy(buf[out_len..][0..c.len], c);
+        out_len += c.len;
+    }
+    return buf[0..out_len];
+}
+
+/// Compare two libref directory paths ignoring trailing slashes, `//`, `/./`,
+/// collapsible `..`, and separator style so alias librefs pointing at the same
+/// directory match reliably.
+pub fn dirsEqual(a: []const u8, b: []const u8) bool {
+    var abuf: [2048]u8 = undefined;
+    var bbuf: [2048]u8 = undefined;
+    const na = normalizeDirBuf(a, &abuf) orelse a;
+    const nb = normalizeDirBuf(b, &bbuf) orelse b;
+    return std.mem.eql(u8, na, nb);
+}
+
+/// True if `member` currently has an on-disk file in `dir` (ignoring suppression).
+pub fn existsOnDiskDir(dir: []const u8, member: []const u8) bool {
+    if (memberPath(dir, member) != null) return true;
+    var mbuf: [32]u8 = undefined;
+    if (member.len > mbuf.len) return false;
+    const lower = std.ascii.lowerString(&mbuf, member);
+    if (std.mem.eql(u8, lower, member)) return false;
+    return memberPath(dir, lower) != null;
+}
+
 /// Hide an on-disk member whose unlink is deferred until end-of-run write-back
-/// (e.g. PROC DATASETS CHANGE old=new) so EXIST/onDisk treat it as gone without
-/// destroying the file before the renamed target is written.
-pub fn suppressDisk(name: []const u8) void {
+/// (e.g. PROC DATASETS CHANGE old=new) so all disk readers treat it as gone
+/// without destroying the file before the renamed target is written.
+pub fn suppressDisk(name: []const u8) std.mem.Allocator.Error!void {
     const nm = std.mem.trim(u8, name, " ");
     const dot = std.mem.lastIndexOfScalar(u8, nm, '.') orelse return;
     const dir = librefDir(nm[0..dot]) orelse return;
     const member = nm[dot + 1 ..];
-    for (suppressed.items) |s| if (std.mem.eql(u8, s.dir, dir) and eqi(s.member, member)) return;
+    for (suppressed.items) |s| if (dirsEqual(s.dir, dir) and eqi(s.member, member)) return;
     const a = arena();
-    suppressed.append(a, .{
-        .dir = a.dupe(u8, dir) catch return,
-        .member = a.dupe(u8, member) catch return,
-    }) catch {};
+    try suppressed.append(a, .{
+        .dir = try a.dupe(u8, dir),
+        .member = try a.dupe(u8, member),
+    });
+}
+
+/// Unhide a previously suppressed on-disk member by `(dir, member)`.
+pub fn unsuppressDiskDir(dir: []const u8, member: []const u8) void {
+    var i: usize = 0;
+    while (i < suppressed.items.len) {
+        if (dirsEqual(suppressed.items[i].dir, dir) and eqi(suppressed.items[i].member, member)) {
+            _ = suppressed.swapRemove(i);
+        } else i += 1;
+    }
+}
+
+/// Unhide all suppressed members under `dir` (e.g. after PROC DATASETS KILL).
+pub fn clearSuppressedDir(dir: []const u8) void {
+    var i: usize = 0;
+    while (i < suppressed.items.len) {
+        if (dirsEqual(suppressed.items[i].dir, dir)) {
+            _ = suppressed.swapRemove(i);
+        } else i += 1;
+    }
 }
 
 /// Unhide a previously suppressed on-disk member (e.g. swapped back or recreated).
@@ -161,17 +302,13 @@ pub fn unsuppressDisk(name: []const u8) void {
     const nm = std.mem.trim(u8, name, " ");
     const dot = std.mem.lastIndexOfScalar(u8, nm, '.') orelse return;
     const dir = librefDir(nm[0..dot]) orelse return;
-    const member = nm[dot + 1 ..];
-    var i: usize = 0;
-    while (i < suppressed.items.len) {
-        if (std.mem.eql(u8, suppressed.items[i].dir, dir) and eqi(suppressed.items[i].member, member)) {
-            _ = suppressed.swapRemove(i);
-        } else i += 1;
-    }
+    unsuppressDiskDir(dir, nm[dot + 1 ..]);
 }
 
-fn isSuppressed(dir: []const u8, member: []const u8) bool {
-    for (suppressed.items) |s| if (std.mem.eql(u8, s.dir, dir) and eqi(s.member, member)) return true;
+/// Shared visibility check for all disk readers (`diskPath`, `loadLibInputs`,
+/// `runContents`, `buildVtable`, `buildVmember`, `unlinkDisk`).
+pub fn isSuppressed(dir: []const u8, member: []const u8) bool {
+    for (suppressed.items) |s| if (dirsEqual(s.dir, dir) and eqi(s.member, member)) return true;
     return false;
 }
 
@@ -199,44 +336,108 @@ fn diskPath(name: []const u8) ?[]const u8 {
 /// matter how often a dataset-existence-check pattern re-opens it.
 var disk_loaded: std.ArrayList(struct { name: []const u8, ds: *Dataset }) = .empty;
 
+pub fn evictDiskCacheDir(dir: []const u8, member: []const u8) void {
+    var i: usize = 0;
+    while (i < disk_loaded.items.len) {
+        const entry_nm = disk_loaded.items[i].name;
+        const match = blk: {
+            const edot = std.mem.lastIndexOfScalar(u8, entry_nm, '.') orelse break :blk false;
+            const edir = librefDir(entry_nm[0..edot]) orelse break :blk false;
+            break :blk dirsEqual(edir, dir) and eqi(entry_nm[edot + 1 ..], member);
+        };
+        if (match) {
+            retireDiskDataset(disk_loaded.orderedRemove(i).ds);
+        } else i += 1;
+    }
+}
+
+pub fn evictDiskCacheAllInDir(dir: []const u8) void {
+    var i: usize = 0;
+    while (i < disk_loaded.items.len) {
+        const entry_nm = disk_loaded.items[i].name;
+        const match = blk: {
+            const edot = std.mem.lastIndexOfScalar(u8, entry_nm, '.') orelse break :blk false;
+            const edir = librefDir(entry_nm[0..edot]) orelse break :blk false;
+            break :blk dirsEqual(edir, dir);
+        };
+        if (match) {
+            retireDiskDataset(disk_loaded.orderedRemove(i).ds);
+        } else i += 1;
+    }
+}
+
 pub fn evictDiskCache(name: []const u8) void {
     const nm = std.mem.trim(u8, name, " ");
     var i: usize = 0;
     while (i < disk_loaded.items.len) {
         if (eqi(disk_loaded.items[i].name, nm)) {
-            _ = disk_loaded.orderedRemove(i);
+            retireDiskDataset(disk_loaded.orderedRemove(i).ds);
         } else i += 1;
+    }
+    if (std.mem.lastIndexOfScalar(u8, nm, '.')) |dot| {
+        if (librefDir(nm[0..dot])) |dir| evictDiskCacheDir(dir, nm[dot + 1 ..]);
     }
 }
 
 pub fn evictDiskCachePrefix(pfx: []const u8) void {
     const p = std.mem.trim(u8, pfx, " ");
+    const pdot = std.mem.lastIndexOfScalar(u8, p, '.');
+    const pdir = if (pdot) |d| librefDir(p[0..d]) else null;
+    const pmem = if (pdot) |d| p[d + 1 ..] else "";
     var i: usize = 0;
     while (i < disk_loaded.items.len) {
-        if (std.ascii.startsWithIgnoreCase(disk_loaded.items[i].name, p)) {
-            _ = disk_loaded.orderedRemove(i);
+        const entry_nm = disk_loaded.items[i].name;
+        var match = std.ascii.startsWithIgnoreCase(entry_nm, p);
+        if (!match) if (pdir) |dir| {
+            if (std.mem.lastIndexOfScalar(u8, entry_nm, '.')) |edot| {
+                if (librefDir(entry_nm[0..edot])) |edir| {
+                    if (dirsEqual(edir, dir) and std.ascii.startsWithIgnoreCase(entry_nm[edot + 1 ..], pmem))
+                        match = true;
+                }
+            }
+        };
+        if (match) {
+            retireDiskDataset(disk_loaded.orderedRemove(i).ds);
         } else i += 1;
     }
 }
 
-/// Lazy-load a disk-only member for OPEN, into the dsfns arena — deliberately
-/// NOT into the bound Library, so writeLibOutputs/loaded_ro semantics stay
-/// untouched (GAP-opendisk). Applies the `.labels` sidecar (VARLABEL/VARFMT/
-/// VARINFMT read those attrs). Null when the member isn't on disk or won't parse.
+/// Lazy-load a disk-only member for OPEN into its own per-dataset arena —
+/// deliberately NOT into the bound Library, so writeLibOutputs/loaded_ro
+/// semantics stay untouched (GAP-opendisk), while evicting or rebinding
+/// reclaims the full file + parsed rows instead of leaking into `g_arena`.
 fn loadFromDisk(name: []const u8) ?*Dataset {
     const nm = std.mem.trim(u8, name, " ");
     for (disk_loaded.items) |e| if (eqi(e.name, nm)) return e.ds;
     const path = diskPath(nm) orelse return null;
-    const a = arena();
-    const bytes = sio.readFileRaw(a, path) orelse return null;
     if (std.mem.lastIndexOfScalar(u8, nm, '.') == null) return null;
-    const owned_nm = a.dupe(u8, nm) catch return null;
-    const ds = (sio.readByExt(a, path, bytes, owned_nm) catch return null) orelse return null;
+    const bk = std.heap.page_allocator;
+    const is_s7 = sio.endsWithIgnoreCase(path, ".sas7bdat");
+    const file_bytes_opt = if (!is_s7) (sio.readFileRaw(bk, path) orelse return null) else null;
+    defer if (file_bytes_opt) |fb| bk.free(fb);
+    const ds_oa = bk.create(std.heap.ArenaAllocator) catch return null;
+    ds_oa.* = std.heap.ArenaAllocator.init(bk);
+    var adopted = false;
+    defer if (!adopted) {
+        ds_oa.deinit();
+        bk.destroy(ds_oa);
+    };
+    const parse_a = ds_oa.allocator();
+    const bytes = if (file_bytes_opt) |fb| fb else (sio.readFileRaw(parse_a, path) orelse return null);
+    const owned_nm = parse_a.dupe(u8, nm) catch return null;
+    const ds = (sio.readByExt(parse_a, path, bytes, owned_nm) catch return null) orelse return null;
+    ds.adoptOwnedArena(ds_oa, bk);
     if (std.mem.lastIndexOfScalar(u8, path, '.')) |ext| { // data path -> sidecar path
-        const lpath = std.fmt.allocPrint(a, "{s}{s}", .{ path[0..ext], sio.label_ext }) catch return null;
-        if (sio.readFileRaw(a, lpath)) |lb| sio.applyLabelSidecar(a, ds, lb) catch {};
+        var lscratch = std.heap.ArenaAllocator.init(bk);
+        defer lscratch.deinit();
+        const la = lscratch.allocator();
+        if (std.fmt.allocPrint(la, "{s}{s}", .{ path[0..ext], sio.label_ext })) |lpath| {
+            if (sio.readFileRaw(la, lpath)) |lb| sio.applyLabelSidecar(la, ds, lb) catch {};
+        } else |_| {}
     }
-    disk_loaded.append(a, .{ .name = owned_nm, .ds = ds }) catch return null;
+    const cache_nm = arena().dupe(u8, nm) catch return null;
+    disk_loaded.append(arena(), .{ .name = cache_nm, .ds = ds }) catch return null;
+    adopted = true;
     return ds;
 }
 
@@ -364,6 +565,8 @@ pub fn close(dsid: f64) f64 {
     const o = entry(dsid) orelse return -1;
     o.open = false;
     o.row = null;
+    sweepRetiredDisk();
+    if (bound) |lib| if (!lib.step_active) lib.sweepDeferredFrees();
     return 0;
 }
 
