@@ -5217,12 +5217,22 @@ fn substituteSubqueries(arena: std.mem.Allocator, lib: *Library, diags: *diag.Di
             // BUG-sqlinsubqcols: an IN-predicate subquery may select only ONE column.
             if (res.cols.len > 1)
                 return diags.fail(error.ParseError, toks[i].line, "PROC SQL: the subquery of an IN predicate may have only one column", .{});
-            try out.append(arena, .{ .tag = .lparen });
-            for (res.rows, 0..) |row, ri| {
-                if (ri > 0) try out.append(arena, .{ .tag = .comma });
-                try out.append(arena, try valueToken(arena, if (row.len > 0) row[0] else Value.missing));
+            if (res.rows.len == 0) {
+                // BUG-sqlupdateemptyin: a subquery that returns no rows is the
+                // EMPTY SET, not the literal `()` that SAS (and parseInList)
+                // rejects as a syntax error. `L in (empty)` is false and
+                // `L not in (empty)` true for every row, a missing L included
+                // (real SAS 9.4).
+                const negated = out.items.len > 1 and tkKw(out.items[out.items.len - 2], "not");
+                try rewriteEmptySet(arena, diags, &out, if (negated) 2 else 1, negated);
+            } else {
+                try out.append(arena, .{ .tag = .lparen });
+                for (res.rows, 0..) |row, ri| {
+                    if (ri > 0) try out.append(arena, .{ .tag = .comma });
+                    try out.append(arena, try valueToken(arena, if (row.len > 0) row[0] else Value.missing));
+                }
+                try out.append(arena, .{ .tag = .rparen });
             }
-            try out.append(arena, .{ .tag = .rparen });
         } else {
             // BUG-sqlscalarsubqcard: a scalar subquery must return at most one row —
             // SAS aborts otherwise; silently taking the first row is wrong.
@@ -5317,18 +5327,27 @@ fn collapseQuantified(arena: std.mem.Allocator, out: *std.ArrayList(Token), qp: 
 }
 
 /// Empty quantified set: `L op ANY ()` is FALSE, `L op ALL ()` TRUE (SQL).
-/// Rewrite the whole predicate to `L ne L` / `L eq L` — constant and
-/// type-agnostic (even missing equals itself in SAS).
 fn rewriteQuantEmpty(arena: std.mem.Allocator, diags: *diag.Diagnostics, out: *std.ArrayList(Token), all: bool) diag.Error!void {
-    out.shrinkRetainingCapacity(out.items.len - 2); // drop the cmp op + ANY/ALL keyword
+    return rewriteEmptySet(arena, diags, out, 2, all); // drop the cmp op + ANY/ALL keyword
+}
+
+/// A predicate over an EMPTY subquery result, whose operator is the last
+/// `drop` tokens of `out`: rewrite the whole predicate to `(L ne L)` (false) or
+/// `(L eq L)` (`truth`) — constant and type-agnostic (even missing equals
+/// itself in SAS). The parentheses keep a prefix NOT in front of L applying to
+/// the predicate, as it does in `not x in (select …)`.
+fn rewriteEmptySet(arena: std.mem.Allocator, diags: *diag.Diagnostics, out: *std.ArrayList(Token), drop: usize, truth: bool) diag.Error!void {
+    out.shrinkRetainingCapacity(out.items.len - drop);
     const start = leftOperandStart(out.items, out.items.len);
     if (start == out.items.len)
         return diags.fail(error.ParseError, 0, "WHERE predicate: missing left operand", .{});
     const L = try arena.dupe(Token, out.items[start..]);
     out.shrinkRetainingCapacity(start);
+    try out.append(arena, synTok(.lparen, "("));
     try appendAll(arena, out, L);
-    try out.append(arena, synName(if (all) "eq" else "ne"));
+    try out.append(arena, synName(if (truth) "eq" else "ne"));
     try appendAll(arena, out, L);
+    try out.append(arena, synTok(.rparen, ")"));
 }
 
 fn hasExists(toks: []const Token) bool {
@@ -9270,6 +9289,44 @@ test "inner/left join and a scalar subquery in WHERE" {
     try t.expectEqual(@as(f64, 2), j3.row(0)[j3.indexOf("id").?].num);
     try t.expectEqual(@as(f64, 200), j3.row(0)[j3.indexOf("y").?].num);
     try t.expectEqual(@as(f64, 20), j3.row(0)[j3.indexOf("z").?].num);
+}
+
+test "BUG-sqlupdateemptyin: an empty IN subquery is the empty set, a literal () stays an error" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+
+    var lib = Library.init(a);
+    const ds = try a.create(Dataset);
+    ds.* = Dataset.init(a, "a");
+    _ = try ds.addColumn("id", .num);
+    _ = try ds.addColumn("f", .num);
+    for ([_][2]Value{ .{ numV(1), numV(0) }, .{ numV(2), numV(0) }, .{ Value.missing, numV(0) } }) |r| try ds.appendRow(&r);
+    try lib.put("a", ds);
+
+    // The first UPDATE matches nothing; the second still runs (SAS 9.4: id 1 f=5).
+    var d1 = diag.Diagnostics.init(a);
+    try runSql(a, &lib, &d1, "proc sql; update a set f=1 where id in (select id from a where id > 9); update a set f=5 where id=1; quit;");
+    try t.expect(!d1.hasErrors());
+    const upd = lib.find("a").?;
+    const fi = upd.indexOf("f").?;
+    try t.expectEqual(@as(f64, 5), upd.row(0)[fi].num);
+    try t.expectEqual(@as(f64, 0), upd.row(1)[fi].num);
+    try t.expectEqual(@as(f64, 0), upd.row(2)[fi].num);
+
+    // NOT IN (empty) holds for every row, the missing id included.
+    var d2 = diag.Diagnostics.init(a);
+    try runSql(a, &lib, &d2, "proc sql; create table n as select * from a where id not in (select id from a where id > 9); quit;");
+    try t.expect(!d2.hasErrors());
+    try t.expectEqual(@as(usize, 3), lib.find("n").?.rowCount());
+
+    // A literal empty list is a SAS syntax error (ERROR 22-322) and stays one.
+    var d3 = diag.Diagnostics.init(a);
+    runSql(a, &lib, &d3, "proc sql; create table e as select * from a where id in (); quit;") catch {};
+    try t.expect(d3.hasErrors());
+    var d4 = diag.Diagnostics.init(a);
+    runSql(a, &lib, &d4, "proc sql; create table e as select * from a where id not in (); quit;") catch {};
+    try t.expect(d4.hasErrors());
 }
 
 test "BUG-sqlscalarsubqcard / sqlinsubqcols: scalar subq >1 row and IN multi-col fail loud" {
