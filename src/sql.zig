@@ -1425,6 +1425,7 @@ fn runAlter(arena: std.mem.Allocator, lib: *Library, diags: *diag.Diagnostics, s
                 const ty = atr.ty;
                 const awidth = atr.width; // declared char(n) width (GAP-sqldatatypewidth)
                 const idx = try ds.?.addColumn(cname, ty);
+                ds.?.read_only_loaded = false; // BUG-sqldisklibwriteback: schema changed in place → persist
                 if (awidth) |w| ds.?.columns.items[idx].len = w;
                 for (ds.?.rows.items) |*r| { // back-fill existing rows with missing
                     const nr = try arena.alloc(Value, idx + 1);
@@ -1456,6 +1457,7 @@ fn runAlter(arena: std.mem.Allocator, lib: *Library, diags: *diag.Diagnostics, s
                     return;
                 };
                 _ = ds.?.columns.orderedRemove(j);
+                ds.?.read_only_loaded = false; // BUG-sqldisklibwriteback: schema changed in place → persist
                 for (ds.?.rows.items) |*r| {
                     const nr = try arena.alloc(Value, r.len - 1);
                     @memcpy(nr[0..j], r.*[0..j]);
@@ -2049,6 +2051,7 @@ fn runInsert(arena: std.mem.Allocator, lib: *Library, diags: *diag.Diagnostics, 
     // even when they arrive in order; an INSERT of no rows leaves the mark.
     const rows_before = ds.rows.items.len;
     defer if (ds.rows.items.len > rows_before) {
+        ds.read_only_loaded = false; // BUG-sqldisklibwriteback: changed in place → persist
         ds.sorted_by = null;
         ds.sorted_nodupkey = false;
         ds.sorted_noduprec = false;
@@ -2463,6 +2466,10 @@ fn runUpdate(arena: std.mem.Allocator, lib: *Library, diags: *diag.Diagnostics, 
         // violate a constraint (its own pre-update row is excluded from key scans).
         if (try violatesConstraint(arena, lib, diags, ds, cells, ri, stmt[0].line)) continue;
         ds.rows.items[ri] = cells;
+        // BUG-sqldisklibwriteback: a row was rewritten in place → persist the
+        // member. An UPDATE that matches no row never gets here, so a
+        // disk-loaded member it did not change is not rewritten.
+        ds.read_only_loaded = false;
     }
 }
 
@@ -2488,6 +2495,12 @@ fn runDelete(arena: std.mem.Allocator, lib: *Library, diags: *diag.Diagnostics, 
         diag.markGap();
         return diags.fail(error.ExecError, stmt[i].line, "PROC SQL: dataset options on a DELETE target are not supported", .{});
     }
+    // BUG-sqldisklibwriteback: rows removed in place → persist the member; a
+    // DELETE that removes nothing leaves a disk-loaded member unwritten.
+    const rows_before = ds.rows.items.len;
+    defer if (ds.rows.items.len != rows_before) {
+        ds.read_only_loaded = false;
+    };
     if (!(atKw(stmt, i, "where"))) {
         ds.rows = .empty; // DELETE FROM t; → remove every row
         return;

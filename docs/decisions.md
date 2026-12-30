@@ -31,6 +31,11 @@ header or function comment), with its guard and its check.
   Do not write native/CSV output beside an existing `member.xpt`.
   `writeLibOutputs` skips datasets still represented by the same object
   recorded in `loaded_ro` (`shouldPersist` checks identity, not contents).
+  A step that changes a loaded member IN PLACE (PROC SQL INSERT/UPDATE/
+  DELETE/ALTER, in-place PROC SORT) clears `Dataset.read_only_loaded`, which
+  makes `shouldPersist` write it back; a statement that changes nothing
+  leaves the flag, so a read-only load is never rewritten
+  (BUG-sqldisklibwriteback).
   Directory outputs otherwise use authoritative `.sas7bdat` plus a CSV
   sidecar; `io.member_exts` reload priority is `.sas7bdat`, `.xpt`, `.csv`.
 - D-006 Hermetic suites (unit/corpus/programs) live in `zig build`; env-heavy

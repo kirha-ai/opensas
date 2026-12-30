@@ -638,6 +638,10 @@ pub fn runSort(cx: ProcCtx, toks: []const Token) diag.Error!void {
             try lib.setOutputIntent(raw.name, intent);
             try lib.setEncryptedMember(raw.name, member);
         }
+    } else {
+        // Sorted in place under the same object pointer: a member loaded from a
+        // disk libref must still be written back (BUG-sqldisklibwriteback).
+        target.read_only_loaded = false;
     }
     if (duplicates) |d| try lib.put(d.name, d);
 }

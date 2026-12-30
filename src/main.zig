@@ -1289,6 +1289,7 @@ fn loadLibInputs(a: std.mem.Allocator, io: Io, lib: *sas.exec.Library, librefs: 
                             }
                             try lib.putInput(t.text, ds);
                             if (encrypted_input) if (cred_ptr) |c| try lib.setEncryptedMember(t.text, .{ .tag = sas.exec.Library.keyTag(c), .algorithm = algorithm });
+                            ds.read_only_loaded = true;
                             try loaded_ro.append(a, ds);
                         }
                     } else |e| switch (e) {
@@ -1341,6 +1342,7 @@ fn loadLibInputs(a: std.mem.Allocator, io: Io, lib: *sas.exec.Library, librefs: 
                     }
                     try lib.putInput(t.text, ds); // GH#15: preloading a readonly INPUT is a legal read
                     if (encrypted_input) if (cred_ptr) |c| try lib.setEncryptedMember(t.text, .{ .tag = sas.exec.Library.keyTag(c), .algorithm = algorithm });
+                    ds.read_only_loaded = true;
                     try loaded_ro.append(a, ds); // read-only input — not re-written unless replaced
                     break;
                 }
@@ -1385,11 +1387,16 @@ fn loadLibInputs(a: std.mem.Allocator, io: Io, lib: *sas.exec.Library, librefs: 
 /// type/length, E-sas7write-hookup) PLUS a `.csv` sidecar (diff-friendly / legacy;
 /// ignored on reload when the `.sas7bdat` is present). `.labels` sidecar as before.
 /// Whether `ds` should be written back to disk. A read-only-loaded input that was
-/// never replaced (same object pointer as when loaded) is NOT persisted — writing
-/// it back dirties the input dir and a generated `.sas7bdat` would shadow an edited
-/// `.csv` on the next read. A step that re-creates the name via `lib.put` installs a
-/// NEW object, so it's absent from `loaded_ro` → persisted (E-sas7write-noreadback).
+/// never replaced (same object pointer as when loaded) and never changed in place
+/// (`read_only_loaded` still set) is NOT persisted — writing it back dirties the
+/// input dir and a generated `.sas7bdat` would shadow an edited `.csv` on the next
+/// read. A step that re-creates the name via `lib.put` installs a NEW object, so
+/// it's absent from `loaded_ro` → persisted (E-sas7write-noreadback). A step that
+/// mutates the loaded object IN PLACE (PROC SQL INSERT/UPDATE/DELETE/ALTER) keeps
+/// the pointer, so pointer identity alone silently dropped the change at end of
+/// run: those paths clear `read_only_loaded` → persisted (BUG-sqldisklibwriteback).
 fn shouldPersist(ds: *sas.dataset.Dataset, loaded_ro: []const *sas.dataset.Dataset) bool {
+    if (!ds.read_only_loaded) return true;
     return std.mem.indexOfScalar(*sas.dataset.Dataset, loaded_ro, ds) == null;
 }
 
@@ -9405,6 +9412,7 @@ test "writeLibOutputs skips read-only-loaded inputs, persists created datasets (
     loaded.* = sas.dataset.Dataset.init(a, "src.nums");
     const created = try a.create(sas.dataset.Dataset);
     created.* = sas.dataset.Dataset.init(a, "target.sorted");
+    loaded.read_only_loaded = true; // as loadLibInputs stamps it
     const loaded_ro = [_]*sas.dataset.Dataset{loaded};
 
     try std.testing.expect(!shouldPersist(loaded, &loaded_ro)); // read-only input → not re-written
@@ -9414,6 +9422,11 @@ test "writeLibOutputs skips read-only-loaded inputs, persists created datasets (
     const replaced = try a.create(sas.dataset.Dataset);
     replaced.* = sas.dataset.Dataset.init(a, "src.nums");
     try std.testing.expect(shouldPersist(replaced, &loaded_ro));
+
+    // Changed IN PLACE (PROC SQL DML keeps the pointer, clears the flag) →
+    // persisted (BUG-sqldisklibwriteback).
+    loaded.read_only_loaded = false;
+    try std.testing.expect(shouldPersist(loaded, &loaded_ro));
 }
 
 test "GAP-xport0colskip: a 0-variable dataset refuses BOTH writes LOUDLY (no phantom CSV); 1-column control still writes" {
@@ -11569,4 +11582,181 @@ test "SET keeps the first numeric width and warns once on narrowing, identifying
     try std.testing.expectEqual(@as(usize, 2), std.mem.count(u8, log, "WARNING:"));
     try std.testing.expect(std.mem.indexOf(u8, log, "for the variable x by input data set(s)") != null);
     try std.testing.expect(std.mem.indexOf(u8, log, "for the BY variable k by input data sets") != null);
+}
+
+/// One interpreter run (a fresh Library, like a separate process) of `prefix ++
+/// body` against the disk; returns the listing and asserts the exit code.
+fn diskRun(a: std.mem.Allocator, prefix: []const u8, body: []const u8, want_rc: u8) ![]const u8 {
+    var out: std.ArrayList(u8) = .empty;
+    var d = sas.diag.Diagnostics.init(a);
+    const src = try std.fmt.allocPrint(a, "{s}{s}", .{ prefix, body });
+    try interpret(a, &out, &d, src, std.testing.io);
+    try std.testing.expectEqual(want_rc, processExitCode(&d));
+    return out.items;
+}
+
+test "BUG-sqldisklibwriteback: SQL INSERT/UPDATE/DELETE on a disk-loaded member survive the run" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const io_ = std.testing.io;
+    var dir = std.testing.tmpDir(.{});
+    defer dir.cleanup();
+    const path = try dir.dir.realPathFileAlloc(io_, ".", a);
+    const prefix = try std.fmt.allocPrint(a, "libname o '{s}'; ", .{path});
+    const print = "proc print data=o.t noobs; run;";
+
+    _ = try diskRun(a, prefix, "data o.t; do i=1 to 3; v=i; output; end; run;", 0);
+    // Run 2 mutates the LOADED member in place (same object pointer). The
+    // in-run listing was always right; the files used to stay untouched, rc 0.
+    const in_run = try diskRun(a, prefix, "proc sql; update o.t set v=99; delete from o.t where i=1; insert into o.t values (7,7); quit; " ++ print, 0);
+    // Run 3, a fresh library: real SAS 9.4 keeps (2,99) (3,99) (7,7).
+    const reread = try diskRun(a, prefix, print, 0);
+    try std.testing.expectEqualStrings("i    v\n\n2   99\n3   99\n7    7\n", reread);
+    try std.testing.expectEqualStrings(in_run, reread);
+    // BOTH files of the member are rewritten, not only the authoritative one.
+    try std.testing.expectEqualStrings("i,v\n2,99\n3,99\n7,7\n", try dir.dir.readFileAlloc(io_, "t.csv", a, max_file));
+
+    // One statement per run, so each DML path is proven on its own.
+    _ = try diskRun(a, prefix, "proc sql; insert into o.t (v, i) values (8, 8); quit;", 0);
+    try std.testing.expectEqualStrings("i,v\n2,99\n3,99\n7,7\n8,8\n", try dir.dir.readFileAlloc(io_, "t.csv", a, max_file));
+    _ = try diskRun(a, prefix, "data more; i=9; v=9; run; proc sql; insert into o.t select * from more; quit;", 0);
+    try std.testing.expectEqualStrings("i,v\n2,99\n3,99\n7,7\n8,8\n9,9\n", try dir.dir.readFileAlloc(io_, "t.csv", a, max_file));
+    _ = try diskRun(a, prefix, "proc sql; update o.t set v=v+1 where i>=8; quit;", 0);
+    try std.testing.expectEqualStrings("i,v\n2,99\n3,99\n7,7\n8,9\n9,10\n", try dir.dir.readFileAlloc(io_, "t.csv", a, max_file));
+    _ = try diskRun(a, prefix, "proc sql; delete from o.t where v=99; quit;", 0);
+    try std.testing.expectEqualStrings("i,v\n7,7\n8,9\n9,10\n", try dir.dir.readFileAlloc(io_, "t.csv", a, max_file));
+    try std.testing.expectEqualStrings("i    v\n\n7    7\n8    9\n9   10\n", try diskRun(a, prefix, print, 0));
+    // DELETE with no WHERE empties the member on disk too (columns stay).
+    _ = try diskRun(a, prefix, "proc sql; delete from o.t; quit;", 0);
+    try std.testing.expectEqualStrings("i,v\n", try dir.dir.readFileAlloc(io_, "t.csv", a, max_file));
+}
+
+test "BUG-sqldisklibwriteback: ALTER TABLE ADD/DROP column on a disk-loaded member persists" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const io_ = std.testing.io;
+    var dir = std.testing.tmpDir(.{});
+    defer dir.cleanup();
+    const path = try dir.dir.realPathFileAlloc(io_, ".", a);
+    const prefix = try std.fmt.allocPrint(a, "libname o '{s}'; ", .{path});
+
+    _ = try diskRun(a, prefix, "data o.t; do i=1 to 2; v=i*10; output; end; run;", 0);
+    _ = try diskRun(a, prefix, "proc sql; alter table o.t add w num, c char(3); quit;", 0);
+    try std.testing.expectEqualStrings("i    v   w   c\n\n1   10   .\n2   20   .\n", try diskRun(a, prefix, "proc print data=o.t noobs; run;", 0));
+    _ = try diskRun(a, prefix, "proc sql; alter table o.t drop v, c; quit;", 0);
+    try std.testing.expectEqualStrings("i   w\n\n1   .\n2   .\n", try diskRun(a, prefix, "proc print data=o.t noobs; run;", 0));
+    try std.testing.expectEqualStrings("i,w\n1,.\n2,.\n", try dir.dir.readFileAlloc(io_, "t.csv", a, max_file));
+}
+
+test "BUG-sqldisklibwriteback: a CSV-only member and an XPORT libref are written back too" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const io_ = std.testing.io;
+    var dir = std.testing.tmpDir(.{});
+    defer dir.cleanup();
+    const path = try dir.dir.realPathFileAlloc(io_, ".", a);
+    const prefix = try std.fmt.allocPrint(a, "libname o '{s}'; libname x xport '{s}/tr.xpt'; ", .{ path, path });
+
+    // A member that exists only as `t.csv` (hand-made input).
+    try dir.dir.writeFile(io_, .{ .sub_path = "t.csv", .data = "i,v\n1,1\n2,2\n" });
+    _ = try diskRun(a, prefix, "proc sql; update o.t set v=5 where i=2; quit;", 0);
+    try std.testing.expectEqualStrings("i,v\n1,1\n2,5\n", try dir.dir.readFileAlloc(io_, "t.csv", a, max_file));
+    try std.testing.expectEqualStrings("i   v\n\n1   1\n2   5\n", try diskRun(a, prefix, "proc print data=o.t noobs; run;", 0));
+
+    // One member in a transport file.
+    _ = try diskRun(a, prefix, "data x.m; do i=1 to 3; v=i; output; end; run;", 0);
+    _ = try diskRun(a, prefix, "proc sql; delete from x.m where i=2; update x.m set v=v*2; quit;", 0);
+    try std.testing.expectEqualStrings("i   v\n\n1   2\n3   6\n", try diskRun(a, prefix, "proc print data=x.m noobs; run;", 0));
+}
+
+test "BUG-sqldisklibwriteback: SQL that changes nothing does not rewrite a disk-loaded member" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const io_ = std.testing.io;
+    var dir = std.testing.tmpDir(.{});
+    defer dir.cleanup();
+    const path = try dir.dir.realPathFileAlloc(io_, ".", a);
+    const prefix = try std.fmt.allocPrint(a, "libname o '{s}'; ", .{path});
+
+    _ = try diskRun(a, prefix, "data o.t; do i=1 to 3; v=i; output; end; run; data o.e; i=1; v=1; stop; run;", 0);
+    // `c` exists only as a CSV: any write-back would create `c.sas7bdat`.
+    try dir.dir.writeFile(io_, .{ .sub_path = "c.csv", .data = "i,v\n1,1\n" });
+    // The CSV sidecar is ignored on reload while `t.sas7bdat` exists, so a
+    // sentinel in it survives exactly when the member is NOT written back.
+    try dir.dir.writeFile(io_, .{ .sub_path = "t.csv", .data = "sentinel\n" });
+    const native = try dir.dir.readFileAlloc(io_, "t.sas7bdat", a, max_file);
+    const mtime = (try dir.dir.statFile(io_, "t.sas7bdat", .{})).mtime;
+
+    const bodies = [_][]const u8{
+        "proc sql; select * from o.t; select * from o.c; quit;", // a read
+        "proc sql; update o.t set v=0 where i=1000; update o.c set v=0 where i=1000; quit;", // matches no row
+        "proc sql; delete from o.t where i=1000; delete from o.c where i=1000; quit;", // removes no row
+        "proc sql; insert into o.t select * from o.e; insert into o.c select * from o.e; quit;", // adds no row
+        "proc sql noexec; delete from o.t; delete from o.c; quit;", // syntax check only
+        "proc sql; create table w as select t.i, c.v from o.t as t, o.c as c; quit; proc print data=o.t; run;", // read into another table
+    };
+    for (bodies) |body| {
+        _ = try diskRun(a, prefix, body, 0);
+        try std.testing.expectEqualStrings("sentinel\n", try dir.dir.readFileAlloc(io_, "t.csv", a, max_file));
+        try std.testing.expectEqualSlices(u8, native, try dir.dir.readFileAlloc(io_, "t.sas7bdat", a, max_file));
+        try std.testing.expectEqual(mtime, (try dir.dir.statFile(io_, "t.sas7bdat", .{})).mtime);
+        try std.testing.expectError(error.FileNotFound, dir.dir.access(io_, "c.sas7bdat", .{}));
+        try std.testing.expectEqualStrings("i,v\n1,1\n", try dir.dir.readFileAlloc(io_, "c.csv", a, max_file));
+    }
+    // An UPDATE whose only matching row is refused changes nothing either
+    // (the SET names a column the table does not have: ERROR, rc 1).
+    _ = try diskRun(a, prefix, "proc sql; update o.t set nope=1; quit;", 1);
+    try std.testing.expectEqualStrings("sentinel\n", try dir.dir.readFileAlloc(io_, "t.csv", a, max_file));
+    // ACCESS=READONLY never writes, whatever the step did in memory.
+    const ro = try std.fmt.allocPrint(a, "libname o '{s}' access=readonly; ", .{path});
+    _ = try diskRun(a, ro, "proc sql; select * from o.t; quit;", 0);
+    try std.testing.expectEqualStrings("sentinel\n", try dir.dir.readFileAlloc(io_, "t.csv", a, max_file));
+    // Control: one real change in the same shape DOES rewrite both files.
+    _ = try diskRun(a, prefix, "proc sql; update o.t set v=0 where i=1; quit;", 0);
+    try std.testing.expectEqualStrings("i,v\n1,0\n2,2\n3,3\n", try dir.dir.readFileAlloc(io_, "t.csv", a, max_file));
+}
+
+test "BUG-sqldisklibwriteback: DROP TABLE removes a disk member; constraint-refused rows are not persisted" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const io_ = std.testing.io;
+    var dir = std.testing.tmpDir(.{});
+    defer dir.cleanup();
+    const path = try dir.dir.realPathFileAlloc(io_, ".", a);
+    const prefix = try std.fmt.allocPrint(a, "libname o '{s}'; ", .{path});
+
+    _ = try diskRun(a, prefix, "data o.t; i=1; run; data o.keep; i=2; run;", 0);
+    // Dropped after an in-place change in the same step: the end-of-run
+    // write-back must not resurrect it.
+    _ = try diskRun(a, prefix, "proc sql; insert into o.t values (5); drop table o.t; quit;", 0);
+    try std.testing.expectError(error.FileNotFound, dir.dir.access(io_, "t.sas7bdat", .{}));
+    try std.testing.expectError(error.FileNotFound, dir.dir.access(io_, "t.csv", .{}));
+    try dir.dir.access(io_, "keep.sas7bdat", .{});
+    _ = try diskRun(a, prefix, "proc sql; select * from o.t; quit;", 1); // gone for the next run
+
+    // A table constrained in THIS run: the refused row never reaches the disk,
+    // the accepted ones do, also when they arrive through ALTER … ADD + UPDATE.
+    _ = try diskRun(a, prefix, "proc sql; alter table o.keep add constraint pk primary key (i); insert into o.keep values (2); insert into o.keep values (3); quit;", 1);
+    try std.testing.expectEqualStrings("i\n2\n3\n", try dir.dir.readFileAlloc(io_, "keep.csv", a, max_file));
+}
+
+test "BUG-sqldisklibwriteback: an in-place PROC SORT of a disk-loaded member persists" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const io_ = std.testing.io;
+    var dir = std.testing.tmpDir(.{});
+    defer dir.cleanup();
+    const path = try dir.dir.realPathFileAlloc(io_, ".", a);
+    const prefix = try std.fmt.allocPrint(a, "libname o '{s}'; ", .{path});
+
+    _ = try diskRun(a, prefix, "data o.t; do i=1 to 3; v=4-i; output; end; run;", 0);
+    _ = try diskRun(a, prefix, "proc sort data=o.t; by v; run;", 0);
+    try std.testing.expectEqualStrings("i,v\n3,1\n2,2\n1,3\n", try dir.dir.readFileAlloc(io_, "t.csv", a, max_file));
+    try std.testing.expectEqualStrings("i   v\n\n3   1\n2   2\n1   3\n", try diskRun(a, prefix, "proc print data=o.t noobs; run;", 0));
 }
