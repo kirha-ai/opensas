@@ -1,0 +1,105 @@
+swap: var x1 x2; ranks x2 x1
+Obs   g   x2   x1
+
+  1   1    3    4
+  2   1    1    1
+  3   2    2    3
+  4   2    4    2
+rotate: var x1 x2 g; ranks g x1 x2
+Obs   g   x1    x2
+
+  1   3    4   1.5
+  2   1    1   1.5
+  3   2    3   3.5
+  4   4    2   3.5
+var x1 x2; ranks g x1
+Obs   x1   g
+
+  1    3   3
+  2    1   1
+  3    2   2
+  4    5   4
+var x1 x2; ranks x1 g
+Obs   x2   x1   g
+
+  1   40    3   4
+  2   10    1   1
+  3   30    2   3
+  4   20    4   2
+var x1 x2; ranks g x2
+Obs   x1   g   x2
+
+  1    3   3    4
+  2    1   1    1
+  3    2   2    3
+  4    5   4    2
+var x1 x2; ranks x2 g
+Obs   x2   g
+
+  1   40   4
+  2   10   1
+  3   30   3
+  4   20   2
+var x1 x2; ranks n x1
+Obs   x1   g   n
+
+  1    3   1   3
+  2    1   1   1
+  3    2   2   2
+  4    5   2   4
+var x2 x1; ranks g x1
+Obs   x2   g   x1
+
+  1   40   4    3
+  2   10   1    1
+  3   30   3    2
+  4   20   2    4
+var x2 x1; ranks g x2
+Obs   x2   g
+
+  1   40   4
+  2   10   1
+  3   30   3
+  4   20   2
+var g x2; ranks x2 x1
+Obs   x2   x1
+
+  1   40    4
+  2   10    1
+  3   30    3
+  4   20    2
+var x1 x2; ranks x2 x2
+Obs   x2   g   h
+
+  1    4   1   9
+  2    1   1   7
+  3    3   2   8
+  4    2   2   6
+var x1 x2 g; ranks x2 g n
+Obs   g   h   x2     n
+
+  1   1   9    3   1.5
+  2   1   7    1   1.5
+  3   2   8    2   3.5
+  4   2   6    4   3.5
+var x1 x2 g h; ranks h x1 g n
+Obs   h   x1     g   n
+
+  1   9    4   1.5   4
+  2   7    1   1.5   2
+  3   8    3   3.5   3
+  4   6    2   3.5   1
+var h x1; ranks q h
+Obs   x2   g   h   q
+
+  1   40   1   9   4
+  2   10   1   7   2
+  3   30   2   8   3
+  4   20   2   6   1
+var x1 x1; ranks x1 n
+Obs   x2   g   h   x1   n
+
+  1   40   1   9    3   3
+  2   10   1   7    1   1
+  3   30   2   8    2   2
+  4   20   2   6    4   4

@@ -1,0 +1,43 @@
+WARNING(L22): Variable x1 defined twice. It will be replaced.
+WARNING(L22): Variable x2 defined twice. It will be replaced.
+WARNING(L25): Variable x1 defined twice. It will be replaced.
+WARNING(L25): Variable x2 defined twice. It will be replaced.
+WARNING(L25): Variable g defined twice. It will be replaced.
+WARNING(L28): Variable x1 defined twice. It will be replaced.
+WARNING(L28): Variable g defined twice. It will be replaced.
+WARNING(L28): Variable x1 already exists on file WORK.O3.
+WARNING(L31): Variable x1 defined twice. It will be replaced.
+WARNING(L31): Variable g defined twice. It will be replaced.
+WARNING(L34): Variable x2 defined twice. It will be replaced.
+WARNING(L34): Variable g defined twice. It will be replaced.
+WARNING(L37): Variable x2 defined twice. It will be replaced.
+WARNING(L37): Variable g defined twice. It will be replaced.
+WARNING(L37): Variable x2 already exists on file WORK.O6.
+WARNING(L40): Variable x1 defined twice. It will be replaced.
+WARNING(L40): Variable x1 already exists on file WORK.O7.
+WARNING(L43): Variable x1 defined twice. It will be replaced.
+WARNING(L43): Variable g defined twice. It will be replaced.
+WARNING(L46): Variable x2 defined twice. It will be replaced.
+WARNING(L46): Variable g defined twice. It will be replaced.
+WARNING(L46): Variable x2 already exists on file WORK.O9.
+WARNING(L49): Variable x1 defined twice. It will be replaced.
+WARNING(L49): Variable x2 defined twice. It will be replaced.
+WARNING(L49): Variable x2 already exists on file WORK.O10.
+WARNING(L52): Variable x2 defined twice. It will be replaced.
+WARNING(L52): Variable x2 defined twice. x2 will be replaced.
+WARNING(L52): Variable x2 already exists on file WORK.O11.
+WARNING(L55): Variable x2 defined twice. It will be replaced.
+WARNING(L55): Variable g defined twice. It will be replaced.
+WARNING(L55): Variable g already exists on file WORK.O12.
+WARNING(L58): Variable x1 defined twice. It will be replaced.
+WARNING(L58): Variable g defined twice. It will be replaced.
+WARNING(L58): Variable h defined twice. It will be replaced.
+WARNING(L58): Variable h already exists on file WORK.O13.
+WARNING(L61): Variable h defined twice. It will be replaced.
+WARNING(L61): Variable h already exists on file WORK.O14.
+WARNING(L64): Variable x1 defined twice. It will be replaced.
+WARNING(L68): Variable x1 defined twice. It will be replaced.
+ERROR(L68): Too many variables defined for file WORK.O16.  This file may not have more than 5 variables.
+WARNING(L68): The data set WORK.O16 was only partially opened and will not be saved.
+NOTE: The SAS System stopped processing this step because of errors.
+o16 exists=0

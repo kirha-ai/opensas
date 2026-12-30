@@ -7579,23 +7579,101 @@ pub fn runRank(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) diag.E
     // Variable x"; without RANKS the ranked variable loses its format and
     // informat and is labelled "Values of x Were Replaced by Ranks" (x as the
     // data set spells it).
-    for (ds.columns.items) |c| _ = try o.addColumnLike(c.name, c);
-    for (vars.items, 0..) |vn, k| {
-        const vidx = ds.indexOf(vn) orelse continue;
-        const dn = ds.columns.items[vidx].name;
-        if (use_ranks) {
-            if (k >= ranks.items.len) break;
-            const ri = try o.addColumn(ranks.items[k], .num);
-            o.columns.items[ri].label = try std.fmt.allocPrint(arena, "Rank for Variable {s}", .{dn});
-        } else {
-            o.columns.items[vidx].format = null;
-            o.columns.items[vidx].informat = null;
-            o.columns.items[vidx].label = try std.fmt.allocPrint(arena, "Values of {s} Were Replaced by Ranks", .{dn});
+    //
+    // BUG-rankranksexisting (SAS 9.4 runs): a RANKS name the input already
+    // has does NOT give two columns of that name. SAS warns "Variable x
+    // defined twice. It will be replaced." (once per input variable, in input
+    // order, spelled as RANKS wrote it), leaves the old variable out and puts
+    // the rank column last with the other RANKS columns — also when the name
+    // is the VAR variable itself or a BY variable. A RANKS name repeated in the
+    // RANKS statement keeps its first use; the later one adds no column and
+    // warns "Variable r defined twice. <its VAR variable> will be replaced." —
+    // that VAR variable then holds its ranks in place, relabelled.
+    // ponytail: bug-for-bug with SAS in one corner — when RANKS name k is a
+    // VAR variable, SAS leaves out the k-th VAR variable, not the named one.
+    // Unless the two coincide (or the names permute the VAR list), the named
+    // variable then survives, its rank column is refused with "Variable x
+    // already exists on file WORK.O." and the k-th VAR variable is gone
+    // (`var x1 x2; ranks g x1;` gives x1 unranked and g, no x2). Pinned by the
+    // rank_ranks_existing_var fixture rather than "fixed": the SAS result is
+    // the reference.
+    const drop_in = try arena.alloc(bool, ncin); // input column left out of the output
+    @memset(drop_in, false);
+    const rank_live = try arena.alloc(bool, ranks.items.len); // RANKS column written
+    @memset(rank_live, true);
+    // a repeated RANKS name: its VAR variable takes the rank in place, as
+    // every VAR variable does without a RANKS statement
+    const rank_inplace = try arena.alloc(bool, ranks.items.len);
+    @memset(rank_inplace, false);
+    var nwarned: usize = 0;
+    if (use_ranks) {
+        for (ranks.items, 0..) |rn, k| for (ranks.items[0..k]) |prev| if (eqi(prev, rn)) {
+            rank_live[k] = false;
+        };
+        for (ds.columns.items, 0..) |c, ci| {
+            const k = for (ranks.items, 0..) |rn, k| {
+                if (eqi(rn, c.name)) break k;
+            } else continue;
+            nwarned += 1;
+            try diags.warnStatus(toks[1].line, "Variable {s} defined twice. It will be replaced.", .{ranks.items[k]});
+            const is_var = for (vars.items) |vn| {
+                if (eqi(vn, c.name)) break true;
+            } else false;
+            if (!is_var) drop_in[ci] = true;
+        }
+        for (ranks.items, 0..) |rn, k| {
+            if (!rank_live[k]) {
+                rank_inplace[k] = true;
+                try diags.warnStatus(toks[1].line, "Variable {s} defined twice. {s} will be replaced.", .{ rn, ds.columns.items[ds.indexOf(vars.items[k]).?].name });
+                continue;
+            }
+            // the SAS quirk: a RANKS name that is a VAR variable marks VAR
+            // slot k; a variable is left out when its FIRST VAR slot is marked
+            const hits_var = for (vars.items) |vn| {
+                if (eqi(vn, rn)) break true;
+            } else false;
+            if (!hits_var) continue;
+            const first = for (vars.items, 0..) |vn, j| {
+                if (eqi(vn, vars.items[k])) break j;
+            } else k;
+            if (first == k) drop_in[ds.indexOf(vars.items[k]).?] = true;
         }
     }
-    if (use_ranks) for (ranks.items[@min(vars.items.len, ranks.items.len)..]) |rn| {
-        _ = try o.addColumn(rn, .num);
-    };
+    for (ds.columns.items, 0..) |c, ci| {
+        if (!drop_in[ci]) _ = try o.addColumnLike(c.name, c);
+    }
+    if (use_ranks) {
+        // SAS sizes the output as input + RANKS - warned names; a RANKS column
+        // past that stops the step (reachable only with a VAR variable listed
+        // twice), one whose name survived in the input is refused.
+        const capacity = ncin + ranks.items.len - nwarned;
+        const upper = try std.ascii.allocUpperString(arena, oname);
+        const shown = if (std.mem.indexOfScalar(u8, upper, '.') == null) try std.fmt.allocPrint(arena, "WORK.{s}", .{upper}) else upper;
+        for (ranks.items, 0..) |rn, k| {
+            if (!rank_live[k]) continue;
+            if (o.columns.items.len >= capacity) {
+                diags.report(.err, toks[1].line, "Too many variables defined for file {s}.  This file may not have more than {d} variables.", .{ shown, capacity }) catch {};
+                try diags.warnStatus(toks[1].line, "The data set {s} was only partially opened and will not be saved.", .{shown});
+                return;
+            }
+            if (o.indexOf(rn) != null) {
+                rank_live[k] = false;
+                try diags.warnStatus(toks[1].line, "Variable {s} already exists on file {s}.", .{ rn, shown });
+                continue;
+            }
+            const ri = try o.addColumn(rn, .num);
+            o.columns.items[ri].label = try std.fmt.allocPrint(arena, "Rank for Variable {s}", .{ds.columns.items[ds.indexOf(vars.items[k]).?].name});
+        }
+    }
+    for (vars.items, 0..) |vn, k| {
+        if (use_ranks and !rank_inplace[k]) continue;
+        const dn = ds.columns.items[ds.indexOf(vn).?].name;
+        const oi = o.indexOf(dn) orelse continue; // left out above
+        if (use_ranks and drop_in[ds.indexOf(vn).?]) continue; // that name is a rank column now
+        o.columns.items[oi].format = null;
+        o.columns.items[oi].informat = null;
+        o.columns.items[oi].label = try std.fmt.allocPrint(arena, "Values of {s} Were Replaced by Ranks", .{dn});
+    }
     const ncout = ncin + (if (use_ranks) ranks.items.len else 0);
 
     const cells = try arena.alloc([]Value, ds.rows.items.len);
@@ -7639,13 +7717,24 @@ pub fn runRank(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) diag.E
         while (end < rows.len and byEqual(rows[start], rows[end], bcols.items)) end += 1;
         for (0..nvar) |k| {
             const vidx = ds.indexOf(vars.items[k]) orelse continue;
-            const tidx = if (use_ranks) ncin + k else vidx;
+            const tidx = if (use_ranks and !rank_inplace[k]) ncin + k else vidx;
             try rankRange(arena, ds, start, end, vidx, descending, ties, groups, method, cells, tidx);
         }
         start = end;
     }
 
-    for (cells) |row| try o.appendRow(row);
+    // `cells` is input-wide plus one slot per RANKS name; write the columns
+    // the output kept (all of them when nothing collided)
+    for (cells) |row| {
+        const orow = try arena.alloc(Value, o.columns.items.len);
+        var n: usize = 0;
+        for (row, 0..) |v, k| {
+            if (if (k < ncin) drop_in[k] else !rank_live[k - ncin]) continue;
+            orow[n] = v;
+            n += 1;
+        }
+        try o.appendRow(orow);
+    }
     try applyOutOptions(arena, o, toks, diags, "out"); // out=X(keep=/drop=) — BUG-procoutkeep
     try lib.put(oname, o);
 }
