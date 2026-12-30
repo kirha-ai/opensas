@@ -18,6 +18,9 @@ const sio = @import("io.zig");
 
 const OpenDs = struct {
     ds: *Dataset,
+    /// When `ds` is a shallow wrapper (e.g. `OPEN('m(TYPE=...)')`), points to
+    /// the backing library dataset whose arena owns its rows and column slices.
+    origin: ?*const Dataset = null,
     open: bool = true,
     cur: usize = 0, // 1-based current observation; 0 = none fetched yet
     row: ?[]const Value = null, // the fetched row (borrowed from ds.rows)
@@ -47,6 +50,13 @@ fn arena() std.mem.Allocator {
 /// The executor calls this once so OPEN/EXIST resolve names against the live tables.
 pub fn bind(lib: *Library) void {
     bound = lib;
+}
+
+/// True if any open SCL cursor (`OPEN(...)`) currently references `ds`.
+/// Used by `Library.releaseDataset` to defer freeing until session end.
+pub fn isOpen(ds: *const Dataset) bool {
+    for (opens.items) |o| if (o.open and (o.ds == ds or o.origin == ds)) return true;
+    return false;
 }
 
 /// A `libname NAME "dir"` declaration, as bound by the CLI (BUG-existdisk):
@@ -149,6 +159,26 @@ fn diskPath(name: []const u8) ?[]const u8 {
 /// matter how often a dataset-existence-check pattern re-opens it.
 var disk_loaded: std.ArrayList(struct { name: []const u8, ds: *Dataset }) = .empty;
 
+pub fn evictDiskCache(name: []const u8) void {
+    const nm = std.mem.trim(u8, name, " ");
+    var i: usize = 0;
+    while (i < disk_loaded.items.len) {
+        if (eqi(disk_loaded.items[i].name, nm)) {
+            _ = disk_loaded.orderedRemove(i);
+        } else i += 1;
+    }
+}
+
+pub fn evictDiskCachePrefix(pfx: []const u8) void {
+    const p = std.mem.trim(u8, pfx, " ");
+    var i: usize = 0;
+    while (i < disk_loaded.items.len) {
+        if (std.ascii.startsWithIgnoreCase(disk_loaded.items[i].name, p)) {
+            _ = disk_loaded.orderedRemove(i);
+        } else i += 1;
+    }
+}
+
 /// Lazy-load a disk-only member for OPEN, into the dsfns arena — deliberately
 /// NOT into the bound Library, so writeLibOutputs/loaded_ro semantics stay
 /// untouched (GAP-opendisk). Applies the `.labels` sidecar (VARLABEL/VARFMT/
@@ -159,13 +189,14 @@ fn loadFromDisk(name: []const u8) ?*Dataset {
     const path = diskPath(nm) orelse return null;
     const a = arena();
     const bytes = sio.readFileRaw(a, path) orelse return null;
-    const member = nm[(std.mem.lastIndexOfScalar(u8, nm, '.') orelse return null) + 1 ..];
-    const ds = (sio.readByExt(a, path, bytes, member) catch return null) orelse return null;
+    if (std.mem.lastIndexOfScalar(u8, nm, '.') == null) return null;
+    const owned_nm = a.dupe(u8, nm) catch return null;
+    const ds = (sio.readByExt(a, path, bytes, owned_nm) catch return null) orelse return null;
     if (std.mem.lastIndexOfScalar(u8, path, '.')) |ext| { // data path -> sidecar path
         const lpath = std.fmt.allocPrint(a, "{s}{s}", .{ path[0..ext], sio.label_ext }) catch return null;
         if (sio.readFileRaw(a, lpath)) |lb| sio.applyLabelSidecar(a, ds, lb) catch {};
     }
-    disk_loaded.append(a, .{ .name = a.dupe(u8, nm) catch return null, .ds = ds }) catch return null;
+    disk_loaded.append(a, .{ .name = owned_nm, .ds = ds }) catch return null;
     return ds;
 }
 
@@ -218,9 +249,13 @@ pub fn onDisk(name: []const u8) bool {
 pub fn encryptedOnDisk(name: []const u8) bool {
     const path = diskPath(name) orelse return false;
     if (!sio.endsWithIgnoreCase(path, ".sas7bdat")) return false;
-    const bytes = sio.readFileRaw(std.heap.page_allocator, path) orelse return true;
+    const bytes = sio.readFileRaw(std.heap.page_allocator, path) orelse return false;
     defer std.heap.page_allocator.free(bytes);
-    return (@import("sas7bdat.zig").detectEncryption(bytes) catch return true) != .none;
+    const alg = @import("sas7bdat.zig").detectEncryption(bytes) catch |e| switch (e) {
+        error.UnsupportedEncryption, error.PasswordRequired => return true,
+        else => return false,
+    };
+    return alg != .none;
 }
 
 /// OPEN(member): a positive dsid, or 0 if the table does not exist. A member
@@ -238,7 +273,7 @@ pub fn open(name: []const u8) f64 {
         const copy = arena().create(Dataset) catch return 0;
         copy.* = src.*;
         copy.ds_type = std.ascii.allocUpperString(arena(), ov.type_name) catch return 0;
-        opens.append(arena(), .{ .ds = copy }) catch return 0;
+        opens.append(arena(), .{ .ds = copy, .origin = src }) catch return 0;
         return @floatFromInt(opens.items.len);
     }
     // OPEN has no authenticated credential here, even after a keyed SET.

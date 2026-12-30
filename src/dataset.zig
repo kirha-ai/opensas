@@ -57,9 +57,81 @@ pub const Dataset = struct {
     modate: ?f64 = null,
     /// True when loaded read-only from a disk libref (not persisted unless replaced).
     /// A step that changes the member IN PLACE (PROC SQL INSERT/UPDATE/DELETE/
-    /// ALTER, BUG-sqldisklibwriteback) clears it so the end-of-run write-back
-    /// rewrites the files; a member that was only read keeps it and is left alone.
+    /// ALTER, BUG-sqldisklibwriteback, or in-place SORT/APPEND/MODIFY/CHANGE)
+    /// clears it so the end-of-run write-back rewrites the files; a member that
+    /// was only read keeps it and is left alone.
     read_only_loaded: bool = false,
+    /// Optional per-dataset backing arena (GH#123): when set, `deinit()` frees
+    /// this dataset's entire memory immediately upon replacement or deletion.
+    /// Null for caller-arena datasets in standalone unit tests.
+    owned_arena: ?*std.heap.ArenaAllocator = null,
+    backing: ?std.mem.Allocator = null,
+
+    /// Allocate a self-owned `Dataset` whose rows, schema, and metadata all live
+    /// in a dedicated arena that `deinit()` releases immediately.
+    pub fn createOwned(backing: std.mem.Allocator, name: []const u8) std.mem.Allocator.Error!*Dataset {
+        const oa = try backing.create(std.heap.ArenaAllocator);
+        oa.* = std.heap.ArenaAllocator.init(backing);
+        errdefer {
+            oa.deinit();
+            backing.destroy(oa);
+        }
+        const a = oa.allocator();
+        const ds = try a.create(Dataset);
+        ds.* = Dataset.init(a, try a.dupe(u8, name));
+        ds.owned_arena = oa;
+        ds.backing = backing;
+        return ds;
+    }
+
+    /// Deep-copy `src` into a fresh self-owned `Dataset` so it shares no memory
+    /// with `src` or any step scratch arena.
+    pub fn cloneOwned(backing: std.mem.Allocator, src: *const Dataset, name: []const u8) std.mem.Allocator.Error!*Dataset {
+        const ds = try createOwned(backing, name);
+        errdefer ds.deinit();
+        const a = ds.arena;
+        ds.label = if (src.label) |l| try a.dupe(u8, l) else null;
+        ds.ds_type = if (src.ds_type) |t| try a.dupe(u8, t) else null;
+        ds.write_blocked = src.write_blocked;
+        ds.sortseq_linguistic = src.sortseq_linguistic;
+        ds.sorted_nodupkey = src.sorted_nodupkey;
+        ds.sorted_noduprec = src.sorted_noduprec;
+        ds.crdate = src.crdate;
+        ds.modate = src.modate;
+        ds.read_only_loaded = src.read_only_loaded;
+        if (src.sorted_by) |keys| {
+            const kcopy = try a.alloc(SortedKey, keys.len);
+            for (keys, 0..) |k, i| kcopy[i] = .{ .name = try a.dupe(u8, k.name), .desc = k.desc };
+            ds.sorted_by = kcopy;
+        }
+        try ds.columns.ensureTotalCapacity(a, src.columns.items.len);
+        for (src.columns.items) |c| {
+            const idx = try ds.addColumn(c.name, c.type);
+            if (c.format) |f| ds.columns.items[idx].format = try a.dupe(u8, f);
+            if (c.informat) |inf| ds.columns.items[idx].informat = try a.dupe(u8, inf);
+            if (c.label) |l| ds.columns.items[idx].label = try a.dupe(u8, l);
+            ds.columns.items[idx].len = c.len;
+        }
+        try ds.rows.ensureTotalCapacity(a, src.rows.items.len);
+        for (src.rows.items) |r| try ds.appendRow(r);
+        return ds;
+    }
+
+    /// Adopt an externally created arena (e.g. a `.sas7bdat` read buffer plus its
+    /// zero-copy parsed `Dataset`) so `deinit()` frees both together.
+    pub fn adoptOwnedArena(self: *Dataset, oa: *std.heap.ArenaAllocator, backing: std.mem.Allocator) void {
+        self.owned_arena = oa;
+        self.backing = backing;
+    }
+
+    /// Release this dataset's owned arena if it has one (no-op otherwise).
+    pub fn deinit(self: *Dataset) void {
+        const oa = self.owned_arena orelse return;
+        const bk = self.backing orelse return;
+        // Copy handles to stack before deinit because `self` may reside in `oa`.
+        oa.deinit();
+        bk.destroy(oa);
+    }
 
     pub fn stamp(self: *Dataset) void {
         const now = nowDatetime();
@@ -95,26 +167,29 @@ pub const Dataset = struct {
     /// the copy (GH#49). Returns its index.
     pub fn addColumnLike(self: *Dataset, name: []const u8, src: Column) !usize {
         const idx = try self.addColumn(name, src.type);
-        self.columns.items[idx].format = src.format;
-        self.columns.items[idx].informat = src.informat;
-        self.columns.items[idx].label = src.label;
+        if (src.format) |f| self.columns.items[idx].format = try self.arena.dupe(u8, f);
+        if (src.informat) |inf| self.columns.items[idx].informat = try self.arena.dupe(u8, inf);
+        if (src.label) |l| self.columns.items[idx].label = try self.arena.dupe(u8, l);
         self.columns.items[idx].len = src.len;
         return idx;
     }
 
     /// Attach a display `format` to a column by name (no-op if absent).
+    /// Dupes into `self.arena` so metadata never dangles across step arenas.
     pub fn setFormat(self: *Dataset, name: []const u8, fmt: []const u8) void {
-        if (self.indexOf(name)) |i| self.columns.items[i].format = fmt;
+        if (self.indexOf(name)) |i| self.columns.items[i].format = self.arena.dupe(u8, fmt) catch return;
     }
 
     /// Attach a read `informat` to a column by name (no-op if absent).
+    /// Dupes into `self.arena` so metadata never dangles across step arenas.
     pub fn setInformat(self: *Dataset, name: []const u8, inf: []const u8) void {
-        if (self.indexOf(name)) |i| self.columns.items[i].informat = inf;
+        if (self.indexOf(name)) |i| self.columns.items[i].informat = self.arena.dupe(u8, inf) catch return;
     }
 
     /// Attach a variable `label` to a column by name (no-op if absent).
+    /// Dupes into `self.arena` so metadata never dangles across step arenas.
     pub fn setLabel(self: *Dataset, name: []const u8, label: []const u8) void {
-        if (self.indexOf(name)) |i| self.columns.items[i].label = label;
+        if (self.indexOf(name)) |i| self.columns.items[i].label = self.arena.dupe(u8, label) catch return;
     }
 
     /// Record a char column's declared length (LENGTH statement) by name.

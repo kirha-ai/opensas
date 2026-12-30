@@ -19,6 +19,7 @@ pub const eval = @import("eval.zig");
 pub const functions = @import("functions.zig");
 pub const format = @import("format.zig");
 pub const exec = @import("exec.zig");
+pub const dsfns = @import("dsfns.zig");
 pub const normality = @import("stat/normality.zig");
 pub const corr = @import("stat/corr.zig");
 pub const ttest = @import("stat/ttest.zig");

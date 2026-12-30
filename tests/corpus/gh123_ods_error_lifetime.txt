@@ -1,0 +1,13 @@
+
+                                                        The MEANS Procedure
+
+                                                      Analysis Variable : Age 
+ 
+                                  N            Mean         Std Dev         Minimum         Maximum
+                                 ------------------------------------------------------------------
+                                 19      13.3157895       1.4926722      11.0000000      16.0000000
+                                 ------------------------------------------------------------------
+Obs   Variable     Height     Weight    PHeight    PWeight
+
+  1   Height      1.00000    0.87779      _         <.0001
+  2   Weight      0.87779    1.00000     <.0001      _

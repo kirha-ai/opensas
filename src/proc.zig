@@ -619,7 +619,7 @@ pub fn runSort(cx: ProcCtx, toks: []const Token) diag.Error!void {
         target.stamp();
     }
     {
-        const sk = try arena.alloc(@import("dataset.zig").SortedKey, keys.items.len);
+        const sk = try target.arena.alloc(@import("dataset.zig").SortedKey, keys.items.len);
         for (keys.items, sk) |k, *d| d.* = .{ .name = target.columns.items[k.idx].name, .desc = k.desc };
         target.sorted_by = sk;
         target.sorted_nodupkey = nodupkey;
@@ -628,15 +628,16 @@ pub fn runSort(cx: ProcCtx, toks: []const Token) diag.Error!void {
 
     // OUT=X(keep=/drop=/rename=) applied AFTER the sort, so a BY variable that
     // keep= excludes is still present while sorting (BUG-procoutkeep).
-    if (out_name != null) try applyOutOptions(arena, target, toks, diags, "out");
+    if (out_name != null) try applyOutOptions(target.arena, target, toks, diags, "out");
     if (diags.hasStepErrors()) return;
     if (!in_place) {
         if (!out_null) try lib.put(out_name.?, target);
     } else if (target != raw) {
-        try lib.put(raw.name, target);
+        const raw_name = try arena.dupe(u8, raw.name);
+        try lib.put(raw_name, target);
         if (protected) |member| {
-            try lib.setOutputIntent(raw.name, intent);
-            try lib.setEncryptedMember(raw.name, member);
+            try lib.setOutputIntent(raw_name, intent);
+            try lib.setEncryptedMember(raw_name, member);
         }
     } else {
         // Sorted in place under the same object pointer: a member loaded from a
@@ -8215,6 +8216,29 @@ pub fn runContents(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) di
                 return diags.fail(error.ExecError, 0, "ENCRYPTKEY required for {s}. Use explicit DATA= with a key.", .{nm});
             try members.append(arena, lib.sets.items[k]);
         };
+        if (prefix.len > 0) {
+            const libref = std.mem.trimEnd(u8, prefix, ".");
+            if (dsfns.librefDir(libref)) |dir_path| {
+                if (!io.endsWithIgnoreCase(dir_path, ".sas7bdat") and !io.endsWithIgnoreCase(dir_path, ".xpt")) {
+                    const rio = io.rawIo();
+                    if (std.Io.Dir.cwd().openDir(rio, dir_path, .{ .iterate = true })) |dir_h| {
+                        var dir = dir_h;
+                        defer dir.close(rio);
+                        var it = dir.iterate();
+                        while (it.next(rio) catch null) |entry| {
+                            if (entry.kind != .file) continue;
+                            const stem = for (io.member_exts) |ext| {
+                                if (io.endsWithIgnoreCase(entry.name, ext)) break entry.name[0 .. entry.name.len - ext.len];
+                            } else continue;
+                            if (std.mem.indexOfScalar(u8, stem, '.') != null) continue;
+                            const full = try std.fmt.allocPrint(arena, "{s}.{s}", .{ libref, stem });
+                            if (lib.find(full) == null and dsfns.encryptedOnDisk(full))
+                                return diags.fail(error.ExecError, 0, "ENCRYPTKEY required for {s}. Use explicit DATA= with a key.", .{full});
+                        }
+                    } else |_| {}
+                }
+            }
+        }
         // SAS 9.4M9 (STAT-CONTENTS-001 dev3 probes): DATA=_ALL_ lists the
         // Position tables in member-name order, not creation order.
         const sorted = try arena.dupe(*Dataset, members.items);
@@ -8225,10 +8249,10 @@ pub fn runContents(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) di
         }.lt);
         if (try contentsRouted(cx, out, sorted, varnum, short, false, position_opt)) return;
         var any = false;
-        for (lib.names.items, 0..) |nm, k| if (memberInLib(nm, prefix)) {
-            try printOneContents(arena, out, lib.sets.items[k], varnum, short);
+        for (sorted) |mds| {
+            try printOneContents(arena, out, mds, varnum, short);
             any = true;
-        };
+        }
         if (!any) unsupported("PROC CONTENTS: no members in the library");
         return;
     };
@@ -8576,13 +8600,8 @@ fn contentsRow(arena: std.mem.Allocator, out: *std.ArrayList(u8), cells: [7][]co
 
 /// Rename a library member in place (CHANGE old=new; / RENAME at member level):
 /// the same Dataset keeps its slot under the new name; the old name disappears.
-fn dsRename(lib: *Library, old: []const u8, new: []const u8) bool {
-    for (lib.names.items, 0..) |n, i| if (eqi(n, old)) {
-        lib.names.items[i] = new; // token text is program-arena-lived
-        lib.sets.items[i].name = new;
-        return true;
-    };
-    return false;
+fn dsRename(lib: *Library, old: []const u8, new: []const u8) diag.Error!bool {
+    return lib.renameMember(old, new);
 }
 
 /// Drop a library member (DELETE ds …;). Returns false if it wasn't present.
@@ -8631,8 +8650,7 @@ fn dsKill(arena: std.mem.Allocator, lib: *Library, libname: ?[]const u8) void {
         else
             dot != null and eqi(nm[0..dot.?], libname.?);
         if (hit) {
-            _ = lib.names.orderedRemove(i);
-            _ = lib.sets.orderedRemove(i);
+            lib.removeAt(i);
         } else i += 1;
     }
     // KILL sweeps the on-disk members of a directory libname too
@@ -8640,6 +8658,7 @@ fn dsKill(arena: std.mem.Allocator, lib: *Library, libname: ?[]const u8) void {
     if (!work) {
         const all = std.fmt.allocPrint(arena, "{s}.", .{libname.?}) catch return;
         _ = unlinkDisk(arena, all, true);
+        dsfns.evictDiskCachePrefix(all);
     }
 }
 
@@ -8649,15 +8668,22 @@ fn dsDelete(arena: std.mem.Allocator, lib: *Library, name: []const u8) bool {
     const q = stripWorkPrefix(name);
     var found = false;
     for (lib.names.items, 0..) |n, i| if (eqi(stripWorkPrefix(n), q)) {
-        _ = lib.names.orderedRemove(i);
-        _ = lib.sets.orderedRemove(i);
+        lib.removeAt(i);
         found = true;
         break;
     };
     // The on-disk member file too — else the EXIST disk probe (84242c4) still
     // finds it and a later SET resurrects the deleted data (BUG-datasetsdeletedisk).
     if (unlinkDisk(arena, name, false) > 0) found = true;
+    dsfns.evictDiskCache(name);
     return found;
+}
+
+fn isFileLibref(name: []const u8) bool {
+    const dot = std.mem.indexOfScalar(u8, name, '.') orelse return false;
+    if (eqi(name[0..dot], "work")) return false;
+    const dir = dsfns.librefDir(name[0..dot]) orelse return false;
+    return io.endsWithIgnoreCase(dir, ".sas7bdat") or io.endsWithIgnoreCase(dir, ".xpt");
 }
 
 /// Unlink `lr.member`'s files under a directory libname (`prefix` = the DELETE
@@ -8681,12 +8707,13 @@ fn dsDeletePrefix(arena: std.mem.Allocator, lib: *Library, pfx: []const u8) usiz
     var i: usize = 0;
     while (i < lib.names.items.len) {
         if (std.ascii.startsWithIgnoreCase(stripWorkPrefix(lib.names.items[i]), q)) {
-            _ = lib.names.orderedRemove(i);
-            _ = lib.sets.orderedRemove(i);
+            lib.removeAt(i);
             removed += 1;
         } else i += 1;
     }
-    return removed + unlinkDisk(arena, pfx, true);
+    const disk_removed = unlinkDisk(arena, pfx, true);
+    dsfns.evictDiskCachePrefix(pfx);
+    return removed + disk_removed;
 }
 
 /// Drop a leading `work.` from a (possibly two-level) dataset name — mirrors
@@ -8799,8 +8826,8 @@ pub fn runDelete(cx: ProcCtx, toks: []const Token) diag.Error!void {
 }
 
 /// Rename a column in place (MODIFY ds; RENAME oldvar=newvar;).
-fn colRename(ds: *Dataset, old: []const u8, new: []const u8) void {
-    if (ds.indexOf(old)) |idx| ds.columns.items[idx].name = new;
+fn colRename(ds: *Dataset, old: []const u8, new: []const u8) std.mem.Allocator.Error!void {
+    if (ds.indexOf(old)) |idx| ds.columns.items[idx].name = try ds.arena.dupe(u8, new);
 }
 
 /// APPEND's BASE=: the existing member, or — when it doesn't exist — a fresh
@@ -8914,7 +8941,7 @@ fn appendRows(cx: ProcCtx, proc: []const u8, bn: []const u8, base: *Dataset, vie
     };
     try base.rows.ensureUnusedCapacity(base.arena, src_rows.len);
     for (src_rows) |dr| {
-        const row = try arena.alloc(Value, base.columns.items.len);
+        const row = try base.arena.alloc(Value, base.columns.items.len);
         for (base.columns.items, 0..) |bc, k| {
             var v: Value = if (map[k] != null and compat[k]) dr[map[k].?] else if (bc.type == .char) .{ .str = "" } else Value.missing;
             // The BASE= declared length prevails AT THE STORE (doc p.595):
@@ -8934,20 +8961,27 @@ fn appendRows(cx: ProcCtx, proc: []const u8, bn: []const u8, base: *Dataset, vie
                     },
                 }
             }
-            row[k] = v;
+            row[k] = switch (v) {
+                .num => v,
+                .str => |s| .{ .str = try base.arena.dupe(u8, s) },
+            };
         }
         try base.rows.append(base.arena, row);
     }
-    // Re-install BASE as a FRESH object: the end-of-run writer skips a
-    // disk-loaded input by pointer identity, so re-saving under the same
-    // pointer would silently drop the appended rows on reload.
-    const saved = try arena.create(Dataset);
-    saved.* = base.*;
-    saved.sorted_by = null; // SAS 9.4 run: an appended-to member is no longer marked sorted
-    saved.sorted_nodupkey = false;
-    saved.sorted_noduprec = false;
-    saved.touch(); // CRDATE stays (also when no row is appended)
-    try lib.put(bn, saved);
+    base.sorted_by = null; // SAS 9.4 run: an appended-to member is no longer marked sorted
+    base.sorted_nodupkey = false;
+    base.sorted_noduprec = false;
+    base.read_only_loaded = false; // modified: persist on exit
+    base.touch(); // CRDATE stays (also when no row is appended)
+    if (base.owned_arena != null) {
+        try lib.put(bn, base);
+    } else {
+        // Non-owned wrappers are re-installed as a fresh object; Library.put
+        // then clones it into the owned arena when a backing allocator exists.
+        const saved = try arena.create(Dataset);
+        saved.* = base.*;
+        try lib.put(bn, saved);
+    }
 }
 
 /// Documented SAS 9.4 PROC APPEND options opensas does NOT implement — the
@@ -9275,7 +9309,7 @@ fn applyAppendAttrs(diags: *diag.Diagnostics, base: *Dataset, attrs: AppendAttrs
                 return diags.fail(error.ExecError, ln, "The character format {s} cannot be used with numeric variable {s}.", .{ sp, nm });
             }
         }
-        base.columns.items[ix].format = spec;
+        base.columns.items[ix].format = if (spec) |s| try base.arena.dupe(u8, s) else null;
     }
     for (attrs.lbl_names, attrs.lbl_texts) |nm, txt| {
         if (base.indexOf(nm) == null)
@@ -9486,17 +9520,21 @@ pub fn runDatasets(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) di
             append_in_group = false;
             cur = null; // RUN commits a batch; MODIFY context ends
         } else if (tkKw(kw, "modify")) {
-            cur = if (stmt.len >= 2 and stmt[1].tag == .name) lib.find(try dsQualify(arena, libname, stmt[1].text)) else null;
+            const qn = if (stmt.len >= 2 and stmt[1].tag == .name) try dsQualify(arena, libname, stmt[1].text) else null;
+            cur = if (qn) |q| lib.find(q) else null;
             if (cur == null) {
+                if (qn) |q| if (dsfns.encryptedOnDisk(q))
+                    return failGap(diags, kw.line, "PROC DATASETS: MODIFY of encrypted member {s} is not supported", .{q});
                 unsupported("PROC DATASETS: MODIFY member not found");
             } else {
                 if (lib.encryptedMember(cur.?.name) != null)
                     return failGap(diags, kw.line, "PROC DATASETS: MODIFY of encrypted member {s} is not supported", .{cur.?.name});
                 cur.?.touch();
+                cur.?.read_only_loaded = false; // modified: persist on exit
                 // `modify d (label='…')` — set the dataset label (BUG-datasetsstrip)
                 for (stmt[2..], 2..) |tk, k| {
                     if (tkKw(tk, "label") and k + 2 < stmt.len and stmt[k + 1].tag == .eq and stmt[k + 2].tag == .string) {
-                        cur.?.label = try arena.dupe(u8, stmt[k + 2].text);
+                        cur.?.label = try cur.?.arena.dupe(u8, stmt[k + 2].text);
                         break;
                     }
                 }
@@ -9546,22 +9584,34 @@ pub fn runDatasets(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) di
             var k: usize = 1;
             while (k + 2 < stmt.len + 1 and k + 2 <= stmt.len) : (k += 3) {
                 if (stmt[k].tag == .name and stmt[k + 1].tag == .eq and stmt[k + 2].tag == .name) {
+                    const oldq = try dsQualify(arena, libname, stmt[k].text);
                     const newq = try dsQualify(arena, libname, stmt[k + 2].text);
+                    if (lib.readonlyOut(oldq)) return lib.failReadonly(oldq);
+                    if (lib.invalidOut(oldq)) return lib.failInvalid(oldq);
+                    if (lib.readonlyOut(newq)) return lib.failReadonly(newq);
+                    if (lib.invalidOut(newq)) return lib.failInvalid(newq);
+                    if (isFileLibref(oldq) or isFileLibref(newq))
+                        return failGap(diags, kw.line, "PROC DATASETS: CHANGE on a single-file libref is not supported", .{});
+                    if (lib.encryptedMember(oldq) != null or (lib.find(oldq) == null and dsfns.encryptedOnDisk(oldq)) or dsfns.encryptedOnDisk(newq))
+                        return failGap(diags, kw.line, "PROC DATASETS: CHANGE involving an encrypted member is not supported", .{});
                     // BUG-datasetschange F1: SAS errors when the target name is
                     // already taken — renaming anyway produced two same-named
                     // members (one shadowed/destroyed). A free target renames as before.
-                    if (lib.find(newq) != null)
+                    if (lib.find(newq) != null or dsfns.onDisk(newq))
                         return diags.fail(error.ExecError, stmt[k].line, "PROC DATASETS: cannot CHANGE {s} to {s}: a member named {s} already exists", .{ stmt[k].text, stmt[k + 2].text, stmt[k + 2].text });
                     // Under NOWARN a missing old-name is skipped silently and the
                     // remaining pairs still rename (GH#66, SAS run); without it
                     // SAS errors and abandons the RUN group, which stays loud here.
                     // The skip needs the member PROVABLY absent: a disk-only
                     // member we cannot rename is still a loud gap.
-                    const oldq = try dsQualify(arena, libname, stmt[k].text);
-                    if (lib.encryptedMember(oldq) != null or dsfns.encryptedOnDisk(newq))
-                        return failGap(diags, kw.line, "PROC DATASETS: CHANGE involving an encrypted member is not supported", .{});
-                    if (!dsRename(lib, oldq, newq) and !(nowarn and !dsfns.onDisk(oldq)))
-                        unsupported("PROC DATASETS: CHANGE member not found");
+                    if (!try dsRename(lib, oldq, newq)) {
+                        if (!(nowarn and !dsfns.onDisk(oldq)))
+                            unsupported("PROC DATASETS: CHANGE member not found");
+                    } else {
+                        _ = unlinkDisk(arena, oldq, false);
+                        dsfns.evictDiskCache(oldq);
+                        dsfns.evictDiskCache(newq);
+                    }
                 } else break;
             }
         } else if (tkKw(kw, "append")) {
@@ -9574,7 +9624,7 @@ pub fn runDatasets(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) di
             // FORCE gate; the old dsAppend copied by name, silent corruption.
             const bn = try dsQualify(arena, libname, args.base.?);
             const dn = try dsQualify(arena, libname, args.data.?);
-            if (lib.encryptedMember(dn) != null)
+            if (lib.encryptedMember(dn) != null or (lib.find(dn) == null and dsfns.encryptedOnDisk(dn)))
                 return failGap(diags, kw.line, "PROC DATASETS: APPEND from encrypted member {s} is not supported", .{dn});
             const d = lib.find(dn) orelse
                 return diags.fail(error.ExecError, stmt[0].line, "PROC DATASETS: APPEND DATA= dataset {s} not found", .{dn});
@@ -9607,7 +9657,7 @@ pub fn runDatasets(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) di
                         // dataset with two same-named columns (silent-wrong).
                         if (!eqi(stmt[k].text, stmt[k + 2].text) and ds.indexOf(stmt[k + 2].text) != null)
                             return diags.fail(error.ExecError, stmt[k].line, "PROC DATASETS: MODIFY {s}: cannot rename {s} to {s}: a variable named {s} already exists", .{ ds.name, stmt[k].text, stmt[k + 2].text, stmt[k + 2].text });
-                        colRename(ds, stmt[k].text, stmt[k + 2].text);
+                        try colRename(ds, stmt[k].text, stmt[k + 2].text);
                     } else break;
                 }
             } else if (tkKw(kw, "format")) {
@@ -9636,7 +9686,7 @@ pub fn runDatasets(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) di
                 while (k < fs) : (k += 1) {
                     if (stmt[k].tag != .name) continue;
                     if (eqi(stmt[k].text, "_all_")) {
-                        for (ds.columns.items) |*c| c.format = spec;
+                        for (ds.columns.items) |*c| c.format = if (spec) |s| try ds.arena.dupe(u8, s) else null;
                     } else if (ds.indexOf(stmt[k].text)) |ix| {
                         // NOTE-fmtnumoncharcoerce: the descriptor edit gets the
                         // same type check as the FORMAT statement — else the
@@ -9649,7 +9699,7 @@ pub fn runDatasets(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) di
                                 return diags.fail(error.ExecError, stmt[k].line, "The character format {s} cannot be used with numeric variable {s}.", .{ sp, stmt[k].text });
                             }
                         }
-                        ds.columns.items[ix].format = spec;
+                        ds.columns.items[ix].format = if (spec) |s| try ds.arena.dupe(u8, s) else null;
                     } else {
                         // F2: unknown variable → fail loud, no silent no-op.
                         return diags.fail(error.ExecError, stmt[k].line, "PROC DATASETS: MODIFY {s}: variable {s} not found", .{ ds.name, stmt[k].text });
@@ -9684,9 +9734,9 @@ pub fn runDatasets(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) di
                 while (k < fs) : (k += 1) {
                     if (stmt[k].tag != .name) continue;
                     if (eqi(stmt[k].text, "_all_")) {
-                        for (ds.columns.items) |*c| c.informat = spec;
+                        for (ds.columns.items) |*c| c.informat = if (spec) |s| try ds.arena.dupe(u8, s) else null;
                     } else if (ds.indexOf(stmt[k].text)) |ix| {
-                        ds.columns.items[ix].informat = spec;
+                        ds.columns.items[ix].informat = if (spec) |s| try ds.arena.dupe(u8, s) else null;
                     } else {
                         // Same verdict as FORMAT/RENAME/LABEL: unknown variable
                         // in valid-SAS terms is the user's error → rc 1
@@ -9753,7 +9803,7 @@ pub fn runDatasets(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) di
                     // CONTENTS is valid SAS 9.4 → a gap (rc 2), not the user's 1.
                     diag.markGap();
                     try diags.report(.err, 0, "PROC DATASETS: CONTENTS {s} (whole-library contents) is not supported — name a single DATA= member", .{qn});
-                } else if (lib.encryptedMember(qn) != null and !eqi(qn, dn)) {
+                } else if ((lib.encryptedMember(qn) != null or (lib.find(qn) == null and dsfns.encryptedOnDisk(qn))) and !eqi(qn, dn)) {
                     // LIB= qualified this name after the loader checked explicit references.
                     return diags.fail(error.ExecError, kw.line, "ENCRYPTKEY required for {s}. Use explicit DATA= with a key.", .{qn});
                 } else if (lib.find(qn)) |ds|
@@ -9814,7 +9864,7 @@ fn applyAttrib(arena: std.mem.Allocator, ds: *Dataset, toks: []const Token, diag
             // (namedWd: SAS 9.4 stores ATTRIB FORMAT=6.1 / INFORMAT=8.2 as F6.1 / F8.2 here too)
             const spec: ?[]const u8 = if (val.len == 0) null else try namedWd(arena, try joinFmt(arena, val));
             if (all) {
-                for (ds.columns.items) |*c| c.format = spec;
+                for (ds.columns.items) |*c| c.format = if (spec) |s| try ds.arena.dupe(u8, s) else null;
             } else for (targets) |tk| if (tk.tag == .name) {
                 if (ds.indexOf(tk.text)) |i| {
                     // NOTE-fmtnumoncharcoerce: same descriptor-poison guard as
@@ -9827,7 +9877,7 @@ fn applyAttrib(arena: std.mem.Allocator, ds: *Dataset, toks: []const Token, diag
                             return diags.fail(error.ExecError, tk.line, "The character format {s} cannot be used with numeric variable {s}.", .{ sp, tk.text });
                         }
                     }
-                    ds.columns.items[i].format = spec;
+                    ds.columns.items[i].format = if (spec) |s| try ds.arena.dupe(u8, s) else null;
                 }
             };
         } else if (eqi(opt, "informat")) {
@@ -9846,13 +9896,13 @@ fn applyAttrib(arena: std.mem.Allocator, ds: *Dataset, toks: []const Token, diag
             // cannot silently coerce a later print to '.'.
             const spec: ?[]const u8 = if (val.len == 0) null else try namedWd(arena, try joinFmt(arena, val));
             if (all) {
-                for (ds.columns.items) |*c| c.informat = spec;
+                for (ds.columns.items) |*c| c.informat = if (spec) |s| try ds.arena.dupe(u8, s) else null;
             } else for (targets) |tk| if (tk.tag == .name) {
-                if (ds.indexOf(tk.text)) |i| ds.columns.items[i].informat = spec;
+                if (ds.indexOf(tk.text)) |i| ds.columns.items[i].informat = if (spec) |s| try ds.arena.dupe(u8, s) else null;
             };
         } else if (eqi(opt, "label") and val.len >= 1 and val[0].tag == .string) {
             if (all) {
-                for (ds.columns.items) |*c| c.label = val[0].text;
+                for (ds.columns.items) |*c| c.label = try ds.arena.dupe(u8, val[0].text);
             } else for (targets) |tk| if (tk.tag == .name) ds.setLabel(tk.text, val[0].text);
         } else if (eqi(opt, "length")) {
             // D-002: LENGTH= is NOT one of the three options ATTRIB accepts inside
@@ -13338,6 +13388,18 @@ pub fn decodeProcBy(arena: std.mem.Allocator, encoded: []const []const u8) error
 }
 
 pub fn lastDataset(lib: *Library) ?*Dataset {
+    if (lib.macroVar("syslast")) |syslast| {
+        const trimmed = std.mem.trim(u8, syslast, " ");
+        if (trimmed.len > 0 and !eqi(trimmed, "_null_")) {
+            if (lib.find(trimmed)) |ds| {
+                if (lib.encryptedMember(trimmed) != null) {
+                    if (lib.diags) |d| d.report(.err, 0, "ENCRYPTKEY required for {s}. Use explicit DATA= with a key.", .{trimmed}) catch {};
+                    return null;
+                }
+                return ds;
+            }
+        }
+    }
     const n = lib.sets.items.len;
     if (n == 0) return null;
     // An implicit input has no DATA= options to supply a key.

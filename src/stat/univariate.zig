@@ -933,8 +933,8 @@ pub fn buildOutputs(cx: proc.ProcCtx, ds: *Dataset, acols: []const usize, ccols:
                 }
             }
         }
-        if (incomplete == null) try cx.lib.put(name, od);
         try h.applyOutOptions(a, od, if (table) toks else spec.tokens, cx.diags, if (table) "outtable" else "out");
+        if (incomplete == null) try cx.lib.put(name, od);
         if (incomplete) |failure| {
             const old = cx.lib.find(name) != null;
             const info: CalculationFailure.OutputInfo = .{
