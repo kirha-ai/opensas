@@ -293,11 +293,15 @@ pub fn close(dsid: f64) f64 {
 }
 
 /// ATTRN(dsid, attr): a numeric attribute — NOBS/NLOBS (observations), NVARS
-/// (variables), ANY (1 when the set has rows/vars). Missing for the unknown.
+/// (variables), ANY (1 when the set has rows/vars), CRDTE / MODTE (the created /
+/// last-modified datetimes; SAS 9.4 run: equal to DICTIONARY.TABLES CRDATE /
+/// MODATE and CONTENTS OUT= — FEAT-dictcrdate). Missing for the unknown.
 pub fn attrn(dsid: f64, attr: []const u8) f64 {
     const o = entry(dsid) orelse return miss;
     if (eqi(attr, "NOBS") or eqi(attr, "NLOBS")) return @floatFromInt(o.ds.rows.items.len);
     if (eqi(attr, "NVARS")) return @floatFromInt(o.ds.columns.items.len);
+    if (eqi(attr, "CRDTE")) return o.ds.crdate orelse miss;
+    if (eqi(attr, "MODTE")) return o.ds.modate orelse o.ds.crdate orelse miss;
     if (eqi(attr, "ANY")) return if (o.ds.rows.items.len > 0 and o.ds.columns.items.len > 0) 1 else 0;
     return miss;
 }

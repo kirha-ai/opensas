@@ -14,7 +14,9 @@ AB
 CD
 ;
 run;
+options dlcreatedir nonotes; /* create the round-trip directory on first use, quietly */
 libname L "tests/corpus/includes/libnamelenloss";
+options notes;
 proc copy in=work out=L;
   select src;
 run;

@@ -1,0 +1,5 @@
+WARNING(L50): No variables found beginning with 'Q' in data set WORK.A.
+WARNING(L53): No variables found beginning with 'Q' in data set WORK.A.
+WARNING(L53): No variables to rank. Output data set will be identical to input data set.
+WARNING(L57): No numeric variables found in data set WORK.CH.
+WARNING(L57): No variables to rank. Output data set will be identical to input data set.

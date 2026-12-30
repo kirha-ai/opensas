@@ -638,6 +638,10 @@ pub fn runSort(cx: ProcCtx, toks: []const Token) diag.Error!void {
             try lib.setOutputIntent(raw.name, intent);
             try lib.setEncryptedMember(raw.name, member);
         }
+    } else {
+        // Sorted in place under the same object pointer: a member loaded from a
+        // disk libref must still be written back (BUG-sqldisklibwriteback).
+        target.read_only_loaded = false;
     }
     if (duplicates) |d| try lib.put(d.name, d);
 }
@@ -7499,12 +7503,16 @@ pub fn runRank(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) diag.E
     var vars: std.ArrayList([]const u8) = .empty;
     var ranks: std.ArrayList([]const u8) = .empty;
     var bys: std.ArrayList([]const u8) = .empty;
+    var by_first = false; // BY written before VAR: its name errors come first
     while (i < toks.len and toks[i].tag != .eof) {
         if (tkKw(toks[i], "run") or tkKw(toks[i], "quit")) break;
+        if (tkKw(toks[i], "by") and vars.items.len == 0) by_first = true;
         if (tkKw(toks[i], "var")) {
             i += 1;
+            // GAP-rankvarlists: `pfx:`, `a--b`, `a-numeric-b` and the special
+            // lists stay in wire form until the data set is known
             while (i < toks.len and toks[i].tag != .semicolon) : (i += 1)
-                if (toks[i].tag == .name) try vars.append(arena, toks[i].text);
+                _ = try appendMeansListItem(arena, toks, &i, &vars);
         } else if (tkKw(toks[i], "ranks")) {
             i += 1;
             while (i < toks.len and toks[i].tag != .semicolon) : (i += 1)
@@ -7525,6 +7533,107 @@ pub fn runRank(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) diag.E
     const ds = try procInput(arena, raw, toks, diags); // WHERE stmt / data= options (BUG-procwhere)
     if (vars.items.len == 0) return unsupported("PROC RANK: no VAR variable");
 
+    // GAP-rankvarlists (SAS 9.4 runs): the VAR list resolves through the
+    // shared list expander BEFORE the name checks below — `_numeric_`,
+    // `_all_`, `_character_`, `x:`, `a--b`, `a-numeric-b`, `a-character-b`,
+    // in data set order, duplicates kept. These used to be looked up as one
+    // variable of that spelling ("Variable _NUMERIC_ not found."). A character
+    // variable a list brings in is the same type ERROR as one named outright.
+    // A prefix or special list matching nothing is a WARNING and drops out;
+    // a VAR list emptied that way ranks nothing and copies the input. An
+    // unknown name-range endpoint is "Variable X not found." like any name.
+    var var_unknown: std.ArrayList([]const u8) = .empty; // unknown name-range endpoints
+    var var_empty: std.ArrayList([]const u8) = .empty; // warnings for lists matching nothing
+    {
+        const shown = try @import("stat/variable_lists.zig").datasetName(arena, ds);
+        var w: usize = 0;
+        for (vars.items) |raw_n| {
+            const n = if (eqi(raw_n, "_char_")) "_character_" else raw_n; // the short alias
+            if (n.len > 0 and n[0] == 3) {
+                var parts = std.mem.splitScalar(u8, n[1..], 0);
+                var unknown = false;
+                for (0..2) |_| {
+                    const end = parts.next() orelse "";
+                    if (ds.indexOf(end) == null) {
+                        unknown = true;
+                        try var_unknown.append(arena, end);
+                    }
+                }
+                if (unknown) continue;
+            } else if (n.len > 1 and n[n.len - 1] == ':') {
+                const hit = for (ds.columns.items) |c| {
+                    if (std.ascii.startsWithIgnoreCase(c.name, n[0 .. n.len - 1])) break true;
+                } else false;
+                if (!hit) {
+                    try var_empty.append(arena, try std.fmt.allocPrint(arena, "No variables found beginning with '{s}' in data set {s}.", .{ try std.ascii.allocUpperString(arena, n[0 .. n.len - 1]), shown }));
+                    continue;
+                }
+            } else if (eqi(n, "_numeric_") or eqi(n, "_character_")) {
+                const want: VarType = if (eqi(n, "_numeric_")) .num else .char;
+                const hit = for (ds.columns.items) |c| {
+                    if (c.type == want) break true;
+                } else false;
+                if (!hit) {
+                    try var_empty.append(arena, try std.fmt.allocPrint(arena, "No {s} variables found in data set {s}.", .{ if (want == .num) @as([]const u8, "numeric") else "character", shown }));
+                    continue;
+                }
+            }
+            vars.items[w] = n;
+            w += 1;
+        }
+        vars.items.len = w;
+        try expandVarListPrefixes(arena, ds, &vars, diags, toks[1].line, "PROC RANK");
+    }
+
+    // BUG-rankmissingvar (SAS 9.4 runs): every VAR and BY name must resolve,
+    // a VAR variable must be numeric, and RANKS must name exactly one variable
+    // per VAR variable. Each stops the step with an ERROR and writes no OUT=.
+    // These used to be skipped: an unknown VAR name left the output rows
+    // shorter than the output's columns (a panic in appendRow), an unknown BY
+    // name ranked the whole table as one group, and a count mismatch or a
+    // character VAR produced a plausible table of missing ranks at exit 0.
+    // SAS reports ALL the bad names of one statement, stops at the first
+    // failing statement (BY before VAR shows only the BY error), and runs the
+    // count check only when the names were fine.
+    {
+        var bad = false;
+        const pbn = (try decodeProcBy(arena, bys.items)).names;
+        for ([_]bool{ by_first, !by_first }) |by_pass| {
+            if (by_pass) for (pbn) |bn| if (ds.indexOf(bn) == null) {
+                bad = true;
+                diags.report(.err, toks[1].line, "Variable {s} not found.", .{try std.ascii.allocUpperString(arena, bn)}) catch {};
+            };
+            if (!by_pass) {
+                for (vars.items) |vn| {
+                    if (ds.indexOf(vn)) |vi| {
+                        if (ds.columns.items[vi].type == .num) continue;
+                        diags.report(.err, toks[1].line, "Variable {s} in list does not match type prescribed for this list.", .{ds.columns.items[vi].name}) catch {};
+                    } else diags.report(.err, toks[1].line, "Variable {s} not found.", .{try std.ascii.allocUpperString(arena, vn)}) catch {};
+                    bad = true;
+                }
+                for (var_unknown.items) |vn| {
+                    bad = true;
+                    diags.report(.err, toks[1].line, "Variable {s} not found.", .{try std.ascii.allocUpperString(arena, vn)}) catch {};
+                }
+                for (var_empty.items) |msg| try diags.warnStatus(toks[1].line, "{s}", .{msg});
+            }
+            if (bad) return; // the first failing statement ends the step
+        }
+        if (vars.items.len == 0 and ranks.items.len > 0) {
+            // every VAR list matched nothing (SAS 9.4 run)
+            try diags.warnStatus(toks[1].line, "No variables to rank. Output data set will be identical to input data set.", .{});
+            diags.report(.err, toks[1].line, "RANKS statement given but the VAR statement was missing.", .{}) catch {};
+            return;
+        }
+        if (!bad and ranks.items.len > 0 and ranks.items.len != vars.items.len) {
+            bad = true;
+            diags.report(.err, toks[1].line, "Number of VAR statement variables was not equal to the number of RANKS statement variables.", .{}) catch {};
+        }
+        if (bad) return;
+    }
+    if (vars.items.len == 0)
+        try diags.warnStatus(toks[1].line, "No variables to rank. Output data set will be identical to input data set.", .{});
+
     // output = a copy of the input, plus a RANKS column per ranks name (else the
     // rank replaces the VAR value in place).
     const use_ranks = ranks.items.len > 0;
@@ -7539,23 +7648,101 @@ pub fn runRank(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) diag.E
     // Variable x"; without RANKS the ranked variable loses its format and
     // informat and is labelled "Values of x Were Replaced by Ranks" (x as the
     // data set spells it).
-    for (ds.columns.items) |c| _ = try o.addColumnLike(c.name, c);
-    for (vars.items, 0..) |vn, k| {
-        const vidx = ds.indexOf(vn) orelse continue;
-        const dn = ds.columns.items[vidx].name;
-        if (use_ranks) {
-            if (k >= ranks.items.len) break;
-            const ri = try o.addColumn(ranks.items[k], .num);
-            o.columns.items[ri].label = try std.fmt.allocPrint(arena, "Rank for Variable {s}", .{dn});
-        } else {
-            o.columns.items[vidx].format = null;
-            o.columns.items[vidx].informat = null;
-            o.columns.items[vidx].label = try std.fmt.allocPrint(arena, "Values of {s} Were Replaced by Ranks", .{dn});
+    //
+    // BUG-rankranksexisting (SAS 9.4 runs): a RANKS name the input already
+    // has does NOT give two columns of that name. SAS warns "Variable x
+    // defined twice. It will be replaced." (once per input variable, in input
+    // order, spelled as RANKS wrote it), leaves the old variable out and puts
+    // the rank column last with the other RANKS columns — also when the name
+    // is the VAR variable itself or a BY variable. A RANKS name repeated in the
+    // RANKS statement keeps its first use; the later one adds no column and
+    // warns "Variable r defined twice. <its VAR variable> will be replaced." —
+    // that VAR variable then holds its ranks in place, relabelled.
+    // ponytail: bug-for-bug with SAS in one corner — when RANKS name k is a
+    // VAR variable, SAS leaves out the k-th VAR variable, not the named one.
+    // Unless the two coincide (or the names permute the VAR list), the named
+    // variable then survives, its rank column is refused with "Variable x
+    // already exists on file WORK.O." and the k-th VAR variable is gone
+    // (`var x1 x2; ranks g x1;` gives x1 unranked and g, no x2). Pinned by the
+    // rank_ranks_existing_var fixture rather than "fixed": the SAS result is
+    // the reference.
+    const drop_in = try arena.alloc(bool, ncin); // input column left out of the output
+    @memset(drop_in, false);
+    const rank_live = try arena.alloc(bool, ranks.items.len); // RANKS column written
+    @memset(rank_live, true);
+    // a repeated RANKS name: its VAR variable takes the rank in place, as
+    // every VAR variable does without a RANKS statement
+    const rank_inplace = try arena.alloc(bool, ranks.items.len);
+    @memset(rank_inplace, false);
+    var nwarned: usize = 0;
+    if (use_ranks) {
+        for (ranks.items, 0..) |rn, k| for (ranks.items[0..k]) |prev| if (eqi(prev, rn)) {
+            rank_live[k] = false;
+        };
+        for (ds.columns.items, 0..) |c, ci| {
+            const k = for (ranks.items, 0..) |rn, k| {
+                if (eqi(rn, c.name)) break k;
+            } else continue;
+            nwarned += 1;
+            try diags.warnStatus(toks[1].line, "Variable {s} defined twice. It will be replaced.", .{ranks.items[k]});
+            const is_var = for (vars.items) |vn| {
+                if (eqi(vn, c.name)) break true;
+            } else false;
+            if (!is_var) drop_in[ci] = true;
+        }
+        for (ranks.items, 0..) |rn, k| {
+            if (!rank_live[k]) {
+                rank_inplace[k] = true;
+                try diags.warnStatus(toks[1].line, "Variable {s} defined twice. {s} will be replaced.", .{ rn, ds.columns.items[ds.indexOf(vars.items[k]).?].name });
+                continue;
+            }
+            // the SAS quirk: a RANKS name that is a VAR variable marks VAR
+            // slot k; a variable is left out when its FIRST VAR slot is marked
+            const hits_var = for (vars.items) |vn| {
+                if (eqi(vn, rn)) break true;
+            } else false;
+            if (!hits_var) continue;
+            const first = for (vars.items, 0..) |vn, j| {
+                if (eqi(vn, vars.items[k])) break j;
+            } else k;
+            if (first == k) drop_in[ds.indexOf(vars.items[k]).?] = true;
         }
     }
-    if (use_ranks) for (ranks.items[@min(vars.items.len, ranks.items.len)..]) |rn| {
-        _ = try o.addColumn(rn, .num);
-    };
+    for (ds.columns.items, 0..) |c, ci| {
+        if (!drop_in[ci]) _ = try o.addColumnLike(c.name, c);
+    }
+    if (use_ranks) {
+        // SAS sizes the output as input + RANKS - warned names; a RANKS column
+        // past that stops the step (reachable only with a VAR variable listed
+        // twice), one whose name survived in the input is refused.
+        const capacity = ncin + ranks.items.len - nwarned;
+        const upper = try std.ascii.allocUpperString(arena, oname);
+        const shown = if (std.mem.indexOfScalar(u8, upper, '.') == null) try std.fmt.allocPrint(arena, "WORK.{s}", .{upper}) else upper;
+        for (ranks.items, 0..) |rn, k| {
+            if (!rank_live[k]) continue;
+            if (o.columns.items.len >= capacity) {
+                diags.report(.err, toks[1].line, "Too many variables defined for file {s}.  This file may not have more than {d} variables.", .{ shown, capacity }) catch {};
+                try diags.warnStatus(toks[1].line, "The data set {s} was only partially opened and will not be saved.", .{shown});
+                return;
+            }
+            if (o.indexOf(rn) != null) {
+                rank_live[k] = false;
+                try diags.warnStatus(toks[1].line, "Variable {s} already exists on file {s}.", .{ rn, shown });
+                continue;
+            }
+            const ri = try o.addColumn(rn, .num);
+            o.columns.items[ri].label = try std.fmt.allocPrint(arena, "Rank for Variable {s}", .{ds.columns.items[ds.indexOf(vars.items[k]).?].name});
+        }
+    }
+    for (vars.items, 0..) |vn, k| {
+        if (use_ranks and !rank_inplace[k]) continue;
+        const dn = ds.columns.items[ds.indexOf(vn).?].name;
+        const oi = o.indexOf(dn) orelse continue; // left out above
+        if (use_ranks and drop_in[ds.indexOf(vn).?]) continue; // that name is a rank column now
+        o.columns.items[oi].format = null;
+        o.columns.items[oi].informat = null;
+        o.columns.items[oi].label = try std.fmt.allocPrint(arena, "Values of {s} Were Replaced by Ranks", .{dn});
+    }
     const ncout = ncin + (if (use_ranks) ranks.items.len else 0);
 
     const cells = try arena.alloc([]Value, ds.rows.items.len);
@@ -7599,13 +7786,24 @@ pub fn runRank(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) diag.E
         while (end < rows.len and byEqual(rows[start], rows[end], bcols.items)) end += 1;
         for (0..nvar) |k| {
             const vidx = ds.indexOf(vars.items[k]) orelse continue;
-            const tidx = if (use_ranks) ncin + k else vidx;
+            const tidx = if (use_ranks and !rank_inplace[k]) ncin + k else vidx;
             try rankRange(arena, ds, start, end, vidx, descending, ties, groups, method, cells, tidx);
         }
         start = end;
     }
 
-    for (cells) |row| try o.appendRow(row);
+    // `cells` is input-wide plus one slot per RANKS name; write the columns
+    // the output kept (all of them when nothing collided)
+    for (cells) |row| {
+        const orow = try arena.alloc(Value, o.columns.items.len);
+        var n: usize = 0;
+        for (row, 0..) |v, k| {
+            if (if (k < ncin) drop_in[k] else !rank_live[k - ncin]) continue;
+            orow[n] = v;
+            n += 1;
+        }
+        try o.appendRow(orow);
+    }
     try applyOutOptions(arena, o, toks, diags, "out"); // out=X(keep=/drop=) — BUG-procoutkeep
     try lib.put(oname, o);
 }
@@ -7778,8 +7976,10 @@ pub fn runStandard(cx: ProcCtx, toks: []const Token) diag.Error!void {
 
     var vars: std.ArrayList([]const u8) = .empty;
     var bys: std.ArrayList([]const u8) = .empty;
+    var by_first = false; // BY written before VAR: its name errors come first
     while (i < toks.len and toks[i].tag != .eof) {
         if (tkKw(toks[i], "run") or tkKw(toks[i], "quit")) break;
+        if (tkKw(toks[i], "by") and vars.items.len == 0) by_first = true;
         if (tkKw(toks[i], "var")) {
             i += 1;
             while (i < toks.len and toks[i].tag != .semicolon) : (i += 1)
@@ -8698,7 +8898,22 @@ fn appendRows(cx: ProcCtx, proc: []const u8, bn: []const u8, base: *Dataset, vie
     // BASE is mutated in place like PROC SORT's no-OUT= target — guard the
     // read-only libref BEFORE touching rows (GH#15 pattern, main.zig runSort).
     if (lib.readonlyOut(bn)) return lib.failReadonly(bn);
-    for (data.rows.items) |dr| {
+    // BASE= and DATA= can be the SAME member (`proc append base=a data=a;`
+    // doubles it in SAS 9.4): the loop below grows base.rows, which would
+    // free the very buffer it is iterating (BUG-appendselfcrash, a segfault
+    // past the first reallocation). Snapshot the source row list whenever the
+    // two buffers overlap, so exactly the rows present at entry are appended.
+    const src_rows: []const []const Value = blk: {
+        const d = data.rows.items;
+        const b = base.rows.allocatedSlice();
+        const d0 = @intFromPtr(d.ptr);
+        const b0 = @intFromPtr(b.ptr);
+        const overlap = d.len > 0 and b.len > 0 and
+            d0 < b0 + b.len * @sizeOf([]const Value) and b0 < d0 + d.len * @sizeOf([]const Value);
+        break :blk if (data == @as(*const Dataset, base) or overlap) try arena.dupe([]const Value, d) else d;
+    };
+    try base.rows.ensureUnusedCapacity(base.arena, src_rows.len);
+    for (src_rows) |dr| {
         const row = try arena.alloc(Value, base.columns.items.len);
         for (base.columns.items, 0..) |bc, k| {
             var v: Value = if (map[k] != null and compat[k]) dr[map[k].?] else if (bc.type == .char) .{ .str = "" } else Value.missing;
@@ -8925,6 +9140,14 @@ fn appendRun(cx: ProcCtx, proc: []const u8, bn: []const u8, raw: *Dataset, args:
     }
     if (cx.lib.encryptedMember(bn) != null or (cx.lib.find(bn) == null and dsfns.encryptedOnDisk(bn)))
         return failGap(diags, ln, "{s}: appending to encrypted member {s} is not supported", .{ proc, bn });
+    // SAS 9.4 run: a member appended to ITSELF doubles, but not under a WHERE
+    // on the DATA= side (where= option or WHERE statement) — that ERRORs and
+    // adds nothing. A where= on BASE= alone is fine (BUG-appendselfcrash).
+    if (cx.lib.find(bn) == raw and (wstmt != null or (try splitWhereOpts(arena, args.data_opts)).where.len > 0)) {
+        const q = if (std.mem.indexOfScalar(u8, raw.name, '.') == null) try std.fmt.allocPrint(arena, "WORK.{s}", .{raw.name}) else raw.name;
+        try diags.report(.err, ln, "Cannot append the file {s} to itself.", .{try std.ascii.allocUpperString(arena, q)});
+        return diags.fail(error.ExecError, ln, "File cannot be appended to itself when a WHERE statement is in effect.", .{});
+    }
     const data = (try procInputWith(arena, raw, args.data_opts, wstmt, diags, true)).ds;
     if (cx.lib.find(bn)) |base| {
         const view: ?[]const ?[]const u8 = if (args.base_opts.len > 0) try appendBaseView(arena, diags, base, args.base_opts, ln) else null;

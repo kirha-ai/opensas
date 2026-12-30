@@ -1,0 +1,36 @@
+A1 syserr=0
+ERROR(expanded L6): PROC SQL: ORDER BY is not allowed inside a subquery or an in-line view — it may only end the whole query (SAS 9.4: ERROR 79-322: Expecting a )., the rest of the step is not executed)
+E1 syserr=1012 z1=0
+ERROR(expanded L5): PROC SQL: ORDER BY is not allowed inside a subquery or an in-line view — it may only end the whole query (SAS 9.4: ERROR 79-322: Expecting a )., the rest of the step is not executed)
+E2 syserr=1012 z2=0
+ERROR(expanded L3): PROC SQL: ORDER BY is not allowed inside a subquery or an in-line view — it may only end the whole query (SAS 9.4: ERROR 79-322: Expecting a )., the rest of the step is not executed)
+E3 syserr=1012 z3=0
+ERROR(expanded L4): PROC SQL: ORDER BY is not allowed inside a subquery or an in-line view — it may only end the whole query (SAS 9.4: ERROR 79-322: Expecting a )., the rest of the step is not executed)
+E4 syserr=1012 z4=0
+ERROR(expanded L5): PROC SQL: ORDER BY is not allowed inside a subquery or an in-line view — it may only end the whole query (SAS 9.4: ERROR 79-322: Expecting a )., the rest of the step is not executed)
+E5 syserr=1012 z5=0
+ERROR(expanded L5): PROC SQL: ORDER BY is not allowed inside a subquery or an in-line view — it may only end the whole query (SAS 9.4: ERROR 79-322: Expecting a )., the rest of the step is not executed)
+E6 rows_in_c6=0 z6=0
+ERROR(expanded L4): PROC SQL: ORDER BY is not allowed inside a subquery or an in-line view — it may only end the whole query (SAS 9.4: ERROR 79-322: Expecting a )., the rest of the step is not executed)
+E7 syserr=1012 m7=unset
+A2 syserr=0
+ERROR(expanded L5): PROC SQL: ORDER BY is not allowed inside a subquery or an in-line view — it may only end the whole query (SAS 9.4: ERROR 79-322: Expecting a )., the rest of the step is not executed)
+E8 syserr=1012 z8=0
+ERROR(expanded L3): PROC SQL: ORDER BY is not allowed inside a subquery or an in-line view — it may only end the whole query (SAS 9.4: ERROR 79-322: Expecting a )., the rest of the step is not executed)
+E9 syserr=1012 z9=0
+ERROR(expanded L3): PROC SQL: ORDER BY is not allowed inside a subquery or an in-line view — it may only end the whole query (SAS 9.4: ERROR 79-322: Expecting a )., the rest of the step is not executed)
+E10 syserr=1012 z10=0
+ERROR(expanded L3): PROC SQL: ORDER BY is not allowed inside a subquery or an in-line view — it may only end the whole query (SAS 9.4: ERROR 79-322: Expecting a )., the rest of the step is not executed)
+E11 syserr=1012 z11=0
+ERROR(expanded L3): PROC SQL: ORDER BY is not allowed inside a subquery or an in-line view — it may only end the whole query (SAS 9.4: ERROR 79-322: Expecting a )., the rest of the step is not executed)
+E12 syserr=1012 z12=0
+A3 syserr=0
+ERROR(expanded L6): PROC SQL: ORDER BY must follow the last query of a UNION / EXCEPT / INTERSECT — it sorts the whole result (SAS 9.4: ERROR 22-322: Syntax error, the rest of the step is not executed)
+E13 syserr=1012 z13=0
+ERROR(expanded L3): PROC SQL: ORDER BY must follow the last query of a UNION / EXCEPT / INTERSECT — it sorts the whole result (SAS 9.4: ERROR 22-322: Syntax error, the rest of the step is not executed)
+E14 syserr=1012 z14=0
+ERROR(expanded L3): PROC SQL: ORDER BY is not allowed inside a subquery or an in-line view — it may only end the whole query (SAS 9.4: ERROR 79-322: Expecting a )., the rest of the step is not executed)
+E15 syserr=1012 z15=0
+ERROR(expanded L3): PROC SQL: ORDER BY is not allowed inside a subquery or an in-line view — it may only end the whole query (SAS 9.4: ERROR 79-322: Expecting a )., the rest of the step is not executed)
+E16 syserr=1012 z16=0
+A4 syserr=0

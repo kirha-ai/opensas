@@ -27,10 +27,26 @@ header or function comment), with its guard and its check.
   D-004 flush stayed live here, a generated `data ...; run;` would execute
   re-entrantly in the middle of the calling step, which is the exact timing GH#13
   forbids.
+  **ADDENDUM (GH#129 SQL INTO): PROC SQL statements with an `INTO :mvar` are
+  flushed at the next macro trigger in the same step** (`macro.sqlIntoFlush`),
+  because SAS runs each PROC SQL statement as it is read. The continuation
+  re-opens `proc sql` with the same header and the step's RESET statements, and
+  counts as the SAME step for the step-halt NOTE and &SYSERR (`runExpanded`
+  `sql_part`). Not active under the CALL EXECUTE suppression above. Check:
+  `tests/corpus/sql_into_macro_timing.sas`. An OPTIONS, FILENAME or LIBNAME
+  statement in the step is such a flush point too, taken BEFORE the statement
+  is read: its read-time arm in `macro.process` scans the statement under
+  `sql_nosplit`, so a trigger inside it cannot flush (GAP-sqlglobalstmt).
+  Check: `tests/corpus/sql_global_stmt.sas` T1, T4, T6.
 - D-005 Preserve directory LIBNAME sources. [files: src/main.zig, src/io.zig]
   Do not write native/CSV output beside an existing `member.xpt`.
   `writeLibOutputs` skips datasets still represented by the same object
   recorded in `loaded_ro` (`shouldPersist` checks identity, not contents).
+  A step that changes a loaded member IN PLACE (PROC SQL INSERT/UPDATE/
+  DELETE/ALTER, in-place PROC SORT) clears `Dataset.read_only_loaded`, which
+  makes `shouldPersist` write it back; a statement that changes nothing
+  leaves the flag, so a read-only load is never rewritten
+  (BUG-sqldisklibwriteback).
   Directory outputs otherwise use authoritative `.sas7bdat` plus a CSV
   sidecar; `io.member_exts` reload priority is `.sas7bdat`, `.xpt`, `.csv`.
 - D-006 Hermetic suites (unit/corpus/programs) live in `zig build`; env-heavy
@@ -99,6 +115,12 @@ header or function comment), with its guard and its check.
   handling path (and any required diagnostic) is updated in the same change;
   never keep a private keyword list. Goal: legal globals must neither hard-error
   nor silently lose their effects. Check: parser.zig D-014 layering test.
+  PROC SQL is outside both predicates: `main.segments` does not hoist from it
+  and `sql.run` skips nothing. It applies TITLE/FOOTNOTE itself and hands
+  OPTIONS/FILENAME/LIBNAME to the driver (`sql.global_stmt` →
+  `main.sqlGlobalStmt`, the open-code global path) when the step reaches the
+  statement, so recognizing and executing are one arm (GAP-sqlglobalstmt).
+  ODS inside PROC SQL stays the loud unsupported statement.
 
 - D-022 **X AND `ODS <destination>` ARE INERT BY DESIGN — AND THE TWO THAT ARE
   OBSERVABLE FROM OUTSIDE THE SESSION CARRY A NOTE, SO D-002 HAS AN EXPLICIT

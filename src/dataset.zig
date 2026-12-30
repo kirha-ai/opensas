@@ -55,6 +55,11 @@ pub const Dataset = struct {
     /// file's own times.
     crdate: ?f64 = null,
     modate: ?f64 = null,
+    /// True when loaded read-only from a disk libref (not persisted unless replaced).
+    /// A step that changes the member IN PLACE (PROC SQL INSERT/UPDATE/DELETE/
+    /// ALTER, BUG-sqldisklibwriteback) clears it so the end-of-run write-back
+    /// rewrites the files; a member that was only read keeps it and is left alone.
+    read_only_loaded: bool = false,
 
     pub fn stamp(self: *Dataset) void {
         const now = nowDatetime();

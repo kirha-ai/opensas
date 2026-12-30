@@ -1,0 +1,76 @@
+ranks names an existing variable
+Obs   x1   g   x2
+
+  1    3   1    3
+  2    1   1    1
+  3    2   2    2
+  4    5   2    4
+ranks names the VAR variable itself
+Obs   x2   g   x1
+
+  1   40   1    3
+  2   10   1    1
+  3   30   2    2
+  4   20   2    4
+ranks names the BY variable
+Obs   x1   x2   g
+
+  1    3   40   2
+  2    1   10   1
+  3    2   30   1
+  4    5   20   2
+descending within BY, ranks names an existing variable
+Obs   x2   g   x1
+
+  1   40   1    1
+  2   10   1    2
+  3   30   2    1
+  4   20   2    2
+out= is the input
+Obs   x1   g   x2
+
+  1    3   1    3
+  2    1   1    1
+  3    2   2    2
+  4    5   2    4
+RANKS spelling wins; old label and format are gone
+Obs   x1   g   X2
+
+  1    3   1    3
+  2    1   1    1
+  3    2   2    2
+  4    5   2    4
+existing character variable becomes the numeric rank
+Obs   x1   c
+
+  1    3   3
+  2    1   1
+  3    2   2
+keep= on out=
+Obs   x2
+
+  1    3
+  2    1
+  3    2
+  4    4
+two ranks names, one existing
+Obs   x2   g   x1   newr
+
+  1   40   1    4    1.5
+  2   10   1    1    1.5
+  3   30   2    3    3.5
+  4   20   2    2    3.5
+control: no RANKS statement
+Obs   x1   x2   g
+
+  1    3   40   1
+  2    1   10   1
+  3    2   30   2
+  4    4   20   2
+control: new RANKS name
+Obs   x1   x2   g   r
+
+  1    3   40   1   3
+  2    1   10   1   1
+  3    2   30   2   2
+  4    5   20   2   4

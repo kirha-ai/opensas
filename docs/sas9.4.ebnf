@@ -152,8 +152,9 @@ filename_stmt  = "FILENAME" fileref [ device ] [ quoted_path ]
                  before the step (SAS: a global statement takes effect when
                  encountered, during step compilation), so a mid-step re-bind
                  is real (BUG-filenamemidstep, fixture bug_filenamemidstep);
-                 PROC SQL self-parses and stays loud on it (GAP-titleinsql
-                 exclusion). *)
+                 PROC SQL is not in that hoist; it hands the statement to
+                 the same handler when the step reaches it (GAP-sqlglobalstmt,
+                 fixture sql_global_stmt). *)
 
 include_stmt   = ( "%INCLUDE" | "%INC" ) ( quoted_path | fileref )
                  [ "/" { include_option } ] ";" ;                  (* opensas *)
@@ -1202,7 +1203,8 @@ sql_statement  = select_query ";"                                (* opensas *)
                | "UPDATE" dataset "SET" { assign } [ "WHERE" sql_expr ] ";" (* opensas *)
                | "DROP" "TABLE" dataset ";"                      (* opensas: accepted, no-op *)
                | "DESCRIBE" "TABLE" dataset { "," dataset } ";"  (* opensas: the CREATE TABLE text on the log; not views, dictionary tables or constrained tables *)
-               | title_stmt | footnote_stmt ;                    (* opensas: GAP-titleinsql — TITLE/FOOTNOTE inside PROC SQL update the shared state, stamped atop/below each SELECT listing *)
+               | title_stmt | footnote_stmt                      (* opensas: GAP-titleinsql — TITLE/FOOTNOTE inside PROC SQL update the shared state, stamped atop/below each SELECT listing *)
+               | options_stmt | filename_stmt | libname_stmt ;   (* opensas: GAP-sqlglobalstmt — run in statement order by the open-code global handler; &SQLOBS/&SQLRC untouched; fixtures sql_global_stmt, sql_global_stmt_err *)
 
 select_query   = select_core { set_op select_core } [ order_by_clause ] ; (* opensas *)
 set_op         = "UNION" [ "ALL" ] | "INTERSECT" | "EXCEPT" | "OUTER" "UNION" [ "CORR" | "CORRESPONDING" ] ; (* opensas *)

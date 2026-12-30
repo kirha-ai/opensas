@@ -1,0 +1,21 @@
+the same queries without the options
+x
+-
+1
+2
+3
+4
+the same queries without the options
+x
+-
+3
+4
+5
+the same queries without the options
+x  y
+----
+1  1
+2  2
+3  3
+4  4
+5  5

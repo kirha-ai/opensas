@@ -1,0 +1,10 @@
+WARNING(L19): Variable x2 defined twice. It will be replaced.
+WARNING(L22): Variable x1 defined twice. It will be replaced.
+WARNING(L25): Variable g defined twice. It will be replaced.
+WARNING(L28): Variable x1 defined twice. It will be replaced.
+WARNING(L32): Variable x2 defined twice. It will be replaced.
+WARNING(L36): Variable X2 defined twice. It will be replaced.
+l=Rank for Variable x1
+WARNING(L46): Variable c defined twice. It will be replaced.
+WARNING(L49): Variable x2 defined twice. It will be replaced.
+WARNING(L52): Variable x1 defined twice. It will be replaced.

@@ -1,0 +1,2 @@
+ERROR(L6): Cannot append the file WORK.N to itself.
+ERROR(L6): File cannot be appended to itself when a WHERE statement is in effect.

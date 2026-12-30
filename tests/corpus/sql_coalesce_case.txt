@@ -1,0 +1,144 @@
+p1 then-branch
+g  plain   in_case
+------------------
+A  Kaiser  Kaiser
+A  Other   Other
+B  Humana  none
+B  Other   none
+C  Anthem  none
+p2 else-branch
+g  c
+---------
+A  Kaiser
+A  Other
+B  bee
+B  bee
+C  Anthem
+p3 both branches, no length
+g  c
+---------
+A  Kaiser
+A  Cigna
+B  Humana
+B  zz
+C  Oscar
+p4 nested case
+g  c
+----------
+A  Kaiser
+A  Cigna
+B  Humana
+B  neither
+C  cee
+p5 literal first
+g  c
+---------
+A  lit
+A  lit
+B  Humana
+B  blank
+C  Anthem
+p6 three args
+g  c
+---------
+A  Kaiser
+A  Cigna
+B  Humana
+B  none3
+C
+p7 case inside coalesce
+g  c         d
+-------------------
+A  Kaiser    Kaiser
+A  fallback  last
+B  fallback  bcase
+B  fallback  bcase
+C  Oscar     last
+p8 where
+g  ins
+------
+A
+p8 where
+g  ins
+------
+A
+B
+p9 order by
+g  ins     alt
+----------------
+A  Kaiser  Aetna
+C  Anthem  Oscar
+A          Cigna
+B  Humana
+B
+p10 group by
+k       n
+---------
+Kaiser  1
+Other   1
+none    3
+p10 group by
+k       n
+---------
+Kaiser  1
+Other   1
+none    3
+p11 subquery in from
+k       n
+---------
+Kaiser  1
+Oscar   1
+Other   1
+none    2
+p12 create table
+g  c       d       nn  nm
+-------------------------
+A  Kaiser  Kaiser   1   2
+A  Other   Cigna   20   1
+B  none    x        0   3
+B  none    x        0   .
+C  none    Anthem   0  50
+p12 create table
+name  type  length
+------------------
+g     char       4
+c     char      10
+d     char      12
+nn    num        8
+nm    num        8
+p13 numeric coalesce in case
+g   v  sz     z
+--------------------
+A   1  small  Kaiser
+A  20  small  noins
+B   3  big    Humana
+B  99  small  noins
+C  50  big    Anthem
+p14 simple case with coalesce subject and when values
+g  c
+--------------
+A  Aetna
+A  was missing
+B  no alt
+B  was missing
+C  Oscar
+p15 function on coalesce in case
+g  c
+---------
+A  KAISER
+A  OTHER
+B  humana
+B  o
+C  anthem
+p16 having
+g  n
+----
+A  2
+p17 coalesce nested
+g  c
+---------
+A  Kaiser
+A  Cigna
+B  Humana
+B  deep
+C  Anthem

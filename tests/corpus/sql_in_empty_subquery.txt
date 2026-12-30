@@ -1,0 +1,78 @@
+T1 update, empty IN: no row changes and the next statement runs
+Obs   id   f   g
+
+  1    1   5   x
+  2    2   0   y
+  3    .   0
+T3 select, empty NOT IN: every row, missing id included
+id  f  g
+--------
+ 1  5  x
+ 2  0  y
+ .  0
+T4 character column, empty NOT IN
+id  f  g
+--------
+ 1  5  x
+ 2  0  y
+ .  0
+T5 delete, empty IN: nothing deleted
+n
+-
+3
+T6 delete, empty NOT IN: everything deleted
+n
+-
+0
+T7 update, empty NOT IN: every row
+id  f  g
+--------
+ 1  7  x
+ 2  7  y
+ .  7
+T8 correlated IN, empty for some outer rows
+id  f  g
+--------
+ 2  0  y
+T9 correlated NOT IN, empty for some outer rows
+id  f  g
+--------
+ 1  5  x
+ .  0
+T10 CASE
+id  c1   c2
+--------------
+ 1  out  notin
+ 2  out  notin
+ .  out  notin
+T12 HAVING, empty NOT IN: every group
+g  n
+----
+   1
+x  1
+y  1
+T13 combined with OR, AND and a prefix NOT
+id  f  g
+--------
+ 2  0  y
+ .  0
+T13 combined with OR, AND and a prefix NOT
+id  f  g
+--------
+ 2  0  y
+T13 combined with OR, AND and a prefix NOT
+id  f  g
+--------
+ 1  5  x
+ 2  0  y
+ .  0
+T13 combined with OR, AND and a prefix NOT
+id  f  g
+--------
+ 1  5  x
+ 2  0  y
+ .  0
+T14 non-empty IN still works
+id  f  g
+--------
+ 2  0  y

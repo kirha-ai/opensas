@@ -1,0 +1,35 @@
+ranks r r
+Obs   x1   x2   g   r
+
+  1    3    4   1   3
+  2    1    1   1   1
+  3    2    3   2   2
+  4    5    2   2   4
+ranks r r r
+Obs   x1   x2     g   r
+
+  1    3    4   1.5   3
+  2    1    1   1.5   1
+  3    2    3   3.5   2
+  4    5    2   3.5   4
+ranks r s r
+Obs   x1       x2     g   r   s
+
+  1    3     40.0   1.5   3   4
+  2    1     10.0   1.5   1   1
+  3    2     30.0   3.5   2   3
+  4    5     20.0   3.5   4   2
+ranks g g, g exists
+Obs   x1   x2   g
+
+  1    3    4   3
+  2    1    1   1
+  3    2    3   2
+  4    5    2   4
+control: var x1 x1; ranks r1 r2
+Obs   x1       x2   g   r1   r2
+
+  1    3     40.0   1    3    3
+  2    1     10.0   1    1    1
+  3    2     30.0   2    2    2
+  4    5     20.0   2    4    4

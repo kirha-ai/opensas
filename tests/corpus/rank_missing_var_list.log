@@ -1,0 +1,5 @@
+ERROR(L7): Variable NOSUCHVAR not found.
+ERROR(L7): Variable c in list does not match type prescribed for this list.
+ERROR(L7): Variable NOSUCH2 not found.
+NOTE: The SAS System stopped processing this step because of errors.
+NOTE: The SAS System stopped processing this step because of errors.

@@ -1,0 +1,7 @@
+WARNING(L17): Variable r defined twice. x2 will be replaced.
+l=Values of x2 Were Replaced by Ranks
+WARNING(L21): Variable r defined twice. x2 will be replaced.
+WARNING(L21): Variable r defined twice. g will be replaced.
+WARNING(L24): Variable r defined twice. g will be replaced.
+WARNING(L27): Variable g defined twice. It will be replaced.
+WARNING(L27): Variable g defined twice. x2 will be replaced.

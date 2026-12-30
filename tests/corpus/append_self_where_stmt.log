@@ -1,0 +1,2 @@
+ERROR(L5): Cannot append the file WORK.H to itself.
+ERROR(L5): File cannot be appended to itself when a WHERE statement is in effect.
