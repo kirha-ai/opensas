@@ -27,6 +27,13 @@ header or function comment), with its guard and its check.
   D-004 flush stayed live here, a generated `data ...; run;` would execute
   re-entrantly in the middle of the calling step, which is the exact timing GH#13
   forbids.
+  **ADDENDUM (GH#129 SQL INTO): PROC SQL statements with an `INTO :mvar` are
+  flushed at the next macro trigger in the same step** (`macro.sqlIntoFlush`),
+  because SAS runs each PROC SQL statement as it is read. The continuation
+  re-opens `proc sql` with the same header and the step's RESET statements, and
+  counts as the SAME step for the step-halt NOTE and &SYSERR (`runExpanded`
+  `sql_part`). Not active under the CALL EXECUTE suppression above. Check:
+  `tests/corpus/sql_into_macro_timing.sas`.
 - D-005 Preserve directory LIBNAME sources. [files: src/main.zig, src/io.zig]
   Do not write native/CSV output beside an existing `member.xpt`.
   `writeLibOutputs` skips datasets still represented by the same object
