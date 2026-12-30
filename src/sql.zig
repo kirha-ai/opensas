@@ -6252,7 +6252,34 @@ fn sqlDispatch(ev: *eval.Evaluator, name: []const u8, args: []const Value) eval.
         // SQL (the user's code is wrong), so this is "invalid", never the
         // rc-2 "not supported" a downstream agent routes on (D-009).
         return ev.diags.fail(error.ParseError, 0, "PROC SQL: {s}() is invalid here — LAG/DIF are DATA-step functions (SQL has no observation order)", .{name});
+    if (eqi(name, "coalesce")) return sqlCoalesce(ev.diags, args);
     return functions.dispatch(ev, name, args);
+}
+
+/// A PROC SQL null: a numeric missing, or a blank character value.
+fn sqlIsNull(v: Value) bool {
+    return switch (v) {
+        .num => v.isMissing(),
+        .str => |s| std.mem.trim(u8, s, " ").len == 0,
+    };
+}
+
+/// BUG-coalescecase (GH#127): PROC SQL's COALESCE takes arguments of either
+/// type and returns that type (SQL Procedure User's Guide, COALESCE function:
+/// "The arguments must be of the same data type"); the DATA-step COALESCE that
+/// functions.dispatch implements is numeric only, so a character COALESCE
+/// reaching the expression evaluator (a CASE arm, WHERE, ORDER BY, GROUP BY,
+/// HAVING) became a numeric missing plus an "Invalid numeric data" NOTE.
+/// Installed in sqlDispatch so every SQL clause shares the rule. The first
+/// non-null argument wins; all null is a blank for character arguments and `.`
+/// for numeric ones; a character/numeric mix is the SAS ERROR.
+fn sqlCoalesce(diags: *diag.Diagnostics, args: []const Value) eval.Error!Value {
+    var seen: u2 = 0;
+    for (args) |v| seen |= if (v == .str) 1 else 2;
+    if (seen == 3)
+        return diags.fail(error.ParseError, 0, "PROC SQL: COALESCE arguments must be all character or all numeric", .{});
+    for (args) |v| if (!sqlIsNull(v)) return v;
+    return if (seen == 1) .{ .str = "" } else Value.missing;
 }
 
 /// Mirrors functions.zig's queueDepth: bare `lag`/`dif`, or the name plus a
@@ -6324,6 +6351,10 @@ fn evalCase(arena: std.mem.Allocator, lib: ?*Library, diags: *diag.Diagnostics, 
     // repeated; the `try` paths abort the statement on the first row.)
     if (caseArmTypeBits(ev, toks) == 3)
         return diags.fail(error.ParseError, if (toks.len > 0) toks[0].line else 0, "PROC SQL: CASE expression has both character and numeric result values", .{});
+    // BUG-coalescecase: SAS rejects a mixed-type COALESCE when it compiles the
+    // query, so one in an arm no row takes is still the ERROR.
+    if (coalesceMixLine(ev, toks)) |line|
+        return diags.fail(error.ParseError, line, "PROC SQL: COALESCE arguments must be all character or all numeric", .{});
     const fw = firstWhen(toks);
     const subject: ?Value = if (fw > 0) try evalSpan(arena, diags, ev, toks[0..fw]) else null;
     var i: usize = fw;
@@ -6426,6 +6457,12 @@ fn caseArmTypeBits(ev: *eval.Evaluator, toks: []const Token) u2 {
 /// its declared type; a pure nested CASE → its arms, recursively.
 fn armTypeBit(ev: *eval.Evaluator, toks: []const Token) u2 {
     if (isPureCase(toks)) return caseArmTypeBits(ev, toks[1 .. toks.len - 1]);
+    // BUG-coalescecase: a whole-arm `coalesce(a, b, …)` has its arguments'
+    // type; a mix proves nothing here (sqlCoalesce reports it).
+    if (isPureCoalesce(toks)) {
+        const bits = coalesceArgBits(ev, toks[2 .. toks.len - 1]);
+        return if (bits == 3) 0 else bits;
+    }
     if (toks.len == 1) switch (toks[0].tag) {
         .string => return 1,
         .number => return 2,
@@ -6434,6 +6471,52 @@ fn armTypeBit(ev: *eval.Evaluator, toks: []const Token) u2 {
         else => {},
     };
     return 0;
+}
+
+/// OR of the static type bits (armTypeBit) of a COALESCE's top-level arguments;
+/// `args` is the span between its parentheses. 3 = a proven character/numeric mix.
+fn coalesceArgBits(ev: *eval.Evaluator, args: []const Token) u2 {
+    var bits: u2 = 0;
+    var a0: usize = 0;
+    while (a0 < args.len) {
+        const e = sqlArgEnd(args, a0);
+        bits |= armTypeBit(ev, args[a0..e]);
+        a0 = e + 1;
+    }
+    return bits;
+}
+
+/// Source line of the first `coalesce( … )` in `toks` whose arguments are a
+/// proven character/numeric mix, or null.
+fn coalesceMixLine(ev: *eval.Evaluator, toks: []const Token) ?usize {
+    for (toks, 0..) |tk, i| {
+        if (!tkKw(tk, "coalesce") or !atTag(toks, i + 1, .lparen)) continue;
+        var depth: usize = 0;
+        for (toks[i + 1 ..], i + 1..) |t2, j| {
+            if (t2.tag == .lparen) depth += 1 else if (t2.tag == .rparen) {
+                depth -= 1;
+                if (depth == 0) {
+                    if (coalesceArgBits(ev, toks[i + 2 .. j]) == 3) return tk.line;
+                    break;
+                }
+            }
+        }
+    }
+    return null;
+}
+
+/// True when `toks` is exactly one `coalesce( … )` call (its `(` closes on the
+/// last token).
+fn isPureCoalesce(toks: []const Token) bool {
+    if (toks.len < 4 or !tkKw(toks[0], "coalesce") or toks[1].tag != .lparen) return false;
+    var depth: usize = 0;
+    for (toks[1..], 1..) |tk, i| {
+        if (tk.tag == .lparen) depth += 1 else if (tk.tag == .rparen) {
+            depth -= 1;
+            if (depth == 0) return i == toks.len - 1;
+        }
+    }
+    return false;
 }
 
 /// Evaluate one arm span: resolve any nested CASE to a literal, then parse & eval.
@@ -6832,15 +6915,16 @@ fn substituteCoalesce(arena: std.mem.Allocator, diags: *diag.Diagnostics, ev: *e
                     if (d2 > 0) d2 -= 1;
                 } else if (d2 == 0 and tk.tag == .comma) {
                     const v = try evalSpan(arena, diags, ev, inner[s..k]);
-                    if (!v.isMissing()) {
+                    if (!sqlIsNull(v)) {
                         result = v;
                         break;
                     }
+                    if (v == .str) result = .{ .str = "" }; // all null: a character blank
                     s = k + 1;
                 }
             } else {
                 const v = try evalSpan(arena, diags, ev, inner[s..]); // the last argument
-                if (!v.isMissing()) result = v;
+                if (!sqlIsNull(v)) result = v else if (v == .str) result = .{ .str = "" };
             }
             try out.append(arena, try valueToken(arena, result));
             i = j + 1; // past `)`
@@ -11281,6 +11365,77 @@ test "BUG-sqltypeconsistency: mixed-type COALESCE arguments fail loud" {
     const ok = lib.find("ok").?;
     try t.expectEqual(@as(f64, 0), ok.row(0)[0].num);
     try t.expectEqualStrings("hi", ok.row(0)[1].str);
+}
+
+test "BUG-coalescecase: a character COALESCE keeps its type in every SQL clause" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+
+    var lib = Library.init(a);
+    const ds = try a.create(Dataset);
+    ds.* = Dataset.init(a, "have");
+    _ = try ds.addColumn("g", .char);
+    _ = try ds.addColumn("ins", .char);
+    _ = try ds.addColumn("n", .num);
+    try ds.appendRow(&.{ strV("A"), strV("Kaiser"), numV(1) });
+    try ds.appendRow(&.{ strV("A"), strV("  "), Value.missing });
+    try ds.appendRow(&.{ strV("B"), strV(""), numV(3) });
+    try lib.put("have", ds);
+
+    // the function itself: first non-null of one type; blank is a character null
+    var d0 = diag.Diagnostics.init(a);
+    try t.expectEqualStrings("b", (try sqlCoalesce(&d0, &.{ strV(" "), strV("b"), strV("c") })).str);
+    try t.expectEqualStrings("", (try sqlCoalesce(&d0, &.{ strV(""), strV("  ") })).str);
+    try t.expectEqual(@as(f64, 2), (try sqlCoalesce(&d0, &.{ Value.missing, numV(2) })).num);
+    try t.expect((try sqlCoalesce(&d0, &.{ Value.missing, Value.missing })).isMissing());
+    try t.expect(!d0.hasErrors());
+    try t.expectError(error.ParseError, sqlCoalesce(&d0, &.{ strV("a"), numV(1) }));
+
+    // CASE result (THEN, ELSE, nested), a CASE inside COALESCE, WHERE, numeric unchanged.
+    // SAS 9.4: Kaiser / Other / none, never a numeric missing.
+    var d1 = diag.Diagnostics.init(a);
+    try runSql(a, &lib, &d1,
+        \\proc sql; create table o as select
+        \\ case when g='A' then coalesce(ins,'Other') else 'none' end as c1,
+        \\ case when g='B' then 'bee' else coalesce(ins,'Other') end as c2,
+        \\ case when g='A' then case when n=1 then coalesce(ins,'x') else coalesce(' ',ins,'deep') end end as c3,
+        \\ coalesce(case when g='A' then ins end, 'fb') as c4,
+        \\ case when g='A' then coalesce(n,-1) else coalesce(n,0)+1 end as c5
+        \\ from have where case when g='A' then coalesce(ins,'Other') else 'keep' end ne 'drop';
+        \\quit;
+    );
+    try t.expect(!d1.hasErrors());
+    for (d1.list.items) |m| try t.expect(std.mem.indexOf(u8, m.message, "Invalid numeric data") == null);
+    const o = lib.find("o").?;
+    try t.expectEqual(@as(usize, 3), o.rowCount());
+    const want = [_][4][]const u8{
+        .{ "Kaiser", "Kaiser", "Kaiser", "Kaiser" },
+        .{ "Other", "Other", "deep", "fb" },
+        .{ "none", "bee", "", "fb" },
+    };
+    const want_n = [_]f64{ 1, -1, 4 };
+    for (want, 0..) |w, r| {
+        for (w, 0..) |s, c| try t.expectEqualStrings(s, o.row(r)[c].str);
+        try t.expectEqual(want_n[r], o.row(r)[4].num);
+    }
+
+    // SAS ERRORs on a type mix: arm vs arm, and inside a COALESCE no row reaches
+    inline for (.{
+        .{ "proc sql; create table b1 as select case when g='A' then coalesce(ins,'Other') else 0 end as c from have; quit;", "CASE expression has both character and numeric result values" },
+        .{ "proc sql; create table b1 as select case when g='A' then coalesce(n,0) else 'none' end as c from have; quit;", "CASE expression has both character and numeric result values" },
+        .{ "proc sql; create table b1 as select case when g='Q' then coalesce(ins,0) else 'none' end as c from have; quit;", "COALESCE arguments must be all character or all numeric" },
+        .{ "proc sql; create table b1 as select g from have where coalesce(ins,n) = 'x'; quit;", "COALESCE arguments must be all character or all numeric" },
+    }) |bad| {
+        var d2 = diag.Diagnostics.init(a);
+        runSql(a, &lib, &d2, bad[0]) catch {};
+        try t.expect(lib.find("b1") == null);
+        var loud = false;
+        for (d2.list.items) |m| {
+            if (m.severity == .err and std.mem.indexOf(u8, m.message, bad[1]) != null) loud = true;
+        }
+        try t.expect(loud);
+    }
 }
 
 test "BUG-sqlcasesubquery: a subquery in a SELECT-list CASE resolves; lib-less sites are LOUD rc-2 gaps with NO rows" {
