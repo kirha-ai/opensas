@@ -2631,6 +2631,17 @@ fn captureDsOpts(toks: []const Token, i: *usize) ?[]const Token {
     return toks[start..j];
 }
 
+/// What a FROM/JOIN source is. The OBS=/FIRSTOBS= system options limit what
+/// is read from a STORED table; the rows of an in-line view are a query
+/// result, whose own table reads were windowed when it ran, and are never
+/// windowed again (BUG-sqlobsinlineview — SAS 9.4M9, x=1..5 and `options
+/// firstobs=3;`: `select count(*) from (select x from a)` is 3, not 1; two
+/// views in a comma join under FIRSTOBS=2 give 16 rows, not 12).
+const SrcKind = enum { stored, view_result };
+fn obsApplies(kind: SrcKind) bool {
+    return kind == .stored and io.globalObsActive();
+}
+
 /// Apply a FROM/JOIN table's dataset options to a COPY (never the live library
 /// dataset — mutating it would corrupt later reads) via the shared DATA-step
 /// implementation, so where=/keep=/drop=/rename=/obs=/firstobs= all behave
@@ -2640,11 +2651,13 @@ fn captureDsOpts(toks: []const Token, i: *usize) ?[]const Token {
 /// is windowed here, the one choke point of FROM and JOIN sources. `push` is
 /// the part of the query's WHERE/ON that SAS hands to the engine (obsPlan): it
 /// filters BEFORE the window counts, exactly like a where= option.
-fn withOptions(arena: std.mem.Allocator, diags: *diag.Diagnostics, src: *Dataset, opts: ?[]const Token, push: ?[]const Token) !*Dataset {
+///
+/// `kind` says what `src` is: see SrcKind.
+fn withOptions(arena: std.mem.Allocator, diags: *diag.Diagnostics, src: *Dataset, opts: ?[]const Token, push: ?[]const Token, kind: SrcKind) !*Dataset {
     // F3: INOBS= caps rows READ from EACH source table. This is the one choke point
     // every FROM/JOIN/dict source load routes through, so the cap lands once here.
     // No opts, no INOBS and no global window → the source, untouched.
-    const win = io.globalObsActive();
+    const win = obsApplies(kind);
     if (opts == null and g_opts.inobs == null and !win) return src;
     const cp = try arena.create(Dataset);
     cp.* = Dataset.init(arena, src.name);
@@ -4400,10 +4413,13 @@ fn execQuery(arena: std.mem.Allocator, lib: *Library, diags: *diag.Diagnostics, 
     // BUG-sqlobsoption: under `options obs=/firstobs=` each table read is
     // windowed, after the part of WHERE/ON that SAS passes down to it.
     const plan: ObsPlan = if (io.globalObsActive()) (try obsPlan(arena, lib, q_in)) orelse return null else .{};
+    // The materialized in-line view is a query result, not a table read: its
+    // rows are not windowed a second time (BUG-sqlobsinlineview).
+    const src_kind: SrcKind = if (q.from_sub != null) .view_result else .stored;
     const ds = if (q.joins.len > 0)
-        (try buildJoin(arena, lib, diags, q.table, q.alias, q.from_opts, q.joins, q.where, plan)) orelse return null
+        (try buildJoin(arena, lib, diags, q.table, q.alias, q.from_opts, src_kind, q.joins, q.where, plan)) orelse return null
     else if (lib.find(q.table)) |d|
-        try withOptions(arena, diags, d, q.from_opts, plan.first) // GH#33: apply from T(where=/keep=/…)
+        try withOptions(arena, diags, d, q.from_opts, plan.first, src_kind) // GH#33: apply from T(where=/keep=/…)
     else if (dictKind(q.table) != null) blk: {
         // a `dictionary.*` / `sashelp.v*` introspection view — synthesized fresh
         // from live library/macro state at query time (ISS-dictviews).
@@ -4418,7 +4434,7 @@ fn execQuery(arena: std.mem.Allocator, lib: *Library, diags: *diag.Diagnostics, 
         }
         io.global_firstobs = 1;
         io.global_obs = std.math.maxInt(usize);
-        break :blk try withOptions(arena, diags, dv, q.from_opts, null);
+        break :blk try withOptions(arena, diags, dv, q.from_opts, null, .stored);
     } else if (isUnsupportedDict(q.table)) {
         unsupportedDict(arena, q.table);
         return null;
@@ -5131,12 +5147,12 @@ fn commaStepOn(arena: std.mem.Allocator, acc: *Dataset, t2: *Dataset, t2q: []con
     return if (on.items.len > 0) on.items else null;
 }
 
-fn buildJoin(arena: std.mem.Allocator, lib: *Library, diags: *diag.Diagnostics, t1name: []const u8, t1alias: ?[]const u8, t1opts: ?[]const Token, joins: []const JoinStep, where: ?[]const Token, plan: ObsPlan) !?*Dataset {
+fn buildJoin(arena: std.mem.Allocator, lib: *Library, diags: *diag.Diagnostics, t1name: []const u8, t1alias: ?[]const u8, t1opts: ?[]const Token, t1kind: SrcKind, joins: []const JoinStep, where: ?[]const Token, plan: ObsPlan) !?*Dataset {
     const t1 = try withOptions(arena, diags, lib.find(t1name) orelse {
         if (!isUnsupportedDict(t1name)) return tableNotFound(arena, diags, t1name, 0);
         unsupportedDict(arena, t1name);
         return null;
-    }, t1opts, plan.first); // GH#33: apply the FROM table's dataset options before joining
+    }, t1opts, plan.first, t1kind); // GH#33: apply the FROM table's dataset options before joining
     var acc = try arena.create(Dataset);
     acc.* = Dataset.init(arena, "_join");
     // An alias hides the table name — qualify columns by it so `x.col` resolves
@@ -5160,7 +5176,7 @@ fn buildJoin(arena: std.mem.Allocator, lib: *Library, diags: *diag.Diagnostics, 
             if (!isUnsupportedDict(step.table)) return tableNotFound(arena, diags, step.table, 0);
             unsupportedDict(arena, step.table);
             return null;
-        }, step.opts, if (step_k < plan.steps.len) plan.steps[step_k] else null); // GH#33: apply the joined table's dataset options
+        }, step.opts, if (step_k < plan.steps.len) plan.steps[step_k] else null, .stored); // GH#33: apply the joined table's dataset options
         // `from lib.a, lib.b` answers to `a.x` / `b.x`. Two members of one name
         // from different librefs keep the libref so their columns stay distinct.
         if (step.alias == null and step.from_sub == null) {
@@ -12874,4 +12890,52 @@ test "BUG-sqlobsoption: OBS=/FIRSTOBS= window each table read after the passed-d
     runSql(a, &lib, &de, "proc sql; create table e1 as select x from a; quit;") catch {};
     try t.expect(std.mem.indexOf(u8, try de.render(), "FIRSTOBS option > OBS option - no data to read from file WORK.A.") != null);
     try t.expect(lib.find("e1") == null);
+}
+
+test "BUG-sqlobsinlineview: OBS=/FIRSTOBS= window the tables an in-line view reads, never its result" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var lib = Library.init(a);
+    for ([_][]const u8{ "a", "b" }) |nm| {
+        const d = try a.create(Dataset);
+        d.* = Dataset.init(a, nm);
+        _ = try d.addColumn("x", .num);
+        _ = try d.addColumn("g", .num);
+        for ([_]f64{ 1, 2, 3, 4, 5 }) |x| try d.appendRow(&.{ numV(x), numV(@mod(x, 2)) });
+        try lib.put(nm, d);
+    }
+    defer io.resetOptions();
+    try t.expect(!obsApplies(.stored)); // no window set
+    io.global_firstobs = 2;
+    try t.expect(obsApplies(.stored));
+    try t.expect(!obsApplies(.view_result));
+    var dg = diag.Diagnostics.init(a);
+    // SAS 9.4M9, x=1..5, FIRSTOBS=2: a view 4 rows; nested twice still 2 3 4
+    // 5; two views in a comma join 16; a view first or second in a join with
+    // a table 16; a UNION ALL view 8; a view under IN 2 3 4 5.
+    try runSql(a, &lib, &dg, "proc sql; create table r1 as select x from (select x from a); " ++
+        "create table r2 as select x from (select x from (select x from a)); " ++
+        "create table r3 as select p.x from (select x from a) as p, (select x from b) as q; " ++
+        "create table r4 as select p.x from (select x from a) as p, b; " ++
+        "create table r5 as select a.x from a, (select x from b) as q; " ++
+        "create table r6 as select x from (select x from a union all select x from b); " ++
+        "create table r7 as select x from a where x in (select x from (select x from b)); quit;");
+    try t.expect(!dg.hasErrors());
+    try t.expectEqual(@as(usize, 4), lib.find("r1").?.rowCount());
+    try t.expectEqual(@as(usize, 4), lib.find("r2").?.rowCount());
+    try t.expectEqual(@as(f64, 2), lib.find("r2").?.row(0)[0].num);
+    try t.expectEqual(@as(usize, 16), lib.find("r3").?.rowCount());
+    try t.expectEqual(@as(usize, 16), lib.find("r4").?.rowCount());
+    try t.expectEqual(@as(usize, 16), lib.find("r5").?.rowCount());
+    try t.expectEqual(@as(usize, 8), lib.find("r6").?.rowCount());
+    try t.expectEqual(@as(usize, 4), lib.find("r7").?.rowCount());
+
+    // OBS=3: a view of 6 rows is kept whole (SAS: 1 2 3 11 12 13).
+    io.global_firstobs = 1;
+    io.global_obs = 3;
+    try runSql(a, &lib, &dg, "proc sql; create table o1 as select x from (select x from a union select x+10 from a); quit;");
+    try t.expect(!dg.hasErrors());
+    try t.expectEqual(@as(usize, 6), lib.find("o1").?.rowCount());
+    try t.expectEqual(@as(f64, 13), lib.find("o1").?.row(5)[0].num);
 }
