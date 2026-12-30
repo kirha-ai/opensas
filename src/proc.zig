@@ -7503,8 +7503,10 @@ pub fn runRank(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) diag.E
     var vars: std.ArrayList([]const u8) = .empty;
     var ranks: std.ArrayList([]const u8) = .empty;
     var bys: std.ArrayList([]const u8) = .empty;
+    var by_first = false; // BY written before VAR: its name errors come first
     while (i < toks.len and toks[i].tag != .eof) {
         if (tkKw(toks[i], "run") or tkKw(toks[i], "quit")) break;
+        if (tkKw(toks[i], "by") and vars.items.len == 0) by_first = true;
         if (tkKw(toks[i], "var")) {
             i += 1;
             while (i < toks.len and toks[i].tag != .semicolon) : (i += 1)
@@ -7528,6 +7530,40 @@ pub fn runRank(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) diag.E
     };
     const ds = try procInput(arena, raw, toks, diags); // WHERE stmt / data= options (BUG-procwhere)
     if (vars.items.len == 0) return unsupported("PROC RANK: no VAR variable");
+
+    // BUG-rankmissingvar (SAS 9.4 runs): every VAR and BY name must resolve,
+    // a VAR variable must be numeric, and RANKS must name exactly one variable
+    // per VAR variable. Each stops the step with an ERROR and writes no OUT=.
+    // These used to be skipped: an unknown VAR name left the output rows
+    // shorter than the output's columns (a panic in appendRow), an unknown BY
+    // name ranked the whole table as one group, and a count mismatch or a
+    // character VAR produced a plausible table of missing ranks at exit 0.
+    // SAS reports ALL the bad names of one statement, stops at the first
+    // failing statement (BY before VAR shows only the BY error), and runs the
+    // count check only when the names were fine.
+    {
+        var bad = false;
+        const pbn = (try decodeProcBy(arena, bys.items)).names;
+        for ([_]bool{ by_first, !by_first }) |by_pass| {
+            if (by_pass) for (pbn) |bn| if (ds.indexOf(bn) == null) {
+                bad = true;
+                diags.report(.err, toks[1].line, "Variable {s} not found.", .{try std.ascii.allocUpperString(arena, bn)}) catch {};
+            };
+            if (!by_pass) for (vars.items) |vn| {
+                if (ds.indexOf(vn)) |vi| {
+                    if (ds.columns.items[vi].type == .num) continue;
+                    diags.report(.err, toks[1].line, "Variable {s} in list does not match type prescribed for this list.", .{ds.columns.items[vi].name}) catch {};
+                } else diags.report(.err, toks[1].line, "Variable {s} not found.", .{try std.ascii.allocUpperString(arena, vn)}) catch {};
+                bad = true;
+            };
+            if (bad) return; // the first failing statement ends the step
+        }
+        if (!bad and ranks.items.len > 0 and ranks.items.len != vars.items.len) {
+            bad = true;
+            diags.report(.err, toks[1].line, "Number of VAR statement variables was not equal to the number of RANKS statement variables.", .{}) catch {};
+        }
+        if (bad) return;
+    }
 
     // output = a copy of the input, plus a RANKS column per ranks name (else the
     // rank replaces the VAR value in place).
@@ -7782,8 +7818,10 @@ pub fn runStandard(cx: ProcCtx, toks: []const Token) diag.Error!void {
 
     var vars: std.ArrayList([]const u8) = .empty;
     var bys: std.ArrayList([]const u8) = .empty;
+    var by_first = false; // BY written before VAR: its name errors come first
     while (i < toks.len and toks[i].tag != .eof) {
         if (tkKw(toks[i], "run") or tkKw(toks[i], "quit")) break;
+        if (tkKw(toks[i], "by") and vars.items.len == 0) by_first = true;
         if (tkKw(toks[i], "var")) {
             i += 1;
             while (i < toks.len and toks[i].tag != .semicolon) : (i += 1)
