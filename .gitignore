@@ -28,3 +28,15 @@ web/opensas.wasm
 # Local SAS reference captures and migration tools
 /tests/statistical-oracle/
 /tests/statistical-acceptance/
+
+# corpus fixtures that write real members into a directory libref on every run
+# (the .sas7bdat carries a creation timestamp, so the bytes change each run);
+# the directories must exist, hence the tracked .gitkeep
+/tests/corpus/includes/dslabel_rt/*
+/tests/corpus/includes/flm/*
+/tests/corpus/includes/libnamelenloss/*
+/tests/corpus/includes/s7attr/*
+!/tests/corpus/includes/dslabel_rt/.gitkeep
+!/tests/corpus/includes/flm/.gitkeep
+!/tests/corpus/includes/libnamelenloss/.gitkeep
+!/tests/corpus/includes/s7attr/.gitkeep
