@@ -15,7 +15,9 @@ S1 34
 S2 28
 ;
 run;
+options dlcreatedir nonotes; /* create the round-trip directory on first use, quietly */
 libname w "tests/corpus/includes/flm";
+options notes;
 proc copy in=work out=w;
   select src;
 run;

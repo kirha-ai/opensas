@@ -7,7 +7,9 @@
    alongside the column entries. PROC COPY writes eagerly, so the reload
    through libname r comes from DISK (sas7bdat + d.labels), not the
    in-memory set. Cites docs/findings/doc-finder-tick220.md F8. */
+options dlcreatedir nonotes; /* create the round-trip directory on first use, quietly */
 libname o "tests/corpus/includes/dslabel_rt";
+options notes;
 data o.d; x=1; run;
 proc datasets library=o nolist;
   modify d (label='Round Trip DS');
