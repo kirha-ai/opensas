@@ -1,0 +1,6 @@
+the same query without the options
+x   y
+-----
+3  30
+4  40
+5  50

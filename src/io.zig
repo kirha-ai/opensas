@@ -2617,6 +2617,39 @@ pub fn applyDatasetOptionsRefs(a: std.mem.Allocator, ds: *Dataset, opt_toks: []c
     return applyDatasetOptionsObs(a, ds, opt_toks, diags, input, false, null, pdv_refs);
 }
 
+/// The observation range one input read uses: the global `options firstobs=/
+/// obs=` defaults, each overridden by the data set option of the same name in
+/// `opt_toks` (the tokens between the parentheses; empty for a plain name).
+pub const ObsWindow = struct {
+    first: usize,
+    last: usize,
+    /// SAS refuses the read: "FIRSTOBS option > OBS option - no data to read
+    /// from file". OBS=0 reads nothing and is not that error (SAS 9.4M9:
+    /// `options firstobs=2 obs=0;` then `select count(*)` is 0, no ERROR).
+    pub fn empty(w: ObsWindow) bool {
+        return w.last > 0 and w.first > w.last;
+    }
+};
+pub fn obsWindow(opt_toks: []const lex.Token) ObsWindow {
+    var w: ObsWindow = .{ .first = global_firstobs, .last = global_obs };
+    var i: usize = 0;
+    while (i + 2 < opt_toks.len) : (i += 1) {
+        if (opt_toks[i].tag == .name and opt_toks[i + 1].tag == .eq) {
+            // parseObsValue honours integers, the K/M/G suffix (`obs=2k` is
+            // 2048), MAX and MIN. A value it REJECTS (`obs=abc`, `firstobs=-1`)
+            // is not applied here and is diagnosed LOUD by the option walk in
+            // applyDatasetOptionsObs (BUG-dsobsvaluenovalidate) — this fn has
+            // no diags of its own (exec.zig calls applyObsSlice directly).
+            if (eqiTok(opt_toks[i].text, "firstobs")) {
+                if (parseObsValue(opt_toks, i + 2)) |pv| w.first = pv.val;
+            } else if (eqiTok(opt_toks[i].text, "obs")) {
+                if (parseObsValue(opt_toks, i + 2)) |pv| w.last = pv.val;
+            }
+        }
+    }
+    return w;
+}
+
 /// firstobs=/obs= slice: keep 1-based POSITIONS firstobs..obs of the rows AS
 /// THEY CURRENTLY STAND (i.e. after any WHERE filter already applied). INPUT
 /// only; on OUTPUT SAS ignores the range. Global `options firstobs=/obs=`
@@ -2625,23 +2658,9 @@ pub fn applyDatasetOptionsRefs(a: std.mem.Allocator, ds: *Dataset, opt_toks: []c
 /// mirroring the where= OPTION, which already filters first within one call.
 pub fn applyObsSlice(a: std.mem.Allocator, ds: *Dataset, opt_toks: []const lex.Token, input: bool, obs_out: ?*?[]const usize) diag.Error!void {
     if (!input) return;
-    var firstobs: usize = global_firstobs;
-    var last: usize = global_obs;
-    var i: usize = 0;
-    while (i + 2 < opt_toks.len) : (i += 1) {
-        if (opt_toks[i].tag == .name and opt_toks[i + 1].tag == .eq) {
-            // parseObsValue honours integers, the K/M/G suffix (`obs=2k` is
-            // 2048), MAX and MIN. A value it REJECTS (`obs=abc`, `firstobs=-1`)
-            // is not applied here and is diagnosed LOUD by the option walk in
-            // applyDatasetOptionsObs (BUG-dsobsvaluenovalidate) — this fn has
-            // no diags of its own (exec.zig calls it directly).
-            if (eqiTok(opt_toks[i].text, "firstobs")) {
-                if (parseObsValue(opt_toks, i + 2)) |pv| firstobs = pv.val;
-            } else if (eqiTok(opt_toks[i].text, "obs")) {
-                if (parseObsValue(opt_toks, i + 2)) |pv| last = pv.val;
-            }
-        }
-    }
+    const w = obsWindow(opt_toks);
+    const firstobs = w.first;
+    const last = w.last;
     if (firstobs > 1 or last != std.math.maxInt(usize)) {
         const n = ds.rows.items.len;
         // FIRSTOBS=MAX starts at the LAST observation (BUG-dsobsvaluenovalidate
@@ -3546,6 +3565,24 @@ test "applyDatasetOptions: where= accepts ? as CONTAINS alias (GAP-sqlcontainsqu
     try std.testing.expectEqual(@as(usize, 2), ds.rowCount());
     try std.testing.expectEqualStrings("berry", ds.row(0)[0].str);
     try std.testing.expectEqualStrings("cherry", ds.row(1)[0].str);
+}
+
+test "obsWindow: system defaults, data set options override field by field; FIRSTOBS > OBS is the empty window (BUG-sqlobsoption)" {
+    defer resetOptions();
+    const max = std.math.maxInt(usize);
+    try std.testing.expectEqual(ObsWindow{ .first = 1, .last = max }, obsWindow(&.{}));
+    global_obs = 2;
+    try std.testing.expectEqual(ObsWindow{ .first = 1, .last = 2 }, obsWindow(&.{}));
+    const fo3 = [_]lex.Token{ .{ .tag = .name, .text = "firstobs" }, .{ .tag = .eq }, .{ .tag = .number, .text = "3" } };
+    const w = obsWindow(&fo3); // a(firstobs=3) under OBS=2: SAS "FIRSTOBS option > OBS option"
+    try std.testing.expectEqual(ObsWindow{ .first = 3, .last = 2 }, w);
+    try std.testing.expect(w.empty());
+    const omax = [_]lex.Token{ .{ .tag = .name, .text = "obs" }, .{ .tag = .eq }, .{ .tag = .name, .text = "max" } };
+    try std.testing.expectEqual(ObsWindow{ .first = 1, .last = max }, obsWindow(&omax));
+    try std.testing.expect(!(ObsWindow{ .first = 2, .last = 2 }).empty());
+    try std.testing.expect(!(ObsWindow{ .first = 2, .last = 0 }).empty()); // OBS=0 reads nothing, no ERROR
+    try std.testing.expect((ObsWindow{ .first = max, .last = 2 }).empty()); // a(firstobs=max) under OBS=2: the same SAS ERROR
+    try std.testing.expect(!(ObsWindow{ .first = max, .last = max }).empty()); // FIRSTOBS=MAX alone is the last observation
 }
 
 test "applyDatasetOptions: firstobs=/obs= slice the read range (G-dsopt)" {

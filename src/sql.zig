@@ -992,8 +992,10 @@ pub fn run(arena: std.mem.Allocator, out: *std.ArrayList(u8), lib: *Library, dia
         }
         // GAP-sqlglobalstmt: OPTIONS / FILENAME / LIBNAME are global statements
         // and SAS 9.4 runs them where they stand inside a PROC SQL step, in
-        // statement order (`options obs=1;` limits the NEXT statement, a
-        // `libname t "…";` serves the `create table t.x` after it). The driver
+        // statement order (a `libname t "…";` serves the `create table t.x`
+        // after it; `options obs=1;` sets io.global_obs, which windows the
+        // table reads of every LATER statement — withOptions/obsPlan,
+        // BUG-sqlobsoption — until an `options obs=max;` resets it). The driver
         // owns all three, so the statement goes to its handler; like TITLE it
         // leaves &SQLOBS/&SQLRC alone. With no driver bound (an embedded run)
         // it stays the loud unsupported statement below.
@@ -2633,19 +2635,311 @@ fn captureDsOpts(toks: []const Token, i: *usize) ?[]const Token {
 /// dataset — mutating it would corrupt later reads) via the shared DATA-step
 /// implementation, so where=/keep=/drop=/rename=/obs=/firstobs= all behave
 /// exactly as they do on a SET (GH#33). No opts → the source, untouched.
-fn withOptions(arena: std.mem.Allocator, diags: *diag.Diagnostics, src: *Dataset, opts: ?[]const Token) !*Dataset {
+///
+/// Under a global `options obs=/firstobs=` (BUG-sqlobsoption) every table read
+/// is windowed here, the one choke point of FROM and JOIN sources. `push` is
+/// the part of the query's WHERE/ON that SAS hands to the engine (obsPlan): it
+/// filters BEFORE the window counts, exactly like a where= option.
+fn withOptions(arena: std.mem.Allocator, diags: *diag.Diagnostics, src: *Dataset, opts: ?[]const Token, push: ?[]const Token) !*Dataset {
     // F3: INOBS= caps rows READ from EACH source table. This is the one choke point
     // every FROM/JOIN/dict source load routes through, so the cap lands once here.
-    // No opts and no INOBS → the source, untouched.
-    if (opts == null and g_opts.inobs == null) return src;
+    // No opts, no INOBS and no global window → the source, untouched.
+    const win = io.globalObsActive();
+    if (opts == null and g_opts.inobs == null and !win) return src;
     const cp = try arena.create(Dataset);
     cp.* = Dataset.init(arena, src.name);
     for (src.columns.items) |c| try cp.columns.append(arena, c);
     try cp.rows.appendSlice(arena, src.rows.items); // shares Value cells; option funcs never mutate them
-    if (g_opts.inobs) |n| if (cp.rows.items.len > n) cp.rows.shrinkRetainingCapacity(n); // read only the first N
-    if (opts) |ot|
-        try io.applyDatasetOptions(arena, cp, ot, diags, true); // FROM/JOIN is INPUT: DKRICOND=ERROR (GH#71)
+    if (!win) {
+        // ponytail: INOBS= is applied BEFORE the data set options and before
+        // the query's WHERE here; SAS counts it after both (`proc sql inobs=2;
+        // select x from a where x>=3` reads 3 and 4). Reported with
+        // BUG-sqlobsoption, not changed by it.
+        if (g_opts.inobs) |n| if (cp.rows.items.len > n) cp.rows.shrinkRetainingCapacity(n); // read only the first N
+        if (opts) |ot|
+            try io.applyDatasetOptions(arena, cp, ot, diags, true); // FROM/JOIN is INPUT: DKRICOND=ERROR (GH#71)
+        return cp;
+    }
+    // where=/keep=/drop=/rename= first, the window deferred: it counts the
+    // rows that survive where= AND the pushed WHERE/ON conjuncts.
+    if (opts) |ot| try io.applyDatasetOptionsObs(arena, cp, ot, diags, true, true, null, &.{});
+    if (push) |p| try obsFilter(arena, diags, cp, p);
+    const w = io.obsWindow(opts orelse &.{});
+    if (w.empty()) {
+        const full = try std.ascii.allocUpperString(arena, src.name);
+        return diags.fail(error.ExecError, 0, "FIRSTOBS option > OBS option - no data to read from file {s}{s}.", .{ if (std.mem.indexOfScalar(u8, full, '.') == null) "WORK." else "", full });
+    }
+    try io.applyObsSlice(arena, cp, opts orelse &.{}, true, null);
+    // INOBS= counts what the engine returned: `options firstobs=2;` with
+    // `proc sql inobs=2;` reads observations 2 and 3 (SAS 9.4M9).
+    if (g_opts.inobs) |n| if (cp.rows.items.len > n) cp.rows.shrinkRetainingCapacity(n);
     return cp;
+}
+
+// ── global OBS=/FIRSTOBS= under PROC SQL (BUG-sqlobsoption) ─────────────────
+// SAS applies the two system options to every table a query READS, in the
+// engine, so the window counts the rows left by whatever WHERE the SQL
+// optimizer passed down. Measured on SAS 9.4M9 with x=1..5 and `options
+// obs=2;`: `select x from a where x>=2` prints 2 3, `where x>=3 and case when
+// x>3 then 1 else 0 end=1` prints 4 (x>=3 went down, the CASE did not),
+// `where calculated d>=6` prints nothing. What goes down, by conjunct of the
+// top-level AND (parentheses around an AND are transparent):
+//   • every expression the data set WHERE can run — comparisons, IN lists,
+//     BETWEEN, LIKE, IS NULL, OR, NOT, arithmetic, DATA step functions;
+//   • NOT a term holding a subquery, EXISTS, CASE, CALCULATED, COALESCE or
+//     BTRIM (PROC SQL's own); it is applied after the read.
+// In a join a conjunct naming ONE table goes to that table when moving it
+// cannot change the answer: any conjunct of an inner or comma join; a WHERE
+// conjunct on the preserved side of a LEFT/RIGHT join; an ON conjunct on its
+// null-supplying side. A FULL join passes nothing down.
+// Three things SAS also does are NOT reproduced and fail LOUD instead of
+// printing other rows: a filter on a column that an equality joins to another
+// table (SAS copies `a.x>=3` to `b.x` — but not `a.x+0>=3`); an outer query's
+// WHERE merged into an in-line view; and NOT ( … ) rewritten around a term
+// that stays behind. DML targets are not read through here: UPDATE and DELETE
+// change every row whatever OBS= says, as in SAS.
+
+/// The conjuncts each table read applies before its window; null = none.
+const ObsPlan = struct {
+    first: ?[]const Token = null,
+    steps: []const ?[]const Token = &.{},
+};
+
+const ObsSrc = struct {
+    qual: []const u8,
+    table: []const u8,
+    /// the columns the query sees (after keep=/drop=/rename=); null for an
+    /// in-line view
+    schema: ?*Dataset,
+    found: bool,
+    push: std.ArrayList(Token) = .empty,
+};
+const ObsRef = struct { src: usize, col: usize };
+
+fn obsLoud(arena: std.mem.Allocator, comptime what: []const u8) diag.Error!?ObsPlan {
+    unsupported(try std.fmt.allocPrint(arena, "PROC SQL: SELECT under the OBS=/FIRSTOBS= system options is not supported with " ++ what ++ ": SAS passes part of the condition to the table read; reset with OPTIONS OBS=MAX FIRSTOBS=1", .{}));
+    return null;
+}
+
+/// True when `toks` is one parenthesized group: `( … )`.
+fn obsWrapped(toks: []const Token) bool {
+    if (toks.len < 2 or toks[0].tag != .lparen) return false;
+    var d: usize = 0;
+    for (toks, 0..) |tk, m| {
+        if (tk.tag == .lparen) d += 1 else if (tk.tag == .rparen) {
+            d -= 1;
+            if (d == 0) return m == toks.len - 1;
+        }
+    }
+    return false;
+}
+
+/// The conjuncts of a predicate: split at each top-level AND, through
+/// parentheses that wrap a whole AND chain. The AND of a BETWEEN, one inside
+/// a CASE, and any AND beside a top-level OR (which binds looser) do not split.
+fn obsConjuncts(arena: std.mem.Allocator, toks_in: []const Token, out: *std.ArrayList([]const Token)) diag.Error!void {
+    var toks = toks_in;
+    while (obsWrapped(toks)) toks = toks[1 .. toks.len - 1];
+    var cuts: std.ArrayList(usize) = .empty;
+    var depth: usize = 0;
+    var between = false;
+    for (toks, 0..) |tk, i| {
+        if (tk.tag == .lparen or tkKw(tk, "case")) {
+            depth += 1;
+        } else if (tk.tag == .rparen or tkKw(tk, "end")) {
+            depth -|= 1;
+        } else if (depth != 0) {
+            continue;
+        } else if (tkKw(tk, "or") or tk.tag == .pipe) {
+            return out.append(arena, toks);
+        } else if (tkKw(tk, "between")) {
+            between = true;
+        } else if (tkKw(tk, "and") or tk.tag == .amp) {
+            if (between) between = false else try cuts.append(arena, i);
+        }
+    }
+    if (cuts.items.len == 0) return out.append(arena, toks);
+    var start: usize = 0;
+    for (cuts.items) |c| {
+        try obsConjuncts(arena, toks[start..c], out);
+        start = c + 1;
+    }
+    try obsConjuncts(arena, toks[start..], out);
+}
+
+/// A conjunct SAS evaluates itself, after the read (see the section comment).
+fn obsStaysBehind(toks: []const Token) bool {
+    for (toks, 0..) |tk, i| {
+        inline for (.{ "select", "exists", "case", "calculated" }) |kw|
+            if (tkKw(tk, kw)) return true;
+        if ((tkKw(tk, "coalesce") or tkKw(tk, "btrim")) and atTag(toks, i + 1, .lparen)) return true;
+    }
+    return false;
+}
+
+/// `not (` / `^(` somewhere in the conjunct.
+fn obsHasNotGroup(toks: []const Token) bool {
+    for (toks, 0..) |tk, i|
+        if ((tkKw(tk, "not") or tk.tag == .caret) and atTag(toks, i + 1, .lparen)) return true;
+    return false;
+}
+
+/// True when toks[i] is a column reference (the rule validateWhereCols uses).
+fn obsIsColRef(toks: []const Token, i: usize) bool {
+    const tk = toks[i];
+    if (tk.tag != .name) return false;
+    if (isWhereKw(tk) or isInfixMinMax(toks, i) or isInfixTruncOp(toks, i)) return false;
+    return !atTag(toks, i + 1, .lparen) and !atTag(toks, i + 1, .dot); // a call; a format name
+}
+
+/// The one table of the query `name` is a column of; null when it names none
+/// or more than one.
+fn obsResolve(srcs: []const ObsSrc, name: []const u8) ?ObsRef {
+    if (std.mem.lastIndexOfScalar(u8, name, '.')) |d| {
+        for (srcs, 0..) |sr, k| {
+            const q = name[0..d];
+            if (!eqi(q, sr.qual) and !eqi(q, sr.table) and !(srcs.len == 1 and eqi(q, unqualify(sr.table)))) continue;
+            const ci = (sr.schema orelse return null).indexOf(name[d + 1 ..]) orelse return null;
+            return .{ .src = k, .col = ci };
+        }
+        return null;
+    }
+    var hit: ?ObsRef = null;
+    for (srcs, 0..) |sr, k| {
+        const ci = (sr.schema orelse return null).indexOf(name) orelse continue;
+        if (hit != null) return null;
+        hit = .{ .src = k, .col = ci };
+    }
+    return hit;
+}
+
+fn obsSrc(arena: std.mem.Allocator, lib: *Library, table: []const u8, alias: ?[]const u8, derived: bool, opts: ?[]const Token) diag.Error!ObsSrc {
+    if (derived) return .{ .qual = alias orelse "", .table = "", .schema = null, .found = true };
+    const qual = alias orelse unqualify(table);
+    const base = lib.find(table) orelse return .{ .qual = qual, .table = table, .schema = null, .found = false };
+    const ot = opts orelse return .{ .qual = qual, .table = table, .schema = base, .found = true };
+    // keep=/drop=/rename= decide the names the query sees: run the options
+    // over a row-less copy. Its diagnostics are the real read's to report.
+    const cp = try arena.create(Dataset);
+    cp.* = Dataset.init(arena, base.name);
+    for (base.columns.items) |c| try cp.columns.append(arena, c);
+    var scratch = diag.Diagnostics.init(arena);
+    io.applyDatasetOptionsObs(arena, cp, ot, &scratch, true, true, null, &.{}) catch {};
+    return .{ .qual = qual, .table = table, .schema = cp, .found = true };
+}
+
+/// Decide what each table read of `q` filters before its OBS=/FIRSTOBS=
+/// window. Null = a shape SAS optimizes in a way this build does not
+/// reproduce, already reported loud. Called only while a global window is set.
+fn obsPlan(arena: std.mem.Allocator, lib: *Library, q: Query) diag.Error!?ObsPlan {
+    // `select x from a having x>=3` is a WHERE to SAS and goes down too.
+    if (q.having) |h| if (q.group_exprs.len == 0 and !exprHasAgg(h))
+        return obsLoud(arena, "a HAVING clause that has neither GROUP BY nor a summary function");
+    const srcs = try arena.alloc(ObsSrc, q.joins.len + 1);
+    srcs[0] = try obsSrc(arena, lib, q.table, q.alias, q.from_sub != null, q.from_opts);
+    for (q.joins, 1..) |st, k| srcs[k] = try obsSrc(arena, lib, st.table, st.alias, st.from_sub != null, st.opts);
+    const steps = try arena.alloc(?[]const Token, q.joins.len);
+    @memset(steps, null);
+    var derived = false;
+    for (srcs, 0..) |sr, k| {
+        if (!sr.found) return .{ .steps = steps }; // a missing or dictionary table: the read reports it
+        if (sr.schema == null) derived = true;
+        for (srcs[0..k]) |prev| if (eqi(prev.qual, sr.qual))
+            return obsLoud(arena, "two tables that answer to one name");
+    }
+
+    const Conj = struct { toks: []const Token, on: ?usize };
+    var conjs: std.ArrayList(Conj) = .empty;
+    var parts: std.ArrayList([]const Token) = .empty;
+    if (q.where) |w| {
+        try obsConjuncts(arena, w, &parts);
+        for (parts.items) |p| try conjs.append(arena, .{ .toks = p, .on = null });
+    }
+    for (q.joins, 0..) |st, k| if (st.on) |o| {
+        parts.clearRetainingCapacity();
+        try obsConjuncts(arena, o, &parts);
+        for (parts.items) |p| try conjs.append(arena, .{ .toks = p, .on = k });
+    };
+    if (conjs.items.len == 0) return .{ .steps = steps };
+    if (derived and srcs.len > 1) return obsLoud(arena, "a join to an in-line view that has a WHERE or ON condition");
+
+    var outer: usize = 0;
+    for (q.joins) |st| if (st.kind == .left or st.kind == .right or st.kind == .full) {
+        outer += 1;
+    };
+    const Cand = struct { conj: usize, src: usize, refs: []const ObsRef };
+    var cands: std.ArrayList(Cand) = .empty;
+    var keys: std.ArrayList(ObsRef) = .empty; // columns an equality joins to another table
+    for (conjs.items, 0..) |c, ci| {
+        if (obsStaysBehind(c.toks)) {
+            if (obsHasNotGroup(c.toks)) return obsLoud(arena, "NOT ( … ) around a CASE, CALCULATED, COALESCE, BTRIM or subquery term");
+            continue;
+        }
+        if (derived) return obsLoud(arena, "a WHERE clause on an in-line view");
+        var refs: std.ArrayList(ObsRef) = .empty;
+        var only: ?usize = null;
+        var several = false;
+        for (c.toks, 0..) |tk, i| {
+            if (!obsIsColRef(c.toks, i)) continue;
+            const r = obsResolve(srcs, tk.text) orelse
+                return obsLoud(arena, "a WHERE or ON column reference that names no single table of its FROM clause");
+            try refs.append(arena, r);
+            if (only == null) only = r.src else if (only.? != r.src) {
+                several = true;
+            }
+        }
+        if (several) {
+            if (c.toks.len == 3 and c.toks[0].tag == .name and c.toks[2].tag == .name and (c.toks[1].tag == .eq or tkKw(c.toks[1], "eq")))
+                try keys.appendSlice(arena, refs.items);
+            continue;
+        }
+        if (only) |sx| try cands.append(arena, .{ .conj = ci, .src = sx, .refs = refs.items });
+    }
+    for (cands.items) |cd| for (cd.refs) |r| for (keys.items) |kc| if (kc.src == r.src and kc.col == r.col)
+        return obsLoud(arena, "a join whose equality key column is also filtered on its own");
+    if (outer > 0 and srcs.len > 2 and cands.items.len > 0)
+        return obsLoud(arena, "a single-table condition in an outer join of three or more tables");
+
+    for (cands.items) |cd| {
+        const c = conjs.items[cd.conj];
+        const goes = if (outer == 0) true else switch (q.joins[0].kind) {
+            .left => if (c.on == null) cd.src == 0 else cd.src == 1,
+            .right => if (c.on == null) cd.src == 1 else cd.src == 0,
+            else => false,
+        };
+        if (!goes) continue;
+        const sr = &srcs[cd.src];
+        if (sr.push.items.len > 0) try sr.push.append(arena, synName("and"));
+        try sr.push.append(arena, synTok(.lparen, "("));
+        for (c.toks, 0..) |tk, i| {
+            var nt = tk;
+            // the read sees the table alone: drop the qualifier
+            if (obsIsColRef(c.toks, i)) nt.text = unqualify(tk.text);
+            try sr.push.append(arena, nt);
+        }
+        try sr.push.append(arena, synTok(.rparen, ")"));
+    }
+    for (steps, 1..) |*st, k| if (srcs[k].push.items.len > 0) {
+        st.* = srcs[k].push.items;
+    };
+    return .{ .first = if (srcs[0].push.items.len > 0) srcs[0].push.items else null, .steps = steps };
+}
+
+/// Keep the rows of `ds` (one table, unqualified columns) that satisfy `push`.
+/// ponytail: the query's own WHERE/ON evaluates these conjuncts again on the
+/// rows read, so a NOTE one of them raises is reported twice.
+fn obsFilter(arena: std.mem.Allocator, diags: *diag.Diagnostics, ds: *Dataset, push: []const Token) diag.Error!void {
+    const cond = (try parseWholeSpan(arena, diags, try desugarPredicates(arena, diags, push), "WHERE")) orelse return error.ParseError;
+    var pdv = Pdv.init(arena);
+    var ev: eval.Evaluator = .{ .arena = arena, .pdv = &pdv, .diags = diags, .call_fn = &sqlDispatch };
+    var kept: usize = 0;
+    for (ds.rows.items) |row| {
+        try loadForEvalAlias(&pdv, ds, row, null);
+        if (!(try ev.eval(cond)).whereTruthy()) continue;
+        ds.rows.items[kept] = row;
+        kept += 1;
+    }
+    ds.rows.items.len = kept;
 }
 
 fn parseQuery(arena: std.mem.Allocator, toks: []const Token) !Query {
@@ -4103,15 +4397,29 @@ fn execQuery(arena: std.mem.Allocator, lib: *Library, diags: *diag.Diagnostics, 
         try lib.put(name, sub);
         q.table = name;
     }
+    // BUG-sqlobsoption: under `options obs=/firstobs=` each table read is
+    // windowed, after the part of WHERE/ON that SAS passes down to it.
+    const plan: ObsPlan = if (io.globalObsActive()) (try obsPlan(arena, lib, q_in)) orelse return null else .{};
     const ds = if (q.joins.len > 0)
-        (try buildJoin(arena, lib, diags, q.table, q.alias, q.from_opts, q.joins, q.where)) orelse return null
+        (try buildJoin(arena, lib, diags, q.table, q.alias, q.from_opts, q.joins, q.where, plan)) orelse return null
     else if (lib.find(q.table)) |d|
-        try withOptions(arena, diags, d, q.from_opts) // GH#33: apply from T(where=/keep=/…)
-    else if (dictKind(q.table) != null)
+        try withOptions(arena, diags, d, q.from_opts, plan.first) // GH#33: apply from T(where=/keep=/…)
+    else if (dictKind(q.table) != null) blk: {
         // a `dictionary.*` / `sashelp.v*` introspection view — synthesized fresh
         // from live library/macro state at query time (ISS-dictviews).
-        try withOptions(arena, diags, (try synthDictView(arena, lib, q.table)) orelse return null, q.from_opts)
-    else if (isUnsupportedDict(q.table)) {
+        const dv = (try synthDictView(arena, lib, q.table)) orelse return null;
+        // The dictionary tables are not read through OBS=/FIRSTOBS= (SAS
+        // 9.4M9: `options obs=2;` and count(*) of dictionary.tables is 238).
+        const g_first = io.global_firstobs;
+        const g_obs = io.global_obs;
+        defer {
+            io.global_firstobs = g_first;
+            io.global_obs = g_obs;
+        }
+        io.global_firstobs = 1;
+        io.global_obs = std.math.maxInt(usize);
+        break :blk try withOptions(arena, diags, dv, q.from_opts, null);
+    } else if (isUnsupportedDict(q.table)) {
         unsupportedDict(arena, q.table);
         return null;
     } else return tableNotFound(arena, diags, q.table, 0);
@@ -4823,12 +5131,12 @@ fn commaStepOn(arena: std.mem.Allocator, acc: *Dataset, t2: *Dataset, t2q: []con
     return if (on.items.len > 0) on.items else null;
 }
 
-fn buildJoin(arena: std.mem.Allocator, lib: *Library, diags: *diag.Diagnostics, t1name: []const u8, t1alias: ?[]const u8, t1opts: ?[]const Token, joins: []const JoinStep, where: ?[]const Token) !?*Dataset {
+fn buildJoin(arena: std.mem.Allocator, lib: *Library, diags: *diag.Diagnostics, t1name: []const u8, t1alias: ?[]const u8, t1opts: ?[]const Token, joins: []const JoinStep, where: ?[]const Token, plan: ObsPlan) !?*Dataset {
     const t1 = try withOptions(arena, diags, lib.find(t1name) orelse {
         if (!isUnsupportedDict(t1name)) return tableNotFound(arena, diags, t1name, 0);
         unsupportedDict(arena, t1name);
         return null;
-    }, t1opts); // GH#33: apply the FROM table's dataset options before joining
+    }, t1opts, plan.first); // GH#33: apply the FROM table's dataset options before joining
     var acc = try arena.create(Dataset);
     acc.* = Dataset.init(arena, "_join");
     // An alias hides the table name — qualify columns by it so `x.col` resolves
@@ -4837,7 +5145,7 @@ fn buildJoin(arena: std.mem.Allocator, lib: *Library, diags: *diag.Diagnostics, 
     for (t1.columns.items) |c| _ = try acc.addColumnLike(try qualify(arena, t1q, c.name), c); // GH#49: keep format
     try acc.rows.appendSlice(arena, t1.rows.items); // same values, requalified columns
 
-    for (joins) |step_in| {
+    for (joins, 0..) |step_in, step_k| {
         var step = step_in;
         // An inline view `join (select …) alias` materializes the subquery into a
         // temp dataset, mirroring the FROM derived-table path (GH#14).
@@ -4852,7 +5160,7 @@ fn buildJoin(arena: std.mem.Allocator, lib: *Library, diags: *diag.Diagnostics, 
             if (!isUnsupportedDict(step.table)) return tableNotFound(arena, diags, step.table, 0);
             unsupportedDict(arena, step.table);
             return null;
-        }, step.opts); // GH#33: apply the joined table's dataset options
+        }, step.opts, if (step_k < plan.steps.len) plan.steps[step_k] else null); // GH#33: apply the joined table's dataset options
         // `from lib.a, lib.b` answers to `a.x` / `b.x`. Two members of one name
         // from different librefs keep the libref so their columns stay distinct.
         if (step.alias == null and step.from_sub == null) {
@@ -5497,6 +5805,9 @@ fn classifyRef(text: []const u8, q: Query, iq: Query, ds: *Dataset, itbl: *Datas
 ///     single inner correlation column (agg/expr/CASE/`*`/multi-col → bail)
 fn trySemiJoin(arena: std.mem.Allocator, lib: *Library, diags: *diag.Diagnostics, q: Query, ds: *Dataset) diag.Error!?std.ArrayList(usize) {
     _ = diags;
+    // BUG-sqlobsoption: the hash reads the inner table whole; under OBS=/
+    // FIRSTOBS= each per-row inner query must window its own read.
+    if (io.globalObsActive()) return null;
     const toks = q.where orelse return null;
     // ---- outer shape: `[<ocol>] [not] (in|exists) ( <sub> )` spanning the whole WHERE ----
     var negate = false;
@@ -5724,6 +6035,7 @@ fn probeIneqSel(sel: *const IneqSel, key: []const u8, t0: f64) Value {
 /// unqualified refs, or inner join/derived/from-opts/GROUP BY/HAVING/ORDER/INTO.
 /// Conservative: correctness beats coverage.
 fn detectScalarSubq(arena: std.mem.Allocator, lib: *Library, q: Query, ds: *Dataset, expr_toks: []const Token) diag.Error!?ScalarShape {
+    if (io.globalObsActive()) return null; // as trySemiJoin: the inner read is windowed per outer row (BUG-sqlobsoption)
     if (expr_toks.len < 2 or expr_toks[0].tag != .lparen) return null;
     var depth: usize = 1;
     var j: usize = 1;
@@ -12474,4 +12786,92 @@ test "DESCRIBE TABLE writes the CREATE TABLE text to the log (GH#95)" {
     var missing = diag.Diagnostics.init(a);
     try runSql(a, &lib, &missing, "proc sql; describe table nothere; quit;");
     try t.expect(std.mem.indexOf(u8, try missing.render(), "File WORK.NOTHERE.DATA does not exist.") != null);
+}
+
+test "BUG-sqlobsoption: the conjuncts SAS can pass to a table read" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var dg = diag.Diagnostics.init(a);
+    const cases = [_]struct { src: []const u8, n: usize, behind: usize }{
+        .{ .src = "x>=3 and g=1", .n = 2, .behind = 0 },
+        .{ .src = "x between 3 and 5 and g=1", .n = 2, .behind = 0 }, // BETWEEN's AND is not a cut
+        .{ .src = "(x>=3 and case when x>3 and g=1 then 1 else 0 end=1)", .n = 2, .behind = 1 }, // parentheses around an AND are transparent
+        .{ .src = "x>=3 or g=1 and x<5", .n = 1, .behind = 0 }, // OR binds looser: one term
+        .{ .src = "x>=3 and (g=1 or x in (select x from b))", .n = 2, .behind = 1 },
+        .{ .src = "x>=3 & calculated d>6 & coalesce(x,0)>3 & btrim(c)='a'", .n = 4, .behind = 3 },
+        .{ .src = "coalesce>3 and exists (select 1 from b)", .n = 2, .behind = 1 }, // a column named COALESCE is no call
+    };
+    for (cases) |c| {
+        const toks = try lex.tokenize(a, c.src, &dg);
+        var parts: std.ArrayList([]const Token) = .empty;
+        try obsConjuncts(a, toks[0 .. toks.len - 1], &parts);
+        try t.expectEqual(c.n, parts.items.len);
+        var behind: usize = 0;
+        for (parts.items) |p| {
+            if (obsStaysBehind(p)) behind += 1;
+        }
+        try t.expectEqual(c.behind, behind);
+    }
+    const ng = try lex.tokenize(a, "not (x<3 or case when x>3 then 0 else 1 end=1)", &dg);
+    try t.expect(obsHasNotGroup(ng[0 .. ng.len - 1]));
+    const ni = try lex.tokenize(a, "x not in (1,2)", &dg);
+    try t.expect(!obsHasNotGroup(ni[0 .. ni.len - 1]));
+}
+
+test "BUG-sqlobsoption: OBS=/FIRSTOBS= window each table read after the passed-down WHERE; unreproduced shapes are loud" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var lib = Library.init(a);
+    for ([_][]const u8{ "a", "b" }) |nm| {
+        const d = try a.create(Dataset);
+        d.* = Dataset.init(a, nm);
+        _ = try d.addColumn("x", .num);
+        _ = try d.addColumn("g", .num);
+        for ([_]f64{ 1, 2, 3, 4, 5 }) |x| try d.appendRow(&.{ numV(x), numV(@mod(x, 2)) });
+        try lib.put(nm, d);
+    }
+    defer io.resetOptions();
+    io.global_obs = 2;
+    var dg = diag.Diagnostics.init(a);
+    // SAS 9.4M9, x=1..5, OBS=2: plain 1 2; `where x>=3` 3 4; the CASE term
+    // stays behind (read 3 4, keep 4); a join reads 2 rows of each table.
+    try runSql(a, &lib, &dg, "proc sql; create table r1 as select x from a; " ++
+        "create table r2 as select x from a where x>=3; " ++
+        "create table r3 as select x from a where x>=3 and case when x>3 then 1 else 0 end=1; " ++
+        "create table r4 as select a.x from a, b where a.x=b.x; " ++
+        "create table r5 as select a.x from a, b where a.g=1 and b.x>=4; " ++
+        "update a set g=7; quit;");
+    try t.expect(!dg.hasErrors());
+    try t.expectEqual(@as(usize, 2), lib.find("r1").?.rowCount());
+    try t.expectEqual(@as(f64, 3), lib.find("r2").?.row(0)[0].num);
+    try t.expectEqual(@as(f64, 4), lib.find("r2").?.row(1)[0].num);
+    try t.expectEqual(@as(usize, 1), lib.find("r3").?.rowCount());
+    try t.expectEqual(@as(f64, 4), lib.find("r3").?.row(0)[0].num);
+    try t.expectEqual(@as(usize, 2), lib.find("r4").?.rowCount());
+    try t.expectEqual(@as(usize, 4), lib.find("r5").?.rowCount()); // a: 1 3, b: 4 5
+    for (lib.find("a").?.rows.items) |row| try t.expectEqual(@as(f64, 7), row[1].num); // UPDATE is not windowed
+    try t.expectEqual(@as(usize, 5), lib.find("a").?.rowCount());
+
+    io.global_obs = std.math.maxInt(usize);
+    io.global_firstobs = 4;
+    try runSql(a, &lib, &dg, "proc sql; create table f1 as select x from a; quit;");
+    try t.expectEqual(@as(usize, 2), lib.find("f1").?.rowCount());
+    try t.expectEqual(@as(f64, 4), lib.find("f1").?.row(0)[0].num);
+
+    // A filter on a join key: SAS copies it to the other table. Loud, no table.
+    g_test_last_unsup = "";
+    try runSql(a, &lib, &dg, "proc sql; create table bad as select a.x from a, b where a.x=b.x and a.x>=3; quit;");
+    try t.expect(std.mem.indexOf(u8, g_test_last_unsup, "OBS=/FIRSTOBS=") != null);
+    try t.expect(std.mem.indexOf(u8, g_test_last_unsup, "equality key") != null);
+    try t.expect(lib.find("bad") == null);
+    g_test_last_unsup = "";
+
+    // FIRSTOBS= past OBS= is the SAS ERROR, not an empty read.
+    io.global_obs = 2;
+    var de = diag.Diagnostics.init(a);
+    runSql(a, &lib, &de, "proc sql; create table e1 as select x from a; quit;") catch {};
+    try t.expect(std.mem.indexOf(u8, try de.render(), "FIRSTOBS option > OBS option - no data to read from file WORK.A.") != null);
+    try t.expect(lib.find("e1") == null);
 }
