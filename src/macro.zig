@@ -500,6 +500,23 @@ const State = struct {
     /// Null (the setup pass, unit tests) = expand the whole body at once, no flush.
     exec_ctx: ?*anyopaque = null,
     exec_fn: ?*const fn (*anyopaque, []const u8) Error!void = null,
+    /// BUG-sqlintomacrotiming (GH#129): PROC SQL runs each statement as it is
+    /// read, so a macro trigger that follows a complete `SELECT … INTO :mvar;`
+    /// in the same step must see the new value (`sqlIntoFlush`).
+    /// `program_out` is the buffer `expandExec` hands to the step compiler —
+    /// the split only ever rewrites THAT buffer, never a scratch one.
+    program_out: ?*std.ArrayList(u8) = null,
+    /// `program_out[0..sql_scanned]` holds no `into` that can still matter:
+    /// keeps the per-trigger check linear over a long step.
+    sql_scanned: usize = 0,
+    /// >0 while a caller holds an index into `program_out` across a nested
+    /// scan (the OPTIONS / FILENAME / LIBNAME read-time arms): no split there.
+    sql_nosplit: usize = 0,
+    /// The text now in `program_out` CONTINUES a PROC SQL step whose earlier
+    /// statements already ran; main.zig takes the flag with the next flush
+    /// (`Session.takeSqlContinuation`) so one source step keeps one &SYSERR
+    /// and one step-halt NOTE.
+    sql_cont: bool = false,
     /// A DATA or PROC keyword has been emitted and the `;` ending that first
     /// statement of the step is still to come: &SYSINFO resets there.
     step_head: bool = false,
@@ -858,6 +875,23 @@ pub const Session = struct {
         if (code > 0) try raiseSyscc(&self.st, code);
     }
 
+    /// BUG-sqlintomacrotiming: a later part of a PROC SQL step that was split
+    /// at a macro trigger just ran. The step's code is the worst of its parts,
+    /// so &SYSERR only rises here (SAS 9.4: an ERROR in an early statement
+    /// leaves &SYSERR at 1012 after QUIT).
+    pub fn stepContinued(self: *Session, code: u32) Error!void {
+        const cur = if (self.st.getVar("syserr")) |v| std.fmt.parseInt(u32, v, 10) catch 0 else 0;
+        if (code > cur) try self.stepEnded(code);
+    }
+
+    /// True once when the text being flushed starts with the continuation of
+    /// a split PROC SQL step (see `State.sql_cont`).
+    pub fn takeSqlContinuation(self: *Session) bool {
+        const was = self.st.sql_cont;
+        self.st.sql_cont = false;
+        return was;
+    }
+
     /// A statement outside any step failed or warned (an invalid open-code
     /// statement, an OPTIONS error): &SYSCC rises to `code`; &SYSERR keeps
     /// the last step's code, as in SAS.
@@ -924,9 +958,13 @@ pub const Session = struct {
         defer {
             self.st.exec_ctx = null;
             self.st.exec_fn = null;
+            self.st.program_out = null;
             g_live = null;
         }
         var out: std.ArrayList(u8) = .empty;
+        self.st.program_out = &out;
+        self.st.sql_scanned = 0;
+        self.st.sql_cont = false;
         self.st.plain_put = true; // a Session is a real run (GAP-macroputnote)
         self.st.syscc_mark = self.st.diags.count();
         try process(&self.st, src, &out);
@@ -1454,6 +1492,7 @@ fn process(st: *State, src: []const u8, out: *std.ArrayList(u8)) Error!void {
             // works: `&&`→`&` then rescan until stable (BUG-macroindirect).
             var j = i;
             while (j < src.len and (src[j] == '&' or isNameChar(src[j]) or src[j] == '.')) j += 1;
+            try sqlIntoFlush(st, out, &lit_floor); // BUG-sqlintomacrotiming
             const sq_mask = !in_dq and !st.dq_outer and !st.sq_inert;
             const val = try resolveAmpRun(st, src[i..j], sq_mask);
             if (!(quoteCheckApplies(st, in_dq) and try unbalancedResolution(st, val))) {
@@ -1490,6 +1529,7 @@ fn process(st: *State, src: []const u8, out: *std.ArrayList(u8)) Error!void {
             // opens a DATA/PROC step waits for its boundary as before.
             // ponytail: only a %PUT written here; one inside a called macro
             // still writes before the statements that precede the call.
+            try sqlIntoFlush(st, out, &lit_floor); // BUG-sqlintomacrotiming
             if (st.exec_fn != null and !in_dq and stmtKw(src, i + 1, "put") and
                 stmtBoundary(out.items) and openCodeOnly(out.items))
             {
@@ -1549,6 +1589,8 @@ fn process(st: *State, src: []const u8, out: *std.ArrayList(u8)) Error!void {
             const mark = out.items.len;
             try out.append(st.a, c);
             const se = if (e < src.len) e + 1 else e;
+            st.sql_nosplit += 1; // `mark` must stay valid (sqlIntoFlush)
+            defer st.sql_nosplit -= 1;
             try process(st, src[i + 1 .. se], out);
             if (out.items.len > mark) try applyFilenameStmt(st, out.items[mark..]);
             i = se;
@@ -1566,6 +1608,8 @@ fn process(st: *State, src: []const u8, out: *std.ArrayList(u8)) Error!void {
             const mark = out.items.len;
             try out.append(st.a, c);
             const se = if (e < src.len) e + 1 else e;
+            st.sql_nosplit += 1; // `mark` must stay valid (sqlIntoFlush)
+            defer st.sql_nosplit -= 1;
             try process(st, src[i + 1 .. se], out);
             if (out.items.len > mark) applyLibnameStmt(out.items[mark..]);
             i = se;
@@ -1619,6 +1663,8 @@ fn process(st: *State, src: []const u8, out: *std.ArrayList(u8)) Error!void {
             // still began with `options` would re-enter this very arm forever.
             try out.append(st.a, c);
             const se = if (e < src.len) e + 1 else e; // include the ';'
+            st.sql_nosplit += 1; // `mark` must stay valid (sqlIntoFlush)
+            defer st.sql_nosplit -= 1;
             try process(st, src[i + 1 .. se], out);
             // ponytail: an OPTIONS statement whose value expands to a whole
             // `…; run;` step would have flushed and cleared `out` (D-004), so
@@ -1913,6 +1959,211 @@ fn openCodeOnly(text: []const u8) bool {
         k += 1;
     }
     return any;
+}
+
+/// What `sqlIntoPlan` found in the program text accumulated so far.
+const SqlPlan = union(enum) {
+    /// Nothing to run early, and nothing already in the text can become so.
+    none,
+    /// An open PROC SQL statement holds an INTO: look again at the next trigger.
+    pending,
+    /// `text[0..cut]` ends with complete PROC SQL statements, one of them a
+    /// `SELECT … INTO :mvar`; `text[head_start..head_end]` is the step's
+    /// `proc sql …;` statement.
+    split: struct { head_start: usize, head_end: usize, cut: usize },
+    /// A PROC SQL step with an INTO was ended by the DATA/PROC statement that
+    /// starts at `text[cut]` (no QUIT): `text[0..cut]` is whole steps.
+    ended: usize,
+};
+
+/// BUG-sqlintomacrotiming (GH#129) — statement walk over the expanded program
+/// text not yet handed to the step compiler. Finds the step that is open at
+/// the end of `text`; when it is PROC SQL and holds a complete statement with
+/// an `INTO :target`, reports where to cut. `carry` receives the step's
+/// complete RESET statements (each with its `;`), which the continuation must
+/// repeat because RESET options last to the end of the step.
+/// A statement still open at the end of `text` (an unclosed quote or comment
+/// included) is never part of the cut.
+/// ponytail: only `/* … */` comments are skipped — a `;` inside a `* …;`
+/// statement comment or an `into :x` inside a `--` comment reads as code; the
+/// worst case is an early split at a real statement boundary, or none.
+fn sqlIntoPlan(a: std.mem.Allocator, text: []const u8, carry: *std.ArrayList(u8)) Error!SqlPlan {
+    carry.clearRetainingCapacity();
+    var in_sql = false;
+    var is_head = false; // inside the `proc sql …;` statement itself
+    var is_reset = false;
+    var head_start: usize = 0;
+    var head_end: usize = 0;
+    var cut: usize = 0;
+    var done_into = false; // a complete INTO statement lies before `cut`
+    var ended: ?usize = null; // start of the step that ended such a PROC SQL
+    var open_into = false; // the statement being read holds an INTO
+    var at_start = true;
+    var stmt_start: usize = 0;
+    var k: usize = 0;
+    while (k < text.len) {
+        const c = text[k];
+        if (c == ' ' or c == '\t' or c == '\n' or c == '\r') {
+            k += 1;
+            continue;
+        }
+        if (c == '/' and k + 1 < text.len and text[k + 1] == '*') {
+            k = (std.mem.indexOfPos(u8, text, k + 2, "*/") orelse break) + 2;
+            continue;
+        }
+        if (at_start) {
+            at_start = false;
+            stmt_start = k;
+            is_head = false;
+            is_reset = false;
+            const step_word = stmtKw(text, k, "proc") or stmtKw(text, k, "data");
+            if (step_word and !(skipWsc(text, k + 4) < text.len and text[skipWsc(text, k + 4)] == '=')) {
+                // A DATA or PROC statement opens a new step (an implicit
+                // boundary when the previous one had no RUN/QUIT).
+                if (in_sql and done_into) ended = k;
+                in_sql = (c == 'p' or c == 'P') and stmtKw(text, skipWsc(text, k + 4), "sql");
+                is_head = in_sql;
+                head_start = k;
+                done_into = false;
+                carry.clearRetainingCapacity();
+            } else if (stmtKw(text, k, "quit")) {
+                in_sql = false;
+                done_into = false;
+            } else if (stmtKw(text, k, "datalines") or stmtKw(text, k, "cards") or stmtKw(text, k, "lines") or
+                stmtKw(text, k, "datalines4") or stmtKw(text, k, "cards4"))
+            {
+                return .none; // in-stream data is not statements: do not guess
+            } else if (in_sql and stmtKw(text, k, "reset")) {
+                is_reset = true;
+            }
+        }
+        if (c == '\'' or c == '"') {
+            k = (quoteEnd(text, k) orelse break) + 1;
+            continue;
+        }
+        if (c == ';') {
+            at_start = true;
+            if (in_sql) {
+                if (is_head) head_end = k + 1;
+                if (open_into) done_into = true;
+                if (is_reset) {
+                    try carry.appendSlice(a, text[stmt_start .. k + 1]);
+                    try carry.append(a, ' ');
+                }
+                cut = k + 1;
+            }
+            open_into = false;
+            k += 1;
+            continue;
+        }
+        if (in_sql and !is_head and (c == 'i' or c == 'I') and stmtKw(text, k, "into") and
+            !isNameChar(text[k - 1]))
+        {
+            // `insert into t` names a table; only `into :mvar` sets macro
+            // variables. An INTO at the very end may still get its `:`.
+            const nx = skipWsc(text, k + 4);
+            if (nx >= text.len or text[nx] == ':') open_into = true;
+        }
+        k += 1;
+    }
+    if (in_sql and done_into and cut > head_end) return .{ .split = .{ .head_start = head_start, .head_end = head_end, .cut = cut } };
+    if (in_sql and open_into) return .pending;
+    return if (ended) |at| .{ .ended = at } else .none;
+}
+
+/// BUG-sqlintomacrotiming (GH#129) — called at every macro trigger (`&name`,
+/// `%name`) met in compiler-bound text, BEFORE the trigger resolves.
+///
+/// SAS runs each PROC SQL statement when its `;` is read, so the macro
+/// variables of a `SELECT … INTO :mvar` exist for the rest of the SAME step
+/// (SAS 9.4 run: `%let n=99; proc sql noprint; select count(*) into :n trimmed
+/// from a; %put &n; quit;` writes 2). opensas hands a step to the compiler
+/// whole (D-004 flushes at `run;`/`quit;`), which resolved such a trigger to
+/// the value from before the step — silently wrong.
+///
+/// The mechanism: when the open step is PROC SQL and complete statements with
+/// an INTO are waiting, run them now as `proc sql …; <statements> quit;`
+/// through the same `exec_fn` flush, then leave `proc sql …; <RESET
+/// statements> <the statement being read>` in the buffer, so the rest of the
+/// step runs as its continuation under the same options. A step with no
+/// trigger after an INTO is untouched. The same holds when the PROC SQL step
+/// has no QUIT and the trigger sits in the step that ends it (`.ended`): the
+/// whole steps before it run first.
+/// ponytail: only INTO statements force the early run; `&sqlobs`/`&sqlrc`
+/// after a statement WITHOUT an INTO still read the value from before the
+/// step (widen `done_into` to any complete statement to lift that).
+fn sqlIntoFlush(st: *State, out: *std.ArrayList(u8), lit_floor: *usize) Error!void {
+    if (st.exec_fn == null or !st.compiler_bound or st.sql_nosplit > 0 or st.program_out != out) return;
+    const text = out.items;
+    if (text.len < st.sql_scanned) st.sql_scanned = 0; // flushed since the last look
+    if (std.ascii.indexOfIgnoreCasePos(text, st.sql_scanned -| 3, "into") == null) {
+        st.sql_scanned = text.len;
+        return;
+    }
+    var carry: std.ArrayList(u8) = .empty;
+    switch (try sqlIntoPlan(st.a, text, &carry)) {
+        .none => st.sql_scanned = text.len,
+        .pending => {},
+        .ended => |at| {
+            try traceGenerated(st, out);
+            try foldSyscc(st);
+            const keep = try st.a.dupe(u8, text[at..]);
+            try st.exec_fn.?(st.exec_ctx.?, try unmaskProgram(st.a, try st.a.dupe(u8, text[0..at])));
+            st.syscc_mark = st.diags.count();
+            out.clearRetainingCapacity();
+            try out.appendSlice(st.a, keep);
+            st.mprint_cursor = out.items.len;
+            st.sql_scanned = 0;
+            lit_floor.* = if (lit_floor.* >= at) lit_floor.* - at else 0;
+        },
+        .split => |p| {
+            try traceGenerated(st, out);
+            try foldSyscc(st);
+            const piece = try std.mem.concat(st.a, u8, &.{ text[0..p.cut], " quit;" });
+            const keep = try std.mem.concat(st.a, u8, &.{ text[p.head_start..p.head_end], " ", carry.items, text[p.cut..] });
+            const tail_at = keep.len - (text.len - p.cut);
+            try st.exec_fn.?(st.exec_ctx.?, try unmaskProgram(st.a, piece));
+            st.syscc_mark = st.diags.count();
+            out.clearRetainingCapacity();
+            try out.appendSlice(st.a, keep);
+            st.mprint_cursor = out.items.len; // all of it was traced above
+            st.sql_scanned = 0; // the kept statement may hold the next INTO
+            st.sql_cont = true;
+            lit_floor.* = if (lit_floor.* >= p.cut) lit_floor.* - p.cut + tail_at else tail_at;
+        },
+    }
+}
+
+test "sqlIntoPlan: cut after complete PROC SQL INTO statements only (BUG-sqlintomacrotiming)" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var carry: std.ArrayList(u8) = .empty;
+    // The reported shape: one complete INTO statement, nothing after it.
+    const t1 = "data a; x=1; run; proc sql noprint; select count(*) into :n trimmed from a; ";
+    const p1 = try sqlIntoPlan(a, t1, &carry);
+    try std.testing.expectEqualStrings("proc sql noprint;", t1[p1.split.head_start..p1.split.head_end]);
+    try std.testing.expectEqualStrings(" ", t1[p1.split.cut..]);
+    try std.testing.expectEqualStrings("", carry.items);
+    // The statement being read stays behind; RESET statements are carried.
+    const t2 = "proc sql; reset noprint; select x into :a-:b from t; select y from t where y < ";
+    const p2 = try sqlIntoPlan(a, t2, &carry);
+    try std.testing.expectEqualStrings(" select y from t where y < ", t2[p2.split.cut..]);
+    try std.testing.expectEqualStrings("reset noprint; ", carry.items);
+    // An INTO that is still open waits; `insert into` and a quoted or
+    // commented `into :x;` never count; neither does another step.
+    try std.testing.expect(try sqlIntoPlan(a, "proc sql; select x into :n from t where y=", &carry) == .pending);
+    try std.testing.expect(try sqlIntoPlan(a, "proc sql; select x into ", &carry) == .pending);
+    try std.testing.expect(try sqlIntoPlan(a, "proc sql; insert into t values(1); ", &carry) == .none);
+    try std.testing.expect(try sqlIntoPlan(a, "proc sql; select 'into :n;' from t; /* into :n; */ ", &carry) == .none);
+    try std.testing.expect(try sqlIntoPlan(a, "proc sql; select x into :n from t; quit; data b; set a; ", &carry) == .none);
+    // No QUIT: the next step's first statement ends the PROC SQL step.
+    const t3 = "proc sql; select x into :n from t; proc print data=t(obs=";
+    try std.testing.expectEqualStrings("proc print data=t(obs=", t3[(try sqlIntoPlan(a, t3, &carry)).ended..]);
+    try std.testing.expect(try sqlIntoPlan(a, "proc sql; select x from t; proc print; ", &carry) == .none);
+    try std.testing.expect(try sqlIntoPlan(a, "data a; into :n; x=1; ", &carry) == .none);
+    try std.testing.expect(try sqlIntoPlan(a, "proc sql; select x into :n from t where c='open; ", &carry) == .pending);
+    try std.testing.expect(try sqlIntoPlan(a, "data a; input x; datalines; proc sql; select x into :n from t; ", &carry) == .none);
 }
 
 /// `src[i..]` begins with keyword `word` (case-insensitive) not followed by a

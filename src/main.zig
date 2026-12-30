@@ -403,6 +403,7 @@ fn pendingYearcutoff(toks: []const Token) ?i64 {
 /// back into the macro session.
 fn runExpanded(ctx: *StepCtx, text: []const u8) sas.diag.Error!void {
     const a = ctx.a;
+    var sql_cont = ctx.session.takeSqlContinuation(); // BUG-sqlintomacrotiming
     var toks = sas.lexer.tokenize(a, text, ctx.diags) catch |e| {
         // The step never ran, but it failed: &SYSERR/&SYSCC take its code.
         if (e != error.OutOfMemory) try ctx.session.stepEnded(textStepCode(text));
@@ -479,6 +480,12 @@ fn runExpanded(ctx: *StepCtx, text: []const u8) sas.diag.Error!void {
     }
     const segs = try segments(a, toks, ctx.diags);
     for (segs) |seg| {
+        // BUG-sqlintomacrotiming (GH#129): macro.zig ran the earlier statements
+        // of this PROC SQL step ahead of a macro trigger (sqlIntoFlush); this
+        // segment is the SAME source step continuing. One step, so one
+        // step-halt NOTE and one &SYSERR (the worst of its parts).
+        const sql_part = !seg.global and !seg.bad and !seg.endsas and sql_cont;
+        if (sql_part) sql_cont = false;
         if (seg.global) {
             // NOTE-globalstmtunresolved: a top-level global statement never
             // passes bindStepVars (that is the step path), so discharge the
@@ -546,7 +553,7 @@ fn runExpanded(ctx: *StepCtx, text: []const u8) sas.diag.Error!void {
             // of the run (D-024) — the gate then never fires and the steps below
             // run. Global statements still apply while steps are being skipped
             // (branch above), so a mid-program toggle takes effect immediately.
-            try ctx.diags.note(0, step_halt_note, .{});
+            if (!sql_part) try ctx.diags.note(0, step_halt_note, .{});
         } else {
             // GH#3 ISS-steperrhalt: under NOSYNTAXCHECK the run continues past an
             // earlier step's error, so spend the stale step-errors FIRST —
@@ -566,7 +573,10 @@ fn runExpanded(ctx: *StepCtx, text: []const u8) sas.diag.Error!void {
             // step's own macro text was reset by macro.zig's process().
             try ctx.lib.setMacroVar("sysinfo", "0");
             const step_mark = ctx.diags.count();
-            defer ctx.session.stepEnded(stepCode(ctx.diags, step_mark, toks[seg.start..seg.end])) catch {};
+            defer {
+                const code = stepCode(ctx.diags, step_mark, toks[seg.start..seg.end]);
+                (if (sql_part) ctx.session.stepContinued(code) else ctx.session.stepEnded(code)) catch {};
+            }
             const bound_toks = try sas.macro.bindStepVars(a, toks[seg.start..seg.end], &ctx.lib.macro_vars, ctx.diags);
             const step_toks = try sas.parser.mergeWhereAugments(a, bound_toks, ctx.diags) orelse {
                 try ctx.diags.note(0, step_halt_note, .{});

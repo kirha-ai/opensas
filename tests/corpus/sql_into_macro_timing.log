@@ -1,0 +1,28 @@
+T1 inside: 2
+T1 after: 2
+T2 inside: 2 sqlobs=1
+T2 after: 2
+T3 lst=alpha|beta|gamma
+T3 r1=gamma r2=beta r3=alpha sqlobs=3
+T3 after: lst=alpha|beta|gamma r1=gamma r3=alpha
+T4 first: c1=2 c2=y
+T4 second: c1=2 c2=3 s=60
+T4 third: s=30
+T5 a: created with n=2
+T5 e: skipped n=0
+T5 exist: a=1 e=0
+T6 loop: n=2 lim=20
+T6 loop: n=1 lim=10
+T6 loop: n=0 lim=.
+T6 after: n=0 lim=.
+T7 q=3
+T9 z9=2
+T10 inside: 2
+T10 after: 2
+T11 inside: 2
+MPRINT(T12):   proc sql noprint;
+MPRINT(T12):   select count(*) into :n trimmed from b;
+MPRINT(T12):   create table t12 as select * from b where v > 3;
+MPRINT(T12):   quit;
+T12 n=3 sqlobs=3
+T13 after: 30

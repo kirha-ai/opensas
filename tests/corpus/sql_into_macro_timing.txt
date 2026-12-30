@@ -1,0 +1,38 @@
+T2
+cnt
+---
+  2
+T2
+x
+-
+1
+T7
+nm
+-----
+beta
+gamma
+T8
+nm
+----
+beta
+T8
+nm    tag   tag2
+----------------
+beta  beta  BETA
+T9
+cnt
+---
+  2
+T9
+x
+-
+1
+2
+T11
+y
+
+3
+T13
+ y
+
+31
