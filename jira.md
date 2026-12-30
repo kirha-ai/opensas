@@ -20,7 +20,6 @@ what it changes.
 
 ## GitHub issues (ready, batch-11)
 
-- [DOING @dev4] BUG-glmmodunknownvar (GH#135, P2 crash; same on the merge-base) — `proc glmmod` panics on an unknown variable. Repro: `data t; do i=1 to 10; x=i; y1=i*2+mod(i,3); output; end; run; proc glmmod data=t outdesign=d2 noprint; class nosuch; model y1 = x; run;` EXPECTED `ERROR: Variable NOSUCH not found.` (rc 1, no crash) vs ACTUAL `panic: attempt to use null value` at src/stat/glmmod.zig:298, rc 134. An unknown variable in the MODEL statement panics the same way (around line 316). While there, grep the other src/stat PROCs for the same unchecked `indexOf(...).?` pattern on user-named variables and list (do not fix beyond glmmod) the ones that panic in General backlog. (likely: src/stat/glmmod.zig)
 
 
 ## General backlog (found during batch-11)
