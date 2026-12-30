@@ -1,0 +1,3 @@
+ERROR(expanded L4): system option bogusopt is not recognized
+NOTE: The SAS System stopped processing this step because of errors.
+E1 syserr=1012 syscc=1012

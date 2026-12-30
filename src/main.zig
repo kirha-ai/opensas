@@ -598,6 +598,11 @@ fn runExpanded(ctx: *StepCtx, text: []const u8) sas.diag.Error!void {
             }
             // PROC COPY runs here, not in runProc: it needs the CURRENT libref
             // bindings and Io to write through them eagerly (GAP-proccopy).
+            // GAP-sqlglobalstmt: PROC SQL hands its OPTIONS/FILENAME/LIBNAME
+            // statements back here, each when the step reaches it.
+            const saved_sql_global = sas.sql.global_stmt;
+            sas.sql.global_stmt = .{ .ctx = ctx, .run = &sqlGlobalStmt };
+            defer sas.sql.global_stmt = saved_sql_global;
             if (step_toks.len > 1 and eqi(step_toks[0].text, "proc") and eqi(step_toks[1].text, "copy")) {
                 try runProcCopy(ctx, step_toks);
             } else try runStep(a, ctx.out, ctx.lib, ctx.diags, step_toks, ctx.globals, ctx.io, ctx.librefs.items, &ctx.reg_session, &ctx.glm_session);
@@ -631,6 +636,27 @@ fn runExpanded(ctx: *StepCtx, text: []const u8) sas.diag.Error!void {
     ctx.line_off = saved_off;
     var mit = ctx.lib.macro_vars.iterator();
     while (mit.next()) |e| try ctx.session.seedVar(e.key_ptr.*, e.value_ptr.*);
+}
+
+/// GAP-sqlglobalstmt — an OPTIONS / FILENAME / LIBNAME statement met inside a
+/// PROC SQL step (`sql.global_stmt`). SAS 9.4 runs it where it stands, so it
+/// takes the SAME path as the open-code global segment in `runExpanded`: a
+/// LIBNAME re-binds its libref, then `handleGlobal` applies or rejects the
+/// statement. PROC SQL is not in the hoist scan (`segments`), so this is the
+/// one place the statement is handled (D-014: nothing is skipped unhandled).
+/// A LIBNAME also loads the members the REST of the step reads through it;
+/// the step's own load ran before the libref existed.
+fn sqlGlobalStmt(ctx_ptr: *anyopaque, stmt: []const Token, rest: []const Token) sas.diag.Error!void {
+    const ctx: *StepCtx = @ptrCast(@alignCast(ctx_ptr));
+    if (eqi(stmt[0].text, "libname")) {
+        // null diags: the whole-program pre-pass validated the options (GAP-libnameopt).
+        const nl = try parseLibnames(ctx.a, null, stmt);
+        for (nl.items) |lr| try rebindLibref(ctx, lr);
+        if (ctx.io) |iov| try loadLibInputs(ctx.a, iov, ctx.lib, ctx.librefs.items, rest, ctx.loaded_ro, ctx.damaged, ctx.diags, .step);
+    }
+    const gmark = ctx.diags.count();
+    try handleGlobal(ctx.a, ctx.globals, ctx.diags, ctx.session, stmt);
+    try ctx.session.raiseCondition(diagCode(ctx.diags, gmark, 1012));
 }
 
 /// The first `%word` in a step's own statements: a macro call that did not

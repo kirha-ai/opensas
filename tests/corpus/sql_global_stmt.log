@@ -1,0 +1,9 @@
+T1 inside: .zig-cache/sqlglobal_dir.txt
+T1 after: .zig-cache/sqlglobal_dir.txt
+T2 inside: .zig-cache/sqlglobal_plain.txt
+T2 after: .zig-cache/sqlglobal_plain.txt
+T5 assigned: libref=0
+T5 cleared: libref=70006
+NOTE: Missing values were generated as a result of performing an operation on missing values.
+T6 after: libref=70006 syserr=0
+T7 path=.zig-cache/sqlglobal_seven.txt

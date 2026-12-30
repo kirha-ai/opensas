@@ -1586,6 +1586,9 @@ fn process(st: *State, src: []const u8, out: *std.ArrayList(u8)) Error!void {
                 if (src[e] == ';') break;
                 if (src[e] == '\'' or src[e] == '"') e = skipQuoted(src, e) -| 1;
             }
+            // GAP-sqlglobalstmt: inside a PROC SQL step the INTO statements
+            // before this one run first, so a `&mvar` in it reads their value.
+            try sqlIntoFlush(st, out, &lit_floor);
             const mark = out.items.len;
             try out.append(st.a, c);
             const se = if (e < src.len) e + 1 else e;
@@ -1605,6 +1608,9 @@ fn process(st: *State, src: []const u8, out: *std.ArrayList(u8)) Error!void {
                 if (src[e] == ';') break;
                 if (src[e] == '\'' or src[e] == '"') e = skipQuoted(src, e) -| 1;
             }
+            // GAP-sqlglobalstmt: inside a PROC SQL step the INTO statements
+            // before this one run first, so a `&mvar` in it reads their value.
+            try sqlIntoFlush(st, out, &lit_floor);
             const mark = out.items.len;
             try out.append(st.a, c);
             const se = if (e < src.len) e + 1 else e;
@@ -1628,6 +1634,9 @@ fn process(st: *State, src: []const u8, out: *std.ArrayList(u8)) Error!void {
                     e = skipQuoted(src, e) -| 1;
                 }
             }
+            // GAP-sqlglobalstmt: inside a PROC SQL step the INTO statements
+            // before this one run first, so a `&mvar` in it reads their value.
+            try sqlIntoFlush(st, out, &lit_floor);
             try applyOptionsStmt(st, src[i..e], .all);
             // Do NOT consume the statement: it used to be copied to `out`
             // verbatim, which bypassed the ordinary scan — so an `&ref` in an

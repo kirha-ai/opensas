@@ -33,7 +33,11 @@ header or function comment), with its guard and its check.
   re-opens `proc sql` with the same header and the step's RESET statements, and
   counts as the SAME step for the step-halt NOTE and &SYSERR (`runExpanded`
   `sql_part`). Not active under the CALL EXECUTE suppression above. Check:
-  `tests/corpus/sql_into_macro_timing.sas`.
+  `tests/corpus/sql_into_macro_timing.sas`. An OPTIONS, FILENAME or LIBNAME
+  statement in the step is such a flush point too, taken BEFORE the statement
+  is read: its read-time arm in `macro.process` scans the statement under
+  `sql_nosplit`, so a trigger inside it cannot flush (GAP-sqlglobalstmt).
+  Check: `tests/corpus/sql_global_stmt.sas` T1, T4, T6.
 - D-005 Preserve directory LIBNAME sources. [files: src/main.zig, src/io.zig]
   Do not write native/CSV output beside an existing `member.xpt`.
   `writeLibOutputs` skips datasets still represented by the same object
@@ -111,6 +115,12 @@ header or function comment), with its guard and its check.
   handling path (and any required diagnostic) is updated in the same change;
   never keep a private keyword list. Goal: legal globals must neither hard-error
   nor silently lose their effects. Check: parser.zig D-014 layering test.
+  PROC SQL is outside both predicates: `main.segments` does not hoist from it
+  and `sql.run` skips nothing. It applies TITLE/FOOTNOTE itself and hands
+  OPTIONS/FILENAME/LIBNAME to the driver (`sql.global_stmt` →
+  `main.sqlGlobalStmt`, the open-code global path) when the step reaches the
+  statement, so recognizing and executing are one arm (GAP-sqlglobalstmt).
+  ODS inside PROC SQL stays the loud unsupported statement.
 
 - D-022 **X AND `ODS <destination>` ARE INERT BY DESIGN — AND THE TWO THAT ARE
   OBSERVABLE FROM OUTSIDE THE SESSION CARRY A NOTE, SO D-002 HAS AN EXPLICIT

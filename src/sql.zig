@@ -932,6 +932,40 @@ fn applyOutobs(res: Result) Result {
     return r;
 }
 
+/// The driver's handler for a global statement met inside a PROC SQL step
+/// (GAP-sqlglobalstmt). `stmt` is the statement through its `;` as the lexer
+/// produced it; `rest` is what follows in the step (two-level names folded),
+/// so a LIBNAME can load the members the later statements read.
+pub const GlobalStmt = struct {
+    ctx: *anyopaque,
+    run: *const fn (ctx: *anyopaque, stmt: []const Token, rest: []const Token) diag.Error!void,
+};
+/// Bound by main.zig around each PROC SQL step; null in an embedded run.
+pub var global_stmt: ?GlobalStmt = null;
+
+/// The global statements PROC SQL hands to the driver. TITLE/FOOTNOTE are
+/// applied here (`Titles.set`); no SQL statement starts with these names.
+fn isDriverGlobal(stmt: []const Token) bool {
+    if (stmt.len == 0 or stmt[0].tag != .name) return false;
+    inline for (.{ "options", "filename", "libname" }) |kw|
+        if (tkKw(stmt[0], kw)) return true;
+    return false;
+}
+
+/// The statement starting at keyword token `kw`, as it stood BEFORE
+/// coalesceDots (which would fold `fmtsearch=(work.fmts)` into one name),
+/// through its `;`. Token texts are slices of the step text, so the keyword
+/// is found by address.
+fn rawStmt(toks_in: []const Token, kw: Token) ?[]const Token {
+    for (toks_in, 0..) |tok, k| {
+        if (tok.text.ptr != kw.text.ptr or tok.tag != kw.tag) continue;
+        var e = k;
+        while (e < toks_in.len and toks_in[e].tag != .semicolon and toks_in[e].tag != .eof) e += 1;
+        return toks_in[k..if (e < toks_in.len and toks_in[e].tag == .semicolon) e + 1 else e];
+    }
+    return null;
+}
+
 /// Run a whole `proc sql; … quit;` step (`toks` starts at the `proc` token).
 pub fn run(arena: std.mem.Allocator, out: *std.ArrayList(u8), lib: *Library, diags: *diag.Diagnostics, titles: *Titles, toks_in: []const Token) diag.Error!void {
     g_opts = .{}; // options are per-step; a RESET statement mutates them within the step
@@ -956,6 +990,19 @@ pub fn run(arena: std.mem.Allocator, out: *std.ArrayList(u8), lib: *Library, dia
             i = if (end < toks.len) end + 1 else end;
             continue;
         }
+        // GAP-sqlglobalstmt: OPTIONS / FILENAME / LIBNAME are global statements
+        // and SAS 9.4 runs them where they stand inside a PROC SQL step, in
+        // statement order (`options obs=1;` limits the NEXT statement, a
+        // `libname t "…";` serves the `create table t.x` after it). The driver
+        // owns all three, so the statement goes to its handler; like TITLE it
+        // leaves &SQLOBS/&SQLRC alone. With no driver bound (an embedded run)
+        // it stays the loud unsupported statement below.
+        if (isDriverGlobal(stmt)) if (global_stmt) |h| {
+            const next = if (end < toks.len) end + 1 else end;
+            try h.run(h.ctx, rawStmt(toks_in, stmt[0]) orelse toks[i..next], toks[next..]);
+            i = next;
+            continue;
+        };
         const nobs = try runStmt(arena, out, lib, diags, titles, stmt);
         // Automatic macro vars SAS sets after every SQL statement (BUG-sqlobs).
         try lib.setMacroVar("sqlobs", try std.fmt.allocPrint(arena, "{d}", .{nobs}));
