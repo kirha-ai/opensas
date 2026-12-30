@@ -54,6 +54,14 @@ fn member(cx: proc.ProcCtx, t: []const lex.Token, i: *usize) diag.Error![]const 
     }
     return name;
 }
+/// A name out of a variable list (CLASS, MODEL dependents, FREQ, WEIGHT) that
+/// is not in the input data set. lists.next returns a plain name unchecked, so
+/// every caller resolves through here (BUG-glmmodunknownvar: an unwrap
+/// panicked). SAS 9.4 words it with the name in upper case; an unknown name in
+/// an EFFECT keeps the case as typed (see `variable`).
+fn listed(cx: proc.ProcCtx, ds: *const Dataset, name: []const u8, line: usize) diag.Error!usize {
+    return ds.indexOf(name) orelse cx.diags.fail(error.ParseError, line, "Variable {s} not found.", .{try std.ascii.allocUpperString(cx.arena, name)});
+}
 fn variable(cx: proc.ProcCtx, ds: *const Dataset, t: []const lex.Token, i: *usize) diag.Error!usize {
     if (!at(t, i.*, .name)) return invalid(cx, t, i.*);
     const ci = ds.indexOf(t[i.*].text) orelse return cx.diags.fail(error.ParseError, t[i.*].line, "Variable {s} not found.", .{t[i.*].text});
@@ -295,7 +303,7 @@ pub fn parse(cx: proc.ProcCtx, t: []const lex.Token) diag.Error!Spec {
             var names: std.ArrayList([]const u8) = .empty;
             try lists.append(cx.arena, result.input.ds, t[i + 1 .. stop], &names, cx.diags);
             for (names.items) |nm| {
-                const ci = result.input.ds.indexOf(nm).?;
+                const ci = try listed(cx, result.input.ds, nm, t[i].line);
                 if (std.mem.indexOfScalar(usize, classes.items, ci) == null) try classes.append(cx.arena, ci);
             }
         } else if (kw(t, i, "model")) {
@@ -313,7 +321,7 @@ pub fn parse(cx: proc.ProcCtx, t: []const lex.Token) diag.Error!Spec {
             try lists.append(cx.arena, result.input.ds, t[i + 1 .. eqpos], &names, cx.diags);
             const deps = try cx.arena.alloc(usize, names.items.len);
             for (names.items, deps) |nm, *dep| {
-                dep.* = result.input.ds.indexOf(nm).?;
+                dep.* = try listed(cx, result.input.ds, nm, t[i].line);
                 if (result.input.ds.columns.items[dep.*].type != .num) return cx.diags.fail(error.ParseError, t[i].line, "Variable {s} in list does not match type prescribed for this list.", .{result.input.ds.columns.items[dep.*].name});
             }
             result.responses = deps;
@@ -363,8 +371,8 @@ pub fn parse(cx: proc.ProcCtx, t: []const lex.Token) diag.Error!Spec {
         } else if (kw(t, i, "freq") or kw(t, i, "weight")) {
             // p.4239: one numeric variable, transferred to the outputs unchanged.
             if (end != i + 2) return invalid(cx, t, if (end == i + 1) end else i + 2);
-            var j = i + 1;
-            const ci = try variable(cx, result.input.ds, t[0..end], &j);
+            if (!at(t, i + 1, .name)) return invalid(cx, t, i + 1);
+            const ci = try listed(cx, result.input.ds, t[i + 1].text, t[i + 1].line);
             if (result.input.ds.columns.items[ci].type != .num) return cx.diags.fail(error.ParseError, t[i].line, "PROC GLMMOD: {s} variable {s} must be numeric", .{ t[i].text, t[i + 1].text });
             const slot = if (kw(t, i, "freq")) &result.freq else &result.weight;
             if (slot.* != null) return cx.diags.fail(error.ParseError, t[i].line, "Only one {s} variable may be given.", .{if (kw(t, i, "freq")) @as([]const u8, "FREQUENCY") else "WEIGHT"});
