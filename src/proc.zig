@@ -8240,11 +8240,23 @@ pub fn runContents(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) di
             }
         }
         // SAS 9.4M9 (STAT-CONTENTS-001 dev3 probes): DATA=_ALL_ lists the
-        // Position tables in member-name order, not creation order.
+        // Position tables in uppercase ASCII member-name order (A-Z before '_'),
+        // not creation order.
         const sorted = try arena.dupe(*Dataset, members.items);
         std.mem.sort(*Dataset, sorted, {}, struct {
+            fn memberName(full: []const u8) []const u8 {
+                return if (std.mem.lastIndexOfScalar(u8, full, '.')) |dot| full[dot + 1 ..] else full;
+            }
             fn lt(_: void, x: *Dataset, y: *Dataset) bool {
-                return std.ascii.orderIgnoreCase(x.name, y.name) == .lt;
+                const mx = memberName(x.name);
+                const my = memberName(y.name);
+                const len = @min(mx.len, my.len);
+                for (mx[0..len], my[0..len]) |ca, cb| {
+                    const ua = std.ascii.toUpper(ca);
+                    const ub = std.ascii.toUpper(cb);
+                    if (ua != ub) return ua < ub;
+                }
+                return mx.len < my.len;
             }
         }.lt);
         if (try contentsRouted(cx, out, sorted, varnum, short, false, position_opt)) return;
@@ -9174,6 +9186,17 @@ fn appendRun(cx: ProcCtx, proc: []const u8, bn: []const u8, raw: *Dataset, args:
     }
     if (cx.lib.encryptedMember(bn) != null or (cx.lib.find(bn) == null and dsfns.encryptedOnDisk(bn)))
         return failGap(diags, ln, "{s}: appending to encrypted member {s} is not supported", .{ proc, bn });
+    // Never treat an unloadable on-disk member (truncated, damaged, or an
+    // unsupported format) as a new BASE= under OPTIONS NOSYNTAXCHECK: creating
+    // a fresh table would overwrite the user's file on exit. Skip single-file
+    // XPORT librefs, where XPORT's own writer validates single-member identity.
+    const is_xpt_file_libref = blk: {
+        const dot = std.mem.indexOfScalar(u8, bn, '.') orelse break :blk false;
+        const dir = dsfns.librefDir(bn[0..dot]) orelse break :blk false;
+        break :blk io.endsWithIgnoreCase(dir, ".xpt");
+    };
+    if (cx.lib.find(bn) == null and !is_xpt_file_libref and dsfns.onDisk(bn))
+        return diags.fail(error.ExecError, ln, "{s}: cannot append to {s}: member exists on disk but could not be loaded", .{ proc, bn });
     // SAS 9.4 run: a member appended to ITSELF doubles, but not under a WHERE
     // on the DATA= side (where= option or WHERE statement) — that ERRORs and
     // adds nothing. A where= on BASE= alone is fine (BUG-appendselfcrash).
@@ -9521,6 +9544,10 @@ pub fn runDatasets(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) di
             cur = null; // RUN commits a batch; MODIFY context ends
         } else if (tkKw(kw, "modify")) {
             const qn = if (stmt.len >= 2 and stmt[1].tag == .name) try dsQualify(arena, libname, stmt[1].text) else null;
+            if (qn) |q| {
+                if (lib.readonlyOut(q)) return lib.failReadonly(q);
+                if (lib.invalidOut(q)) return lib.failInvalid(q);
+            }
             cur = if (qn) |q| lib.find(q) else null;
             if (cur == null) {
                 if (qn) |q| if (dsfns.encryptedOnDisk(q))
@@ -9608,7 +9635,14 @@ pub fn runDatasets(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) di
                         if (!(nowarn and !dsfns.onDisk(oldq)))
                             unsupported("PROC DATASETS: CHANGE member not found");
                     } else {
-                        _ = unlinkDisk(arena, oldq, false);
+                        // Defer the on-disk unlink of `oldq` until writeLibOutputs
+                        // persists `newq`, so an early error before write-back
+                        // cannot destroy `oldq`. Suppress `oldq` in dsfns so
+                        // EXIST()/onDisk() and swap-back see the rename immediately.
+                        lib.deferUnlink(oldq);
+                        lib.cancelPendingUnlink(newq);
+                        dsfns.suppressDisk(oldq);
+                        dsfns.unsuppressDisk(newq);
                         dsfns.evictDiskCache(oldq);
                         dsfns.evictDiskCache(newq);
                     }

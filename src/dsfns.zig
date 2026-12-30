@@ -37,6 +37,7 @@ pub fn resetPerRun() void {
     g_arena = null;
     opens = .empty;
     disk_loaded = .empty;
+    suppressed = .empty;
     bound = null;
     librefs = &.{};
     assigned = .empty;
@@ -136,6 +137,44 @@ fn memberPath(dir: []const u8, member: []const u8) ?[]const u8 {
 /// lower-cased (SAS names are case-insensitive; disk files usually aren't).
 /// Arena-owned path, or null. EXIST uses it as a pure probe; OPEN loads
 /// through it (GAP-opendisk).
+const SuppressedDisk = struct { dir: []const u8, member: []const u8 };
+var suppressed: std.ArrayList(SuppressedDisk) = .empty;
+
+/// Hide an on-disk member whose unlink is deferred until end-of-run write-back
+/// (e.g. PROC DATASETS CHANGE old=new) so EXIST/onDisk treat it as gone without
+/// destroying the file before the renamed target is written.
+pub fn suppressDisk(name: []const u8) void {
+    const nm = std.mem.trim(u8, name, " ");
+    const dot = std.mem.lastIndexOfScalar(u8, nm, '.') orelse return;
+    const dir = librefDir(nm[0..dot]) orelse return;
+    const member = nm[dot + 1 ..];
+    for (suppressed.items) |s| if (std.mem.eql(u8, s.dir, dir) and eqi(s.member, member)) return;
+    const a = arena();
+    suppressed.append(a, .{
+        .dir = a.dupe(u8, dir) catch return,
+        .member = a.dupe(u8, member) catch return,
+    }) catch {};
+}
+
+/// Unhide a previously suppressed on-disk member (e.g. swapped back or recreated).
+pub fn unsuppressDisk(name: []const u8) void {
+    const nm = std.mem.trim(u8, name, " ");
+    const dot = std.mem.lastIndexOfScalar(u8, nm, '.') orelse return;
+    const dir = librefDir(nm[0..dot]) orelse return;
+    const member = nm[dot + 1 ..];
+    var i: usize = 0;
+    while (i < suppressed.items.len) {
+        if (std.mem.eql(u8, suppressed.items[i].dir, dir) and eqi(suppressed.items[i].member, member)) {
+            _ = suppressed.swapRemove(i);
+        } else i += 1;
+    }
+}
+
+fn isSuppressed(dir: []const u8, member: []const u8) bool {
+    for (suppressed.items) |s| if (std.mem.eql(u8, s.dir, dir) and eqi(s.member, member)) return true;
+    return false;
+}
+
 fn diskPath(name: []const u8) ?[]const u8 {
     const nm = std.mem.trim(u8, name, " ");
     const dot = std.mem.lastIndexOfScalar(u8, nm, '.') orelse return null;
@@ -147,6 +186,7 @@ fn diskPath(name: []const u8) ?[]const u8 {
     if (sio.endsWithIgnoreCase(lr.dir, ".sas7bdat") or sio.endsWithIgnoreCase(lr.dir, ".xpt"))
         return if (sio.fileExistsRaw(lr.dir)) lr.dir else null;
     const member = nm[dot + 1 ..];
+    if (isSuppressed(lr.dir, member)) return null;
     if (memberPath(lr.dir, member)) |p| return p;
     var mbuf: [32]u8 = undefined; // SAS member names are <= 32 chars
     if (member.len > mbuf.len) return null;
@@ -341,10 +381,14 @@ pub fn attrn(dsid: f64, attr: []const u8) f64 {
     return miss;
 }
 
-/// ATTRC(dsid, attr): a character attribute — currently MEMNAME (the table name).
+/// ATTRC(dsid, attr): a character attribute — MEMNAME (member name without
+/// libref), TYPE, LABEL.
 pub fn attrc(dsid: f64, attr: []const u8) []const u8 {
     const o = entry(dsid) orelse return "";
-    if (eqi(attr, "MEMNAME")) return o.ds.name;
+    if (eqi(attr, "MEMNAME")) {
+        if (std.mem.lastIndexOfScalar(u8, o.ds.name, '.')) |dot| return o.ds.name[dot + 1 ..];
+        return o.ds.name;
+    }
     // STAT-DATASET-001: the data set TYPE= attribute, blank for an ordinary set (SAS).
     if (eqi(attr, "TYPE")) return o.ds.ds_type orelse "";
     // STAT-DATASET-003: the data set label (S154 Figure A.2), blank when unset.

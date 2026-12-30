@@ -134,6 +134,18 @@ pub const Capture = struct {
         return null;
     }
     pub fn finish(self: *Capture, lib: *Library, d: *diag.Diagnostics) diag.Error!void {
+        // Always release/clear pending requests even when one target fails
+        // `lib.put` (e.g. a read-only libref under NOSYNTAXCHECK), so later
+        // PROCs do not see stale requests or emit false "not created" warnings.
+        defer {
+            for (self.requests.items) |*r| {
+                if (r.result) |ds| {
+                    ds.deinit();
+                    r.result = null;
+                }
+            }
+            self.requests.clearRetainingCapacity();
+        }
         // SAS closes ODS outputs in reverse request order (SYSLAST is first).
         var i = self.requests.items.len;
         while (i > 0) {
@@ -144,7 +156,6 @@ pub const Capture = struct {
                 r.result = null;
             } else try d.report(.warning, 0, "Output '{s}' was not created. Make sure the output object is produced by the procedure.", .{r.table});
         }
-        self.requests.clearRetainingCapacity();
     }
 };
 // ODS combines compatible w.d displays at the wider width. When the

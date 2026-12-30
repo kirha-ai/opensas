@@ -207,6 +207,15 @@ pub const Library = struct {
     /// SHA-256 tags of the keys used to open or create encrypted members.
     /// A later read must supply the same key. This map holds no raw keys.
     loaded_encrypted: std.StringHashMapUnmanaged(EncryptedMember) = .empty,
+    /// Disk members renamed by PROC DATASETS CHANGE whose old files are unlinked
+    /// only after `writeLibOutputs` persists the renamed targets (preventing
+    /// data loss if an early error aborts before write-back).
+    pending_unlinks: std.ArrayList(PendingUnlink) = .empty,
+
+    pub const PendingUnlink = struct {
+        dir: []const u8,
+        member: []const u8,
+    };
 
     pub const EncryptedMember = struct {
         tag: [32]u8,
@@ -293,8 +302,47 @@ pub const Library = struct {
     pub fn removeAt(self: *Library, i: usize) void {
         const removed_name = self.names.orderedRemove(i);
         dsfns.evictDiskCache(removed_name);
+        self.clearOutputIntent(removed_name);
+        self.clearEncryptedMember(removed_name);
         const removed = self.sets.orderedRemove(i);
         self.releaseDataset(removed);
+    }
+
+    pub fn clearEncryptedMember(self: *Library, name: []const u8) void {
+        if (self.loaded_encrypted.count() == 0) return;
+        const key = self.intentKey(name) catch return;
+        _ = self.loaded_encrypted.remove(key);
+    }
+
+    /// Record a disk member to unlink once end-of-run write-back succeeds.
+    pub fn deferUnlink(self: *Library, name: []const u8) void {
+        const dot = std.mem.lastIndexOfScalar(u8, name, '.') orelse return;
+        if (std.ascii.eqlIgnoreCase(name[0..dot], "work")) return;
+        const dir = dsfns.librefDir(name[0..dot]) orelse return;
+        if (io.endsWithIgnoreCase(dir, ".sas7bdat") or io.endsWithIgnoreCase(dir, ".xpt")) return;
+        const member = name[dot + 1 ..];
+        for (self.pending_unlinks.items) |u| {
+            if (std.mem.eql(u8, u.dir, dir) and std.ascii.eqlIgnoreCase(u.member, member)) return;
+        }
+        self.pending_unlinks.append(self.arena, .{
+            .dir = self.arena.dupe(u8, dir) catch return,
+            .member = self.arena.dupe(u8, member) catch return,
+        }) catch {};
+    }
+
+    /// Cancel a pending deferred unlink if `name` is recreated or renamed back.
+    pub fn cancelPendingUnlink(self: *Library, name: []const u8) void {
+        if (self.pending_unlinks.items.len == 0) return;
+        const dot = std.mem.lastIndexOfScalar(u8, name, '.') orelse return;
+        const dir = dsfns.librefDir(name[0..dot]) orelse return;
+        const member = name[dot + 1 ..];
+        var i: usize = 0;
+        while (i < self.pending_unlinks.items.len) {
+            const u = self.pending_unlinks.items[i];
+            if (std.mem.eql(u8, u.dir, dir) and std.ascii.eqlIgnoreCase(u.member, member)) {
+                _ = self.pending_unlinks.swapRemove(i);
+            } else i += 1;
+        }
     }
 
     /// Free all owned datasets remaining in the library (and any deferred frees).
@@ -555,6 +603,8 @@ pub const Library = struct {
 
     pub fn putInput(self: *Library, name: []const u8, ds_in: *Dataset) Error!void {
         dsfns.evictDiskCache(name);
+        dsfns.unsuppressDisk(name);
+        self.cancelPendingUnlink(name);
         // A new member supersedes any pending encryption intent for its old
         // contents, and any on-disk encrypted identity for a same-named input.
         self.clearOutputIntent(name);
