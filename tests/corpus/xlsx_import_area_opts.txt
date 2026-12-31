@@ -1,0 +1,205 @@
+== g1
+NAME   TYPE   LENGTH   VARNUM
+
+A         2        2        1
+B         2        4        2
+C         2        5        3
+D         2        5        4
+E         2        1        5
+F         2       10        6
+Obs   A    B      C       D       E   F
+
+  1   id   name   score   score       amount due
+  2   1    Ann    3.5     7       x   10
+  3
+  4   2           4               y   20.5
+  5   3    Bob            9
+== g2
+NAME   TYPE   LENGTH   VARNUM
+
+B         2        4        1
+C         2        5        2
+D         2        5        3
+E         2        1        4
+F         2       10        5
+Obs   B      C       D       E   F
+
+  1   name   score   score       amount due
+  2   Ann    3.5     7       x   10
+  3
+  4          4               y   20.5
+  5   Bob            9
+== g3
+NAME   TYPE   LENGTH   VARNUM
+
+A         2        2        1
+B         2        2        2
+Obs   A    B
+
+  1   a    b
+  2   h1   h2
+  3   u    v
+  4   w    z
+== d1
+NAME         TYPE   LENGTH   VARNUM
+
+id              1        8        1
+name            2        3        2
+score           1        8        3
+score_1         1        8        4
+E               2        1        5
+amount_due      1        8        6
+Obs   id   name   score   score_1   E   amount_due
+
+  1    1   Ann      3.5         7   x           10
+  2    .              .         .                .
+  3    2              4         .   y         20.5
+  4    3   Bob        .         9                .
+== d2
+NAME         TYPE   LENGTH   VARNUM
+
+id              1        8        1
+name            2        3        2
+score           1        8        3
+score_1         1        8        4
+E               2        1        5
+amount_due      1        8        6
+Obs   id   name   score   score_1   E   amount_due
+
+  1    1   Ann      3.5         7   x           10
+  2    .              .         .                .
+  3    2              4         .   y         20.5
+  4    3   Bob        .         9                .
+== d3
+NAME   TYPE   LENGTH   VARNUM
+
+A         2        2        1
+B         2        4        2
+C         2        5        3
+D         2        5        4
+E         2        1        5
+F         2       10        6
+Obs   A    B      C       D       E   F
+
+  1   id   name   score   score       amount due
+  2   1    Ann    3.5     7       x   10
+  3
+  4   2           4               y   20.5
+  5   3    Bob            9
+== d4
+NAME             TYPE   LENGTH   VARNUM
+
+Invented_table      1        8        1
+B                   2        3        2
+C                   1        8        3
+D                   1        8        4
+E                   2        1        5
+F                   1        8        6
+Obs   Invented_table   B       C   D   E      F
+
+  1                1   Ann   3.5   7   x     10
+  2                .           .   .          .
+  3                2           4   .   y   20.5
+  4                3   Bob     .   9          .
+== d5
+NAME   TYPE   LENGTH   VARNUM
+
+A         1        8        1
+B         2        3        2
+C         1        8        3
+D         1        8        4
+E         2        1        5
+F         1        8        6
+Obs   A   B       C   D   E      F
+
+  1   1   Ann   3.5   7   x     10
+  2   .           .   .          .
+  3   2           4   .   y   20.5
+  4   3   Bob     .   9          .
+== d6
+NAME   TYPE   LENGTH   VARNUM
+
+a         2        2        1
+b         2        2        2
+Obs   a    b
+
+  1   a    b
+  2   h1   h2
+  3   u    v
+  4   w    z
+== d7
+NAME   TYPE   LENGTH   VARNUM
+
+a         2        1        1
+b         2        1        2
+Obs   a   b
+
+  1   u   v
+  2   w   z
+== d8
+NAME   TYPE   LENGTH   VARNUM
+
+a         2        1        1
+b         2        1        2
+== s1
+NAME             TYPE   LENGTH   VARNUM
+
+Invented_table      2        4        1
+B                   2        4        2
+C                   2        5        3
+D                   2        5        4
+E                   2        1        5
+F                   2       10        6
+Obs   Invented_table   B      C       D       E   F
+
+  1
+  2   note             code   x
+  3   id               name   score   score       amount due
+  4   1                Ann    3.5     7       x   10
+  5
+  6   2                       4               y   20.5
+  7   3                Bob            9
+== s2
+NAME   TYPE   LENGTH   VARNUM
+
+a         2        2        1
+b         2        2        2
+Obs   a    b
+
+  1   h1   h2
+  2   u    v
+  3   w    z
+== s3
+NAME   TYPE   LENGTH   VARNUM
+
+a         2        2        1
+b         2        2        2
+Obs   a    b
+
+  1   h1   h2
+  2   u    v
+  3   w    z
+== s4
+NAME         TYPE   LENGTH   VARNUM
+
+id              1        8        1
+name            2        3        2
+score           1        8        3
+score_1         1        8        4
+E               2        1        5
+amount_due      1        8        6
+Obs   id   name   score   score_1   E   amount_due
+
+  1    1   Ann      3.5         7   x           10
+  2    .              .         .                .
+  3    2              4         .   y         20.5
+  4    3   Bob        .         9                .
+== s5
+NAME   TYPE   LENGTH   VARNUM
+
+h1        2        1        1
+h2        2        1        2
+Obs   h1   h2
+
+  1   u    v
+  2   w    z

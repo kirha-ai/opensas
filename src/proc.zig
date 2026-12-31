@@ -12893,18 +12893,6 @@ pub fn runImport(cx: ProcCtx, toks: []const Token) diag.Error!void {
     if (!replace and lib.find(out) != null) {
         return diags.fail(error.ExecError, toks[0].line, "PROC IMPORT: {s} already exists — specify the REPLACE option to overwrite it", .{out});
     }
-    // The Excel engine's RANGE="Name$" names a whole sheet (the trailing $) —
-    // map it onto SHEET=. Ignoring RANGE read the FIRST sheet instead: silent
-    // wrong data (BUG-procimport). A cell area ("Name$A1:C9") or named range
-    // (no $) would import the wrong slice → fail loud.
-    if (sheet == null) if (range) |r| {
-        if (r.len > 0 and r[r.len - 1] == '$' and std.mem.indexOfScalar(u8, r[0 .. r.len - 1], '$') == null) {
-            sheet = r[0 .. r.len - 1];
-        } else {
-            unsupported(try std.fmt.allocPrint(arena, "PROC IMPORT: RANGE \"{s}\" (cell area / named range) is not supported — only a whole sheet \"Name$\"", .{r}));
-            return;
-        }
-    };
     const is_csv = eqi(dbms, "csv");
     const is_dlm = eqi(dbms, "dlm") or eqi(dbms, "tab");
     // DBMS=EXCEL/XLS is the legacy Excel engine over the same workbook files —
@@ -12918,6 +12906,39 @@ pub fn runImport(cx: ProcCtx, toks: []const Token) diag.Error!void {
         unsupported(try std.fmt.allocPrint(arena, "PROC IMPORT: DBMS={s} is not supported (CSV, DLM/TAB, XLSX/EXCEL)", .{dbms}));
         return;
     }
+    // RANGE= (FEAT-importrange, GH#144). Every rule below is a SAS 9.4 M9
+    // DBMS=XLSX run (the cases of tests/corpus/xlsx_import_area*.sas):
+    //   "Sheet$A4:0" / "Sheet$A4:D7"  a cell area of that sheet — parseXlsxRange
+    //   "Sheet$"                      the whole sheet (the Excel-engine form,
+    //                                 BUG-procimport; ignoring RANGE read the
+    //                                 FIRST sheet instead, silent wrong data)
+    //   SHEET= with a "Sheet$…" RANGE SHEET= wins and RANGE is IGNORED, the
+    //                                 same sheet or another one, either order
+    //   SHEET= with a bare "A4:0"     that area of the SHEET= sheet
+    //   "A4:0" alone, "Sheet$A5"      no such range — the user's error (rc 1)
+    //   "name" (no $)                 a named range: a gap when the workbook
+    //                                 defines it, the user's error when not —
+    //                                 readXlsx decides, it has the workbook
+    // RANGE= with a delimited file: SAS 9.4 M9 rejects the statement (ERROR
+    // 180-322 "Statement is not valid or it is used out of proper order").
+    if (range != null and !is_xlsx)
+        return diags.fail(error.ExecError, toks[0].line, "PROC IMPORT: the RANGE statement is not valid for DBMS={s} — it selects cells of an Excel workbook", .{dbms});
+    var area: ?XlsxArea = null;
+    var named: ?[]const u8 = null;
+    if (range) |r| if (sheet == null or std.mem.indexOfScalar(u8, r, '$') == null) {
+        switch (parseXlsxRange(r, sheet != null)) {
+            .area => |a| {
+                if (a.sheet) |sh| sheet = sh;
+                area = a.area;
+            },
+            .named => |n| named = n,
+            .no_range => return diags.fail(error.ExecError, toks[0].line, "PROC IMPORT: Couldn't find range in spreadsheet — RANGE \"{s}\" is not a cell area \"Sheet$A1:C9\" (an area without a sheet name needs SHEET=)", .{r}),
+            .gap => {
+                unsupported(try std.fmt.allocPrint(arena, "PROC IMPORT: RANGE \"{s}\" is not supported — a cell area is \"Sheet$A1:C9\" with plain cell references (the end may be 0 = the last used row and column)", .{r}));
+                return;
+            },
+        }
+    };
     const bytes = io.readFileRaw(arena, path) orelse {
         // BUG-procmissingfilerc (GH#21): an unreadable EXTERNAL file is a USER
         // error (D-009 rc 1), not an opensas gap — IMPORT is implemented, the
@@ -12960,10 +12981,13 @@ pub fn runImport(cx: ProcCtx, toks: []const Token) diag.Error!void {
             unsupported("PROC IMPORT: not an XLSX workbook (legacy binary .xls is not supported)");
             return;
         }
-        break :blk readXlsx(arena, bytes, out, sheet) catch {
+        // DATAROW= moves the first data row of a sheet and is IGNORED with a
+        // RANGE= in effect (SAS 9.4 M9 runs, fixture xlsx_import_area_opts).
+        const req: XlsxRequest = .{ .sheet = sheet, .area = area, .named = named, .getnames = getnames, .datarow = if (area == null and named == null) datarow else 0 };
+        break :blk readXlsx(arena, bytes, out, req, diags, toks[0].line) catch {
             unsupported("PROC IMPORT: could not read the XLSX file");
             return;
-        } orelse return; // readXlsx already printed a specific UNSUPPORTED
+        } orelse return; // readXlsx already reported: an UNSUPPORTED gap or the user's ERROR
     };
     // GH#20 BUG-exportimportdsopts, the OTHER direction: `out=x(keep=/drop=/
     // where=/rename=)` was parsed past and dropped, so the imported table landed
@@ -12988,9 +13012,9 @@ pub fn runImport(cx: ProcCtx, toks: []const Token) diag.Error!void {
 // with t="s" stores a pool index, otherwise a literal number). We unzip the few
 // members we need in-memory and scan the XML by hand — no styles/formulas/dates.
 // ponytail: happy-path only (store/deflate members, shared/number/inline cells,
-// getnames=yes, per-column numeric-or-char inference). Anything outside → fail
-// loud, never a silently-wrong table. Upgrade path: honor number formats (dates)
-// and getnames=no when a program needs them.
+// a sheet or a cell area of it, per-column numeric-or-char typing by cell
+// type). Anything outside → fail loud, never a silently-wrong table. Upgrade
+// path: honor number formats (dates) and named ranges when a program needs them.
 
 /// Extract one member of an in-memory ZIP by exact name, decompressed. Returns
 /// null if the member isn't present. Walks the central directory (whose sizes
@@ -13049,19 +13073,165 @@ fn inflateRaw(arena: std.mem.Allocator, comp: []const u8, expected: usize) ![]u8
     return out;
 }
 
+/// The cells PROC IMPORT reads from a sheet. The default is the whole sheet,
+/// which SAS starts at A1 whatever the first used cell is.
+const XlsxArea = struct {
+    c0: usize = 0, // first column, 0-based
+    r0: usize = 1, // first row, 1-based
+    c1: ?usize = null, // last column; null = the sheet's last used column
+    r1: ?usize = null, // last row; null = the last used row
+};
+
+const XlsxRequest = struct {
+    sheet: ?[]const u8 = null, // null = the first sheet
+    area: ?XlsxArea = null, // null = the whole sheet
+    named: ?[]const u8 = null, // RANGE="name" without a `$`
+    getnames: bool = true,
+    datarow: usize = 0, // 0 = the row after the names (the first row with GETNAMES=NO)
+};
+
+const XlsxRange = union(enum) {
+    area: struct { sheet: ?[]const u8, area: XlsxArea },
+    named: []const u8,
+    no_range, // SAS: "Couldn't find range in spreadsheet"
+    gap, // SAS reads something out of it; opensas does not reproduce that
+};
+
+/// Decode a RANGE= value (SAS 9.4 M9, DBMS=XLSX). The sheet name ends at the
+/// LAST `$` — so the absolute form "S$$A$4:$D$7" names a sheet "S$$A$4:$D"
+/// that does not exist, an error in SAS too — and may sit in single quotes;
+/// an empty name is the first sheet. The area is
+/// `start:end`, blanks around either allowed, each end `[letters][digits]`:
+///   start  no letters = column A, no digits or row 0 = row 1
+///   end    no letters = the last used column, no digits or row 0 = the last
+///          used row — so "A4:0", "A4:", "A4:B", "A4:B0", "A4:07", "4:0", ":"
+///          all read as SAS reads them.
+/// SAS also reads SOMETHING out of "A4:B3x", "4A:0" and "A4:B7:C9"; those stay
+/// a gap, because the slice it takes is not one a reader would predict.
+fn parseXlsxRange(raw: []const u8, has_sheet: bool) XlsxRange {
+    const dollar = std.mem.lastIndexOfScalar(u8, raw, '$') orelse {
+        if (has_sheet) return parseXlsxArea(raw, null);
+        // "A4:0" with no sheet is not a range of the workbook; a bare word is
+        // a named range.
+        return if (std.mem.indexOfScalar(u8, raw, ':') != null) .no_range else .{ .named = raw };
+    };
+    var name = raw[0..dollar];
+    if (name.len >= 2 and name[0] == '\'' and name[name.len - 1] == '\'') name = name[1 .. name.len - 1];
+    const sheet: ?[]const u8 = if (name.len == 0) null else name;
+    // "Sheet$": the whole sheet. ponytail: this is the Excel-engine spelling;
+    // DBMS=XLSX on SAS 9.4 M9 rejects it ("Couldn't find range"), opensas reads
+    // it for every Excel DBMS because one reader serves them all.
+    if (std.mem.trim(u8, raw[dollar + 1 ..], " ").len == 0) return .{ .area = .{ .sheet = sheet, .area = .{} } };
+    return parseXlsxArea(raw[dollar + 1 ..], sheet);
+}
+
+fn parseXlsxArea(text: []const u8, sheet: ?[]const u8) XlsxRange {
+    const colon = std.mem.indexOfScalar(u8, text, ':') orelse return .no_range;
+    const a = parseXlsxCorner(text[0..colon]) orelse return .gap;
+    const b = parseXlsxCorner(text[colon + 1 ..]) orelse return .gap;
+    return .{ .area = .{ .sheet = sheet, .area = .{ .c0 = a.col orelse 0, .r0 = a.row orelse 1, .c1 = b.col, .r1 = b.row } } };
+}
+
+/// One end of an area: up to three column letters, then up to seven row
+/// digits (Excel's limits are XFD and 1048576). Row 0 is "not given".
+fn parseXlsxCorner(text: []const u8) ?struct { col: ?usize, row: ?usize } {
+    const s = std.mem.trim(u8, text, " ");
+    var i: usize = 0;
+    while (i < s.len and std.ascii.isAlphabetic(s[i])) i += 1;
+    if (i > 3) return null;
+    const digits = s[i..];
+    if (digits.len > 7) return null;
+    for (digits) |ch| if (!std.ascii.isDigit(ch)) return null;
+    const row = if (digits.len == 0) 0 else std.fmt.parseInt(usize, digits, 10) catch return null;
+    return .{ .col = if (i == 0) null else colIndex(s[0..i]), .row = if (row == 0) null else row };
+}
+
+/// One cell element of a sheet; `text` is empty for a cell with no value.
+const XlsxCell = struct { text: []const u8, num: bool };
+const XlsxRow = struct { n: usize, cells: []const ?XlsxCell };
+
+/// The cells of sheet row `n` (rows are kept in ascending order), or none.
+fn xlsxRowAt(rows: []const XlsxRow, n: usize) []const ?XlsxCell {
+    var lo: usize = 0;
+    var hi: usize = rows.len;
+    while (lo < hi) {
+        const mid = lo + (hi - lo) / 2;
+        if (rows[mid].n < n) lo = mid + 1 else hi = mid;
+    }
+    return if (lo < rows.len and rows[lo].n == n) rows[lo].cells else &.{};
+}
+
+fn xlsxCellAt(cells: []const ?XlsxCell, c: usize) ?XlsxCell {
+    return if (c < cells.len) cells[c] else null;
+}
+
+/// A numeric cell that lands in a character column shows its stored text in
+/// SAS when that text is a plain decimal (3.5, 20.5, 10, -0.5, 100000 — SAS
+/// 9.4 M9). Other spellings are re-rendered by SAS ("1.50" → 1.5,
+/// "12345678.123456789" → 12345678.123456787), which opensas does not
+/// reproduce, so only the plain form with at most 15 digits passes.
+fn xlsxPlainDecimal(s: []const u8) bool {
+    var d = s;
+    if (d.len > 0 and d[0] == '-') d = d[1..];
+    const dot = std.mem.indexOfScalar(u8, d, '.');
+    const int = d[0 .. dot orelse d.len];
+    const frac = if (dot) |p| d[p + 1 ..] else "";
+    if (int.len == 0 or (int.len > 1 and int[0] == '0')) return false;
+    if (dot != null and (frac.len == 0 or frac[frac.len - 1] == '0')) return false;
+    if (int.len + frac.len > 15) return false;
+    for (int) |ch| if (!std.ascii.isDigit(ch)) return false;
+    for (frac) |ch| if (!std.ascii.isDigit(ch)) return false;
+    return true;
+}
+
+/// Excel column letters for a 0-based column index (0 → A, 26 → AA).
+fn xlsxColLetters(arena: std.mem.Allocator, col: usize) ![]const u8 {
+    var buf: [8]u8 = undefined;
+    var i: usize = buf.len;
+    var n = col + 1;
+    while (n > 0) : (n = (n - 1) / 26) {
+        i -= 1;
+        buf[i] = 'A' + @as(u8, @intCast((n - 1) % 26));
+    }
+    return arena.dupe(u8, buf[i..]);
+}
+
 /// Build a dataset from the requested (or first) sheet of an XLSX byte buffer.
-/// Returns null after printing a specific UNSUPPORTED when the shape is outside
-/// the happy path.
-fn readXlsx(arena: std.mem.Allocator, zip: []const u8, out_name: []const u8, sheet: ?[]const u8) !?*Dataset {
+/// Returns null after reporting: a specific UNSUPPORTED when the shape is
+/// outside the happy path (rc 2), or an ERROR for what SAS also refuses — a
+/// sheet or range the workbook does not have (rc 1, D-009).
+///
+/// What SAS 9.4 M9 does with a sheet, each point a real run recorded in
+/// tests/corpus/xlsx_import_area*.sas:
+///   * the area starts at A1, not at the first used cell, and a row with no
+///     cells inside it is an observation of missing values;
+///   * the last row read is the last one holding a cell ELEMENT in the area's
+///     columns (an empty `<c/>` counts), so rows used only outside those
+///     columns do not trail the result;
+///   * the area's first row gives the names (GETNAMES=YES); a blank name cell
+///     takes the column's letter, a repeated name gets _1, _2;
+///   * a column is numeric when its data cells are numbers and character as
+///     soon as one is a string — the cell's type decides, not its text, so a
+///     string cell "12" is character.
+fn readXlsx(arena: std.mem.Allocator, zip: []const u8, out_name: []const u8, req: XlsxRequest, diags: *diag.Diagnostics, line_no: usize) !?*Dataset {
     const shared = try sharedStrings(arena, (try zipMember(arena, zip, "xl/sharedStrings.xml")) orelse &.{});
     const wb = (try zipMember(arena, zip, "xl/workbook.xml")) orelse {
         unsupported("PROC IMPORT XLSX: no workbook.xml");
         return null;
     };
+    if (req.named) |nm| {
+        // SAS reads a named range the workbook defines (9.4 M9 run); opensas
+        // does not resolve one. An undefined name is SAS's own error.
+        if (definedName(wb, nm)) {
+            unsupported(try std.fmt.allocPrint(arena, "PROC IMPORT: RANGE \"{s}\" (a named range) is not supported — give the cell area, \"Sheet$A1:C9\"", .{nm}));
+        } else diags.report(.err, line_no, "PROC IMPORT: Couldn't find range in spreadsheet — the workbook has no range named \"{s}\"", .{nm}) catch {};
+        return null;
+    }
     // Resolve sheet name → r:id (workbook.xml) → target file (rels). No sheet=
     // → the first `<sheet>` element.
-    const rid = sheetRid(wb, sheet) orelse {
-        unsupported("PROC IMPORT XLSX: requested SHEET= not found");
+    const rid = sheetRid(wb, req.sheet) orelse {
+        // SAS: "ERROR: Couldn't find sheet in spreadsheet" — the user's error.
+        diags.report(.err, line_no, "PROC IMPORT: Couldn't find sheet in spreadsheet — the workbook has no sheet \"{s}\"", .{req.sheet orelse ""}) catch {};
         return null;
     };
     const rels = (try zipMember(arena, zip, "xl/_rels/workbook.xml.rels")) orelse "";
@@ -13075,90 +13245,196 @@ fn readXlsx(arena: std.mem.Allocator, zip: []const u8, out_name: []const u8, she
         return null;
     };
 
-    // Parse cells into a grid: rows of columns, each an optional string.
-    var grid: std.ArrayList([]?[]const u8) = .empty;
-    var maxc: usize = 0;
+    // Parse the cells into rows keyed by their sheet row number.
+    var rows: std.ArrayList(XlsxRow) = .empty;
+    var used_cols: usize = 0; // one past the last column holding a cell element
     var ri = std.mem.indexOf(u8, sheet_xml, "<sheetData>") orelse {
         unsupported("PROC IMPORT XLSX: no sheetData");
         return null;
     };
+    const data_end = std.mem.indexOfPos(u8, sheet_xml, ri, "</sheetData>") orelse sheet_xml.len;
+    var prev_row: usize = 0;
     while (std.mem.indexOfPos(u8, sheet_xml, ri, "<row")) |rs| {
+        if (rs >= data_end) break;
+        const row_open_end = std.mem.indexOfScalarPos(u8, sheet_xml, rs, '>') orelse break;
+        const row_open = sheet_xml[rs..row_open_end];
+        const row_n = if (attr(row_open, " r=")) |v| std.fmt.parseInt(usize, v, 10) catch 0 else prev_row + 1;
+        if (row_n <= prev_row) {
+            unsupported("PROC IMPORT XLSX: sheet rows are not in ascending order");
+            return null;
+        }
+        prev_row = row_n;
+        if (sheet_xml[row_open_end - 1] == '/') { // `<row r="9"/>`: a row with no cells
+            ri = row_open_end + 1;
+            continue;
+        }
         const re = std.mem.indexOfPos(u8, sheet_xml, rs, "</row>") orelse break;
-        var cells: std.ArrayList(?[]const u8) = .empty;
-        var ci: usize = rs;
+        var cells: std.ArrayList(?XlsxCell) = .empty;
+        var ci: usize = row_open_end;
         while (std.mem.indexOfPos(u8, sheet_xml, ci, "<c ")) |cs| {
             if (cs > re) break;
             const open_end = std.mem.indexOfScalarPos(u8, sheet_xml, cs, '>') orelse break;
             const open = sheet_xml[cs..open_end]; // the `<c ...` attributes
-            const col = colIndex(attr(open, "r=") orelse "A1");
-            var text: ?[]const u8 = null;
+            const col = if (attr(open, " r=")) |ref| colIndex(ref) else cells.items.len;
+            const ctype = attr(open, " t=") orelse "n";
+            var cell: XlsxCell = .{ .text = "", .num = eqi(ctype, "n") };
+            if (!cell.num and !eqi(ctype, "s") and !eqi(ctype, "inlineStr") and !eqi(ctype, "str")) {
+                // t="b" (boolean), "e" (error), "d" (ISO date): what SAS makes
+                // of them is not established, so no value is guessed.
+                unsupported(try std.fmt.allocPrint(arena, "PROC IMPORT XLSX: cell type t=\"{s}\" is not supported (number, shared, inline and formula strings are)", .{ctype}));
+                return null;
+            }
             if (sheet_xml[open_end - 1] != '/') { // not self-closing (empty cell)
                 const cell_end = std.mem.indexOfPos(u8, sheet_xml, open_end, "</c>") orelse break;
                 const body = sheet_xml[open_end + 1 .. cell_end];
                 const raw = tagText(body, "v") orelse tagText(body, "t"); // <v> or inline <t>
                 if (raw) |rv| {
-                    const ctype = attr(open, "t=") orelse "";
                     if (eqi(ctype, "s")) {
                         const idx = std.fmt.parseInt(usize, std.mem.trim(u8, rv, " \t\r\n"), 10) catch 0;
-                        text = if (idx < shared.len) shared[idx] else "";
-                    } else text = try xmlUnescape(arena, rv);
+                        cell.text = if (idx < shared.len) shared[idx] else "";
+                    } else if (cell.num) {
+                        cell.text = std.mem.trim(u8, rv, " \t\r\n");
+                    } else cell.text = try xmlUnescape(arena, rv);
                 }
                 ci = cell_end + 4;
             } else ci = open_end + 1;
+            if (col < cells.items.len) {
+                unsupported("PROC IMPORT XLSX: sheet cells are not in ascending column order");
+                return null;
+            }
             while (cells.items.len < col) try cells.append(arena, null); // pad gaps
-            try cells.append(arena, text);
+            try cells.append(arena, cell);
         }
-        maxc = @max(maxc, cells.items.len);
-        try grid.append(arena, cells.items);
+        used_cols = @max(used_cols, cells.items.len);
+        if (cells.items.len > 0) try rows.append(arena, .{ .n = row_n, .cells = cells.items });
         ri = re + 6;
     }
-    if (grid.items.len == 0) {
+    if (rows.items.len == 0) {
         unsupported("PROC IMPORT XLSX: empty sheet");
         return null;
     }
 
+    const area: XlsxArea = req.area orelse .{};
     const ds = try arena.create(Dataset);
     ds.* = Dataset.init(arena, out_name);
-    const header = grid.items[0];
-    // Column names from the first row (getnames=yes); type = numeric iff every
-    // non-blank data cell in the column parses as a number.
+    // An end left of the start — a reversed area ("D8:A4"), or a start column
+    // past the last used one with a `0` end — is a table with no variables
+    // and no observations in SAS, not an error.
+    const end_col = area.c1 orelse (used_cols - 1);
+    if (end_col < area.c0) return ds;
+    const ncols = end_col - area.c0 + 1;
+
+    // Names: the area's first row, or the column letters.
+    const header: []const ?XlsxCell = if (req.getnames) xlsxRowAt(rows.items, area.r0) else &.{};
     var names: std.ArrayList([]const u8) = .empty;
-    for (0..maxc) |c| {
-        const raw = if (c < header.len) header[c] else null;
-        const base = if (raw) |r| io.validName(arena, r, c) else try std.fmt.allocPrint(arena, "VAR{d}", .{c + 1});
-        _ = try io.uniqueName(arena, &names, base); // appends the deduped name to `names`
+    var labels: std.ArrayList([]const u8) = .empty;
+    for (0..ncols) |k| {
+        const c = area.c0 + k;
+        var base: []const u8 = try xlsxColLetters(arena, c);
+        var label: ?[]const u8 = null;
+        if (xlsxCellAt(header, c)) |h| if (std.mem.trim(u8, h.text, " \t\r\n").len > 0) {
+            label = h.text;
+            if (h.num) for (h.text) |ch| if (!std.ascii.isDigit(ch)) {
+                // SAS names a numeric 3.5 `_3D5`; only a whole number (7 →
+                // `_7`) follows the string rule.
+                unsupported(try std.fmt.allocPrint(arena, "PROC IMPORT XLSX: a numeric cell ({s}) as a column name is not supported unless it is a whole number", .{h.text}));
+                return null;
+            };
+            base = io.validName(arena, h.text, c);
+        };
+        try names.append(arena, try xlsxUniqueName(arena, names.items, base));
+        // The label is the name cell as written ("amount due" for amount_due);
+        // a made-up name (a column letter, a _1 suffix) is its own label.
+        try labels.append(arena, if (names.items[k].len == base.len and label != null) label.? else names.items[k]);
     }
-    for (0..maxc) |c| {
-        var numeric = true;
-        var any = false;
-        for (grid.items[1..]) |row| {
-            const v = if (c < row.len) row[c] else null;
-            if (v) |s| {
-                const tr = std.mem.trim(u8, s, " \t\r\n");
-                if (tr.len == 0) continue;
-                any = true;
-                _ = std.fmt.parseFloat(f64, tr) catch {
-                    numeric = false;
-                    break;
-                };
+
+    // Data rows: after the names (DATAROW= moves the start; it may even be the
+    // names row itself), through the last row with a cell in these columns.
+    const first_row = if (req.datarow > 0) req.datarow else if (req.getnames) area.r0 + 1 else area.r0;
+    var last_row: usize = 0;
+    var back = rows.items.len;
+    find_last: while (back > 0) {
+        back -= 1;
+        const row = rows.items[back];
+        if (row.n < first_row) break;
+        for (area.c0..end_col + 1) |c| if (xlsxCellAt(row.cells, c) != null) {
+            last_row = row.n;
+            break :find_last;
+        };
+    }
+    if (area.r1) |r1| last_row = @min(last_row, r1);
+
+    // SAS gives every imported column a type from its data cells, a format —
+    // BEST. for a number, $w. for text (the longest value, 1 for an empty
+    // column) — and a label.
+    const Kind = struct { num: bool = false, str: bool = false, width: usize = 1 };
+    const kinds = try arena.alloc(Kind, ncols);
+    @memset(kinds, .{});
+    for (rows.items) |row| {
+        if (row.n < first_row or row.n > last_row) continue;
+        for (kinds, 0..) |*kd, k| if (xlsxCellAt(row.cells, area.c0 + k)) |cell| {
+            if (cell.text.len == 0) continue;
+            if (cell.num) kd.num = true else kd.str = true;
+            kd.width = @max(kd.width, cell.text.len);
+        };
+    }
+    for (kinds, 0..) |kd, k| {
+        const numeric = kd.num and !kd.str;
+        const idx = try ds.addColumn(names.items[k], if (numeric) .num else .char);
+        ds.columns.items[idx].format = if (numeric) "BEST." else try std.fmt.allocPrint(arena, "${d}.", .{kd.width});
+        ds.columns.items[idx].label = labels.items[k];
+    }
+    var n = first_row;
+    while (n <= last_row) : (n += 1) {
+        const cells = xlsxRowAt(rows.items, n);
+        const vals = try arena.alloc(Value, ncols);
+        for (0..ncols) |k| {
+            const cell: XlsxCell = xlsxCellAt(cells, area.c0 + k) orelse .{ .text = "", .num = false };
+            if (ds.columns.items[k].type == .num) {
+                vals[k] = if (cell.text.len == 0) Value.missing else .{ .num = std.fmt.parseFloat(f64, cell.text) catch {
+                    unsupported(try std.fmt.allocPrint(arena, "PROC IMPORT XLSX: numeric cell value \"{s}\" is not a number opensas reads", .{cell.text}));
+                    return null;
+                } };
+            } else {
+                if (cell.num and cell.text.len > 0 and !xlsxPlainDecimal(cell.text)) {
+                    unsupported(try std.fmt.allocPrint(arena, "PROC IMPORT XLSX: numeric cell {s} in the character column {s} is not supported — SAS re-renders the number and opensas only carries a plain decimal of at most 15 digits", .{ cell.text, names.items[k] }));
+                    return null;
+                }
+                vals[k] = .{ .str = cell.text };
             }
-        }
-        _ = try ds.addColumn(names.items[c], if (numeric and any) .num else .char);
-    }
-    for (grid.items[1..]) |row| {
-        const vals = try arena.alloc(Value, maxc);
-        for (0..maxc) |c| {
-            const v = if (c < row.len) row[c] else null;
-            if (ds.columns.items[c].type == .num) {
-                vals[c] = if (v) |s| blk: {
-                    const tr = std.mem.trim(u8, s, " \t\r\n");
-                    break :blk if (tr.len == 0) Value.missing else Value{ .num = std.fmt.parseFloat(f64, tr) catch std.math.nan(f64) };
-                } else Value.missing;
-            } else vals[c] = .{ .str = v orelse "" };
         }
         try ds.appendRow(vals);
     }
     return ds;
+}
+
+/// `base`, or `base_1`, `base_2`, … when a column already has the name (SAS
+/// 9.4 M9 XLSX: two "score" cells → score, score_1).
+/// ponytail: a 32-byte name is not shortened to make room for the suffix (SAS's
+/// rule there is not established), and the scan is linear per column — swap in
+/// a hash set if a sheet ever has thousands of repeated names.
+fn xlsxUniqueName(arena: std.mem.Allocator, used: []const []const u8, base: []const u8) ![]const u8 {
+    var cand = base;
+    var k: usize = 0;
+    again: while (true) {
+        for (used) |u| if (eqi(u, cand)) {
+            k += 1;
+            cand = try std.fmt.allocPrint(arena, "{s}_{d}", .{ base, k });
+            continue :again;
+        };
+        return cand;
+    }
+}
+
+/// Does workbook.xml define the name (`<definedName name="X">`)?
+fn definedName(wb: []const u8, want: []const u8) bool {
+    var i: usize = 0;
+    while (std.mem.indexOfPos(u8, wb, i, "<definedName ")) |ds| {
+        const de = std.mem.indexOfScalarPos(u8, wb, ds, '>') orelse return false;
+        if (attr(wb[ds..de], " name=")) |nm| if (eqi(nm, want)) return true;
+        i = de + 1;
+    }
+    return false;
 }
 
 /// All `<si>` entries of a sharedStrings.xml, each the concatenation of its
@@ -15659,12 +15935,25 @@ test "BUG-procimport: DBMS=EXCEL RANGE reads the named sheet; every gap fails lo
         try t.expectEqual(@as(usize, 3), x.columns.items.len);
         try t.expectEqual(@as(usize, 2), x.rowCount());
     }
-    // a cell-area RANGE would import the wrong slice → loud, names the range
+    // a cell-area RANGE is that slice (FEAT-importrange), under every Excel
+    // DBMS name alike — one reader serves them
+    for ([_][]const u8{ "excel", "xls", "xlsx", "excel2007" }) |eng| {
+        g_test_last_unsup = "";
+        const src = try std.fmt.allocPrint(a, "proc import out=ar datafile=\"{s}\" dbms={s} replace; range=\"Data$A1:B2\"; run;", .{ wb, eng });
+        try runImport(.{ .arena = a, .lib = &lib, .diags = &diags }, try lex.tokenize(a, src, &diags));
+        try t.expectEqualStrings("", g_test_last_unsup);
+        const d = lib.find("ar").?;
+        try t.expectEqual(@as(usize, 2), d.columns.items.len);
+        try t.expectEqualStrings("name", d.columns.items[1].name);
+        try t.expectEqual(@as(usize, 1), d.rowCount());
+        try t.expectEqualStrings("Ann", d.row(0)[1].str);
+    }
+    // an area opensas does not decode the way SAS does → loud, names the range
     {
         g_test_last_unsup = "";
-        const src = try std.fmt.allocPrint(a, "proc import out=e datafile=\"{s}\" dbms=excel; range=\"Data$A1:B2\"; run;", .{wb});
+        const src = try std.fmt.allocPrint(a, "proc import out=e datafile=\"{s}\" dbms=excel; range=\"Data$A1:B2x\"; run;", .{wb});
         try runImport(.{ .arena = a, .lib = &lib, .diags = &diags }, try lex.tokenize(a, src, &diags));
-        try t.expect(std.mem.indexOf(u8, g_test_last_unsup, "RANGE") != null);
+        try t.expect(std.mem.indexOf(u8, g_test_last_unsup, "RANGE \"Data$A1:B2x\"") != null);
         try t.expect(lib.find("e") == null);
     }
     // an unsupported DBMS is reported by NAME even when the file is also missing
@@ -15693,6 +15982,123 @@ test "BUG-procimport: DBMS=EXCEL RANGE reads the named sheet; every gap fails lo
         try runImport(.{ .arena = a, .lib = &lib, .diags = &diags }, try lex.tokenize(a, "proc import out=e datafile=\".zig-cache/fake_legacy.xls\" dbms=excel; run;", &diags));
         try t.expect(std.mem.indexOf(u8, g_test_last_unsup, "legacy binary .xls") != null);
     }
+}
+
+test "FEAT-importrange: RANGE= decoding — sheet at the last $, open ends, what is no range and what is a gap" {
+    const A = XlsxArea;
+    const Case = struct { raw: []const u8, with_sheet: bool = false, sheet: ?[]const u8 = null, area: A };
+    // Each row is a SAS 9.4 M9 DBMS=XLSX run (tests/corpus/xlsx_import_area.sas).
+    for ([_]Case{
+        .{ .raw = "Table 1$A4:0", .sheet = "Table 1", .area = .{ .c0 = 0, .r0 = 4 } },
+        .{ .raw = "Table 1$B4:0", .sheet = "Table 1", .area = .{ .c0 = 1, .r0 = 4 } },
+        .{ .raw = "Table 1$A4:D7", .sheet = "Table 1", .area = .{ .r0 = 4, .c1 = 3, .r1 = 7 } },
+        .{ .raw = "table 1$a4:d7", .sheet = "table 1", .area = .{ .r0 = 4, .c1 = 3, .r1 = 7 } },
+        .{ .raw = "'Table 1'$A4:0", .sheet = "Table 1", .area = .{ .r0 = 4 } },
+        .{ .raw = "Table 1$A4:", .sheet = "Table 1", .area = .{ .r0 = 4 } },
+        .{ .raw = "Table 1$A4:B", .sheet = "Table 1", .area = .{ .r0 = 4, .c1 = 1 } },
+        .{ .raw = "Table 1$A4:B0", .sheet = "Table 1", .area = .{ .r0 = 4, .c1 = 1 } },
+        .{ .raw = "Table 1$A4:07", .sheet = "Table 1", .area = .{ .r0 = 4, .r1 = 7 } },
+        .{ .raw = "Table 1$4:0", .sheet = "Table 1", .area = .{ .r0 = 4 } },
+        .{ .raw = "Table 1$A0:0", .sheet = "Table 1", .area = .{} },
+        .{ .raw = "Table 1$:", .sheet = "Table 1", .area = .{} },
+        .{ .raw = "Table 1$ A4 : 0 ", .sheet = "Table 1", .area = .{ .r0 = 4 } },
+        .{ .raw = "Table 1$D8:A4", .sheet = "Table 1", .area = .{ .c0 = 3, .r0 = 8, .c1 = 0, .r1 = 4 } },
+        .{ .raw = "Table 1$AA10:XFD1048576", .sheet = "Table 1", .area = .{ .c0 = 26, .r0 = 10, .c1 = 16383, .r1 = 1048576 } },
+        .{ .raw = "$A4:0", .sheet = null, .area = .{ .r0 = 4 } }, // an empty name: the first sheet
+        .{ .raw = "Data$", .sheet = "Data", .area = .{} }, // the Excel-engine whole sheet
+        .{ .raw = "A4:0", .with_sheet = true, .sheet = null, .area = .{ .r0 = 4 } }, // SHEET= supplies the sheet
+    }) |c| {
+        const got = parseXlsxRange(c.raw, c.with_sheet);
+        try t.expect(got == .area);
+        if (c.sheet) |sh| try t.expectEqualStrings(sh, got.area.sheet.?) else try t.expect(got.area.sheet == null);
+        try t.expectEqual(c.area, got.area.area);
+    }
+    // the absolute form: the sheet name runs to the LAST `$` ("Table 1$$A$4:$D",
+    // a sheet nobody has — SAS's error names the sheet) and what is left is no area
+    try t.expect(parseXlsxRange("Table 1$$A$4:$D$7", false) == .no_range);
+    try t.expectEqualStrings("Table 1$A", parseXlsxRange("Table 1$A$4:0", false).area.sheet.?);
+    try t.expectEqualStrings(" Table 1", parseXlsxRange(" Table 1$A4:0", false).area.sheet.?); // a leading blank is part of the name
+    // SAS: "Couldn't find range in spreadsheet"
+    try t.expect(parseXlsxRange("Table 1$A5", false) == .no_range); // one cell, no colon
+    try t.expect(parseXlsxRange("Table 1$A4-B7", false) == .no_range);
+    try t.expect(parseXlsxRange("A4:0", false) == .no_range); // an area with no sheet and no SHEET=
+    try t.expect(parseXlsxRange("myname", true) == .no_range); // SHEET= with a name: SAS looks for an area
+    try t.expectEqualStrings("myname", parseXlsxRange("myname", false).named);
+    // SAS reads these its own way; opensas names the gap
+    for ([_][]const u8{ "Table 1$A4:B3x", "Table 1$4A:0", "Table 1$A4:B7:C9", "Table 1$AAAA4:0", "Table 1$A4:B12345678" }) |raw|
+        try t.expect(parseXlsxRange(raw, false) == .gap);
+}
+
+test "FEAT-importrange: a missing sheet or range is the user's rc 1, a named range and odd cells a named gap (rc 2)" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const wb = "tests/corpus/includes/import_range.xlsx";
+    defer diag.resetGap();
+    defer g_test_last_unsup = "";
+
+    // SAS 9.4 M9 stops each of these with "Couldn't find sheet/range in
+    // spreadsheet" + "ERROR: Import unsuccessful." and creates no data set.
+    const User = struct { stmts: []const u8, msg: []const u8 };
+    for ([_]User{
+        .{ .stmts = "range=\"Nope$A1:0\";", .msg = "Couldn't find sheet in spreadsheet" },
+        .{ .stmts = "range=\"Table 1$$A$4:$D$7\";", .msg = "Couldn't find range in spreadsheet" }, // SAS words it "sheet"
+        .{ .stmts = "range=\"Table 1$A$4:0\";", .msg = "Couldn't find sheet in spreadsheet" },
+        .{ .stmts = "range=\" Table 1$A4:0\";", .msg = "Couldn't find sheet in spreadsheet" },
+        .{ .stmts = "sheet=\"Nope\";", .msg = "Couldn't find sheet in spreadsheet" },
+        .{ .stmts = "range=\"Table 1$A5\";", .msg = "Couldn't find range in spreadsheet" },
+        .{ .stmts = "range=\"Table 1$A4-B7\";", .msg = "Couldn't find range in spreadsheet" },
+        .{ .stmts = "range=\"A4:0\";", .msg = "Couldn't find range in spreadsheet" },
+        .{ .stmts = "range=\"nosuch\";", .msg = "Couldn't find range in spreadsheet" },
+        .{ .stmts = "sheet=\"S 1\"; range=\"myname\";", .msg = "Couldn't find range in spreadsheet" },
+    }) |c| {
+        var lib = Library.init(a);
+        var diags = diag.Diagnostics.init(a);
+        diag.resetGap();
+        g_test_last_unsup = "";
+        const src = try std.fmt.allocPrint(a, "proc import datafile=\"{s}\" out=z dbms=xlsx replace; {s} run;", .{ wb, c.stmts });
+        runImport(.{ .arena = a, .lib = &lib, .diags = &diags }, try lex.tokenize(a, src, &diags)) catch |e| try t.expectEqual(error.ExecError, e);
+        try t.expectEqualStrings("", g_test_last_unsup); // not a gap
+        try t.expect(std.mem.indexOf(u8, try diags.render(), c.msg) != null);
+        try t.expectEqual(@as(u8, 1), diag.exitCode(diag.gapHit(), diags.hasErrors()));
+        try t.expect(lib.find("z") == null);
+    }
+
+    // RANGE= on a delimited file: SAS rejects the statement (ERROR 180-322).
+    {
+        var lib = Library.init(a);
+        var diags = diag.Diagnostics.init(a);
+        diag.resetGap();
+        try t.expectError(error.ExecError, runImport(.{ .arena = a, .lib = &lib, .diags = &diags }, try lex.tokenize(a, "proc import datafile=\"tests/corpus/includes/import_dsd.csv\" out=z dbms=csv replace; range=\"S$A2:0\"; run;", &diags)));
+        try t.expect(std.mem.indexOf(u8, try diags.render(), "RANGE statement is not valid for DBMS=csv") != null);
+        try t.expectEqual(@as(u8, 1), diag.exitCode(diag.gapHit(), diags.hasErrors()));
+        try t.expect(lib.find("z") == null);
+    }
+
+    // SAS imports every one of these; opensas says which part it does not do.
+    const Gap = struct { stmts: []const u8, msg: []const u8 };
+    for ([_]Gap{
+        .{ .stmts = "range=\"myname\";", .msg = "RANGE \"myname\" (a named range)" }, // the workbook defines it
+        .{ .stmts = "range=\"Table 1$A4:B3x\";", .msg = "RANGE \"Table 1$A4:B3x\" is not supported" },
+        .{ .stmts = "range=\"Table 1$A5:0\";", .msg = "a numeric cell (3.5) as a column name" }, // SAS: _3D5
+        .{ .stmts = "sheet=\"Num\";", .msg = "numeric cell 0.30000000000000004 in the character column m" },
+    }) |c| {
+        var lib = Library.init(a);
+        var diags = diag.Diagnostics.init(a);
+        diag.resetGap();
+        g_test_last_unsup = "";
+        const src = try std.fmt.allocPrint(a, "proc import datafile=\"{s}\" out=z dbms=xlsx replace; {s} run;", .{ wb, c.stmts });
+        try runImport(.{ .arena = a, .lib = &lib, .diags = &diags }, try lex.tokenize(a, src, &diags));
+        try t.expect(std.mem.indexOf(u8, g_test_last_unsup, c.msg) != null);
+        try t.expectEqual(@as(u8, 2), diag.exitCode(diag.gapHit(), diags.hasErrors()));
+        try t.expect(lib.find("z") == null);
+    }
+}
+
+test "FEAT-importrange: xlsxPlainDecimal — the numbers a character column carries as their stored text" {
+    for ([_][]const u8{ "3.5", "7", "10", "20.5", "-0.5", "100000", "0.1", "1234567.125", "0" }) |s| try t.expect(xlsxPlainDecimal(s));
+    // SAS re-renders these ("1.50" → 1.5, 17 digits → another 17) or opensas has no run for them
+    for ([_][]const u8{ "1.50", "1.0E-3", "1E+20", "0.30000000000000004", "12345678.123456789", "007", ".5", "5.", "", "-", "1,5" }) |s| try t.expect(!xlsxPlainDecimal(s));
 }
 
 test "BUG-importnoreplace: IMPORT to an existing OUT= without REPLACE errors and preserves the original" {

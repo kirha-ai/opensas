@@ -2722,9 +2722,8 @@ fn nameTaken(used: []const []const u8, name: []const u8) bool {
 /// base+0,1,2,… truncated to ≤32 bytes; case-insensitive membership), but the
 /// membership test is a lowercase-keyed hash set — the same pattern as
 /// exec.zig's freezeNameList — instead of nameTaken's O(C) rescan per column,
-/// which made a C-column import O(C²). ponytail: the XLSX path still uses
-/// uniqueName (quadratic) because its call site is proc.zig, another dev's
-/// file; switch it to NameSet when that lock clears.
+/// which made a C-column import O(C²). The XLSX path does not share the
+/// policy: SAS's XLSX engine writes name_1, name_2 (proc.zig xlsxUniqueName).
 pub const NameSet = struct {
     taken: std.StringHashMapUnmanaged(void) = .empty, // lowercase folded keys
 
