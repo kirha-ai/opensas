@@ -1085,12 +1085,18 @@ fn syncInvalidRef(ctx: *StepCtx, lr: Libref) !void {
     // BUG-libnamexmkdir: an inert `X` statement ran earlier (D-022 — we parse
     // OS commands but never execute them), so a directory that "should" exist
     // by now may be one the program asked us to create and we declined. We
-    // cannot tell that apart from a typo, and `dcreate()` is unsupported, so
-    // refusing here would leave a program NO way to make a directory at all.
-    // Stand down for the rest of the run and let the write path create it, as
-    // it did before GH#118 — the X statement's own NOTE already told the user
-    // the command did not run. The check still fires for the common case: a
-    // program with no X statement in it.
+    // cannot tell that apart from a typo, and refusing here would turn that
+    // legal X statement into the reason every later write fails — the outcome
+    // D-022(b) rules out ("a NOTE, never an ERROR"; D-014). Stand down for the
+    // rest of the run and let the write path create it, as it did before
+    // GH#118 — the X statement's own NOTE already told the user the command
+    // did not run. The check still fires for the common case: a program with
+    // no X statement in it.
+    // (This once also cited a missing DCREATE as leaving a program no way to
+    // make a directory. DCREATE exists now — FEAT-dcreate — and so does
+    // `options dlcreatedir`, so that is no longer a reason; whether the
+    // stand-down should go with it is an open question for the human, not
+    // settled here: the argument above does not depend on DCREATE.)
     if (ctx.diags.os_command_declined) return;
     const iov = ctx.io orelse return; // pure in-memory runs: no disk, nothing to check
     if (Io.Dir.cwd().access(iov, lr.dir, .{})) |_| return else |_| {}
@@ -9464,10 +9470,12 @@ test "BUG-libnamexmkdir: an inert X statement stands the missing-directory check
     // GH#118b made a missing directory refuse every write. Right for a typo —
     // but it also broke the one pattern that DID work before: `X "mkdir d"` to
     // stage the directory. D-022 makes X inert, so the directory never
-    // appears, and dcreate() is unsupported, leaving a program no way at all
-    // to create one. Once we have declined an OS command we cannot tell "typo"
-    // from "we refused to make this", so the check stands down for the rest of
-    // the run and the write path creates it, as it did before GH#118.
+    // appears. Once we have declined an OS command we cannot tell "typo" from
+    // "we refused to make this", and erroring would make a legal X statement
+    // kill the later steps (D-022(b), D-014) — so the check stands down for
+    // the rest of the run and the write path creates it, as it did before
+    // GH#118. (DCREATE and DLCREATEDIR are the portable ways to make one; the
+    // stand-down is for programs that were written with X instead.)
     {
         var dir = std.testing.tmpDir(.{});
         defer dir.cleanup();
