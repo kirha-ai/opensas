@@ -1,0 +1,2 @@
+rc1=0 rc2=0
+records copied: 2
