@@ -715,6 +715,12 @@ fn noteInvalidNum(pdv: *Pdv, field: []const u8, suppress: u2, line: usize, colno
 /// end-of-RECORD (MISSOVER/TRUNCOVER, handed a one-record window on purpose).
 pub const ListRead = struct { hi: usize, eof: bool = false };
 
+/// First column of a column-input range `s-e` (`spec`, as colSlice takes it).
+fn colRangeStart(spec: []const u8) usize {
+    const dash = std.mem.indexOfScalar(u8, spec, '-');
+    return std.fmt.parseInt(usize, if (dash) |d| spec[0..d] else spec, 10) catch 0;
+}
+
 pub fn readList(pdv: *Pdv, items: []const ast.InputItem, lines: []const []const u8, start: usize, dlm: ?[]const u8, dsd: bool, missover: bool, pos: ?*usize) diag.Error!ListRead {
     try checkInputInformats(pdv, items);
     if (dlm) |d| return readDelim(pdv, items, lines, start, d, dsd, missover, pos);
@@ -865,6 +871,14 @@ pub fn readList(pdv: *Pdv, items: []const ast.InputItem, lines: []const []const 
             if (raw.len > 0) {
                 col = (@intFromPtr(raw.ptr) - @intFromPtr(line.ptr)) + raw.len + 1;
                 fields.index = col - 1;
+                colmode = true;
+            } else if (rstart > line.len) {
+                // A range wholly past the record text still moves the pointer
+                // there (SAS 9.4 M9: `input a $ 1-3 e $ 20-22 @; input x $;` on
+                // a 10-byte record leaves x blank, COLUMN= 11) — the cursor used
+                // to stay put and a following list read re-read old columns.
+                fields.index = line.len;
+                col = line.len + 1;
                 colmode = true;
             }
             if (item.type == .char) {
@@ -1263,7 +1277,9 @@ fn readDelim(pdv: *Pdv, items: []const ast.InputItem, lines: []const []const u8,
         // the pointer sits ON the comma, so z is an empty field → z=.).
         if (item.informat) |inf| if (!item.list_mod and inf.len > 1 and inf[0] == '@') {
             const raw = colSlice(line, inf[1..]);
-            if (raw.len > 0) fpos = (@intFromPtr(raw.ptr) - @intFromPtr(line.ptr)) + raw.len;
+            // A range wholly past the record text still moves the pointer there
+            // (SAS 9.4 M9: DSD `ab,cde,f`, `j $ 15-16` then `j $` → blank, COLUMN= 10).
+            if (raw.len > 0) fpos = (@intFromPtr(raw.ptr) - @intFromPtr(line.ptr)) + raw.len else if (colRangeStart(inf[1..]) > line.len) fpos = line.len;
             const val = std.mem.trim(u8, raw, " \t");
             if (item.type == .char) {
                 _ = try pdv.define(item.name, .char);
