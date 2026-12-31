@@ -1,0 +1,2 @@
+_N_=1 a=ab x=ab
+_N_=2 a=x x=x

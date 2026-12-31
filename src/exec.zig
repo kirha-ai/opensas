@@ -4938,6 +4938,16 @@ pub const Executor = struct {
             self.li.cur += 1;
             self.li.pos = 0;
         }
+        // Every OTHER file's trailing-@ hold ends with the iteration too (SAS
+        // 9.4 M9: `infile u; input a $ @; infile b; input x $ @;` reads a new
+        // record of BOTH files each iteration) — only the current source's
+        // was released, so the first file re-read its held record.
+        for (self.sources.items, 0..) |*src, i| {
+            if (self.cur_src == i or !src.li.hold_iter) continue;
+            src.li.hold_iter = false;
+            src.li.cur += 1;
+            src.li.pos = 0;
+        }
         if (self.li.hold_across) {
             while (self.li.cur < self.li.lines.len and onlyWsFrom(self.li.lines[self.li.cur], self.li.pos)) {
                 self.li.cur += 1;
