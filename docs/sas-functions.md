@@ -412,7 +412,7 @@ they don't block 100% of the *feasible* set.
 - [x] LOGISTIC
 - [x] LOGPDF
 - [x] LOGSDF
-- [x] LOWCASE
+- [x] LOWCASE   (UTF-8 aware, D-038: non-ASCII letters change case as in a SAS 9.4 UTF-8 session; fixtures session_utf8_case, session_utf8_case_table)
 - [x] LPERM
 - [x] LPNORM
 - [x] MAD
@@ -487,7 +487,7 @@ they don't block 100% of the *feasible* set.
 - [x] PROBNEGB
 - [x] PROBNORM
 - [x] PROBT
-- [x] PROPCASE
+- [x] PROPCASE   (UTF-8 aware, D-038: non-ASCII letters change case as in a SAS 9.4 UTF-8 session; fixtures session_utf8_case, session_utf8_case_table)
 - [x] PRXCHANGE
 - [x] PRXMATCH
 - [x] PRXPAREN
@@ -595,7 +595,7 @@ they don't block 100% of the *feasible* set.
 - [x] TZONES2U
 - [x] TZONEU2S
 - [x] UNIFORM
-- [x] UPCASE
+- [x] UPCASE   (UTF-8 aware, D-038: non-ASCII letters change case as in a SAS 9.4 UTF-8 session; fixtures session_utf8_case, session_utf8_case_table)
 - [x] URLDECODE
 - [x] URLENCODE
 - [x] USS

@@ -23,6 +23,7 @@
 //!     subset. No `&&` indirection, autocall, or string-aware keyword scanning.
 
 const std = @import("std");
+const unicode_case = @import("unicode_case.zig");
 const diag = @import("diag.zig");
 const lex = @import("lexer.zig"); // bindVars re-resolves &vars inside string tokens
 const functions = @import("functions.zig"); // %sysfunc routes to the DATA-step table
@@ -786,6 +787,9 @@ fn seedAutomatics(st: *State) Error!void {
     try st.setVar("sysmacroname", "");
     try st.setVar("sysparm", functions.sysparm_text); // GAP-sysparm-opt: the shared session value (reads are live — getVar)
     try st.setVar("sysver", "9.4"); // language compatibility, not runtime identity
+    // D-038: the session encoding is UTF-8. SAS 9.4 M9 (UTF-8 session) prints
+    // the value in lower case; %let refuses it (read-only, see handleLet).
+    try st.setVar("sysencoding", "utf-8");
     // STAT-COMMON-001: report the actual OpenSAS build, never a SAS build ID.
     // Reuse the CLI's -Dversion / git describe / dev metadata on every target.
     try st.setVar("sysvlong4", "opensas " ++ @import("build_options").version);
@@ -3138,8 +3142,9 @@ fn handleLet(st: *State, src: []const u8, from: usize) Error!usize {
     // the same SavedVar scope %local uses, so popScope discards it at %mend.
     // &SYSERR belongs to the step driver: SAS 9.4 refuses the assignment and
     // keeps the value.
-    if (eqi(name, "syserr")) {
-        try st.diags.macroErr(0, "Attempt to assign a value to a read-only symbolic variable (SYSERR).", .{});
+    // &SYSENCODING is the session encoding (D-038): the same refusal, same text.
+    if (eqi(name, "syserr") or eqi(name, "sysencoding")) {
+        try st.diags.macroErr(0, "Attempt to assign a value to a read-only symbolic variable ({s}).", .{try upperDup(st.a, name)});
         return if (k < src.len) k + 1 else k;
     }
     if (st.scopes.items.len > 0 and st.findLocal(name) == null and st.getVar(name) == null)
@@ -3847,9 +3852,13 @@ fn computeMacroFn(a: std.mem.Allocator, kind: MacroFn, args: []const []const u8)
     const s = macroArg(args, 0);
     switch (kind) {
         .upcase, .lowcase => {
-            const o = try a.alloc(u8, s.len);
-            for (s, 0..) |c, i| o[i] = if (kind == .upcase) std.ascii.toUpper(c) else std.ascii.toLower(c);
-            return o;
+            // UTF-8 aware (D-038): SAS 9.4 M9 `%upcase` of `C3A961` is `C38941`,
+            // and a mapping that grows by a byte leaves the text as it was
+            // (`%upcase` of `C990` stays `C990`) — the same rule as UPCASE.
+            return if (kind == .upcase)
+                unicode_case.mapInto(a, s, s.len, .upper)
+            else
+                unicode_case.mapInto(a, s, s.len, .lower);
         },
         .left => return std.mem.trimStart(u8, s, " "),
         .trim => return std.mem.trimEnd(u8, s, " "),
@@ -8352,6 +8361,23 @@ test "BUG-macropctmask: %-escaped specials fold to literals inside quoting fns" 
     const out = try expand(a, "%let x=%str(a%%b%%c);%let y=&x;[&y]", &diags);
     try std.testing.expectEqualStrings("[a%b%c]", out);
     try std.testing.expectEqualStrings("", try diags.render());
+}
+
+test "FEAT-sessionutf8: &SYSENCODING is utf-8 and read-only; %UPCASE/%LOWCASE fold UTF-8" {
+    // SAS 9.4 M9 (UTF-8 session): `%put enc=&sysencoding;` → `enc=utf-8`;
+    // `%let sysencoding=latin1;` → the ERROR below, value kept (D-038).
+    try expectExpand("[&sysencoding]", "[utf-8]");
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var diags = diag.Diagnostics.init(a);
+    const out = try expand(a, "%let SysEncoding=latin1;[&sysencoding]", &diags);
+    try std.testing.expectEqualStrings("[utf-8]", out);
+    try std.testing.expect(std.mem.indexOf(u8, try diags.render(), "Attempt to assign a value to a read-only symbolic variable (SYSENCODING).") != null);
+    // é a → É A and back; ɐ (C990) would grow by a byte and stays.
+    try expectExpand("%upcase(\xC3\xA9a)%qupcase(\xC3\xA9a)", "\xC3\x89A\xC3\x89A");
+    try expectExpand("%lowcase(\xC3\x89A)%qlowcase(\xC3\x89A)", "\xC3\xA9a\xC3\xA9a");
+    try expectExpand("%upcase(\xC9\x90)", "\xC9\x90");
 }
 
 test "GAP-macroautovars: automatic macro variables are seeded" {

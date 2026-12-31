@@ -351,6 +351,7 @@ test {
     _ = @import("eval.zig");
     _ = @import("functions.zig");
     _ = @import("calendar.zig");
+    _ = @import("unicode_case.zig");
     _ = @import("format.zig");
     _ = @import("exec.zig");
     _ = @import("proc.zig");

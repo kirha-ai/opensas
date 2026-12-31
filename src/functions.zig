@@ -15,6 +15,7 @@
 //! the format engine (F1); `input(x,informat)` still ignores its informat.
 
 const std = @import("std");
+const unicode_case = @import("unicode_case.zig");
 const calendar = @import("calendar.zig");
 const eval = @import("eval.zig");
 const pdv_mod = @import("pdv.zig");
@@ -1331,12 +1332,18 @@ pub fn domErrChar(ev: *eval.Evaluator, name: []const u8) Value {
     return .{ .str = "" };
 }
 
-pub fn mapCase(ev: *eval.Evaluator, name: []const u8, args: []const Value, comptime f: fn (u8) u8) eval.Error!Value {
+/// UPCASE / LOWCASE. The session encoding is UTF-8 (D-038), so a non-ASCII
+/// letter changes case too.
+/// ponytail: SAS writes the result into a buffer as long as the ARGUMENT
+/// (trailing blanks included) and drops what does not fit; that only matters
+/// for the few mappings that grow by a byte (`ɐ` C990 → `Ɐ` E2B1AF). A value
+/// arrives here unpadded, so its length is unknown and the result is as long
+/// as it needs to be: right whenever the argument had a spare blank, and it
+/// never drops text. eval.zig `evalCall` applies the exact rule when the
+/// argument is a literal or a declared variable.
+pub fn mapCase(ev: *eval.Evaluator, name: []const u8, args: []const Value, comptime kind: unicode_case.Case) eval.Error!Value {
     if (args.len != 1) return badArity(ev, name, "1", args.len);
-    const s = try toStr(ev, args[0]);
-    const out = try ev.arena.dupe(u8, s);
-    for (out) |*c| c.* = f(c.*);
-    return .{ .str = out };
+    return .{ .str = try unicode_case.mapAlloc(ev.arena, try toStr(ev, args[0]), kind) };
 }
 
 pub fn substr(ev: *eval.Evaluator, name: []const u8, args: []const Value) eval.Error!Value {
