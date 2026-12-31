@@ -1708,10 +1708,7 @@ fn libRemove(arena: std.mem.Allocator, lib: *Library, name: []const u8) bool {
     if (eqi(name[0..dot], "work")) return found;
     const dir = dsfns.librefDir(name[0..dot]) orelse return found;
     if (io.endsWithIgnoreCase(dir, ".sas7bdat") or io.endsWithIgnoreCase(dir, ".xpt")) return found;
-    const member = name[dot + 1 ..];
-    if (lib.evictDirAliases(dir, member)) found = true;
-    if (found) lib.flushDeletedTarget(arena, dir, member);
-    if (!dsfns.isSuppressed(dir, member) and io.deleteMemberFiles(arena, dir, member, false) > 0) found = true;
+    if (io.deleteMemberFiles(arena, dir, name[dot + 1 ..], false) > 0) found = true;
     dsfns.evictDiskCache(name);
     return found;
 }

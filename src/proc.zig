@@ -8231,7 +8231,6 @@ pub fn runContents(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) di
                                 if (io.endsWithIgnoreCase(entry.name, ext)) break entry.name[0 .. entry.name.len - ext.len];
                             } else continue;
                             if (std.mem.indexOfScalar(u8, stem, '.') != null) continue;
-                            if (dsfns.isSuppressed(dir_path, stem)) continue;
                             const full = try std.fmt.allocPrint(arena, "{s}.{s}", .{ libref, stem });
                             if (lib.find(full) == null and dsfns.encryptedOnDisk(full))
                                 return diags.fail(error.ExecError, 0, "ENCRYPTKEY required for {s}. Use explicit DATA= with a key.", .{full});
@@ -8654,21 +8653,14 @@ fn allWildcardLib(name: []const u8) ?[]const u8 {
 
 fn dsKill(arena: std.mem.Allocator, lib: *Library, libname: ?[]const u8) void {
     const work = libname == null or eqi(libname.?, "work");
-    const target_dir = if (!work) dsfns.librefDir(libname.?) else null;
-    const match_dir = if (target_dir) |d| !io.endsWithIgnoreCase(d, ".sas7bdat") and !io.endsWithIgnoreCase(d, ".xpt") else false;
     var i: usize = 0;
     while (i < lib.names.items.len) {
         const nm = lib.names.items[i];
         const dot = std.mem.indexOfScalar(u8, nm, '.');
         const hit = if (work)
             dot == null // an unqualified (WORK) member
-        else if (dot) |d|
-            eqi(nm[0..d], libname.?) or (match_dir and blk: {
-                const ndir = dsfns.librefDir(nm[0..d]) orelse break :blk false;
-                break :blk dsfns.dirsEqual(ndir, target_dir.?);
-            })
         else
-            false;
+            dot != null and eqi(nm[0..dot.?], libname.?);
         if (hit) {
             lib.removeAt(i);
         } else i += 1;
@@ -8677,8 +8669,7 @@ fn dsKill(arena: std.mem.Allocator, lib: *Library, libname: ?[]const u8) void {
     // (BUG-datasetsdeletedisk); the empty stem prefix-matches every member.
     if (!work) {
         const all = std.fmt.allocPrint(arena, "{s}.", .{libname.?}) catch return;
-        _ = unlinkDiskEx(arena, all, true, false);
-        if (target_dir) |dir| lib.clearPendingUnlinksDir(dir);
+        _ = unlinkDisk(arena, all, true);
         dsfns.evictDiskCachePrefix(all);
     }
 }
@@ -8693,41 +8684,23 @@ fn dsDelete(arena: std.mem.Allocator, lib: *Library, name: []const u8) bool {
         found = true;
         break;
     };
-    if (std.mem.indexOfScalar(u8, name, '.')) |dot| {
-        if (!eqi(name[0..dot], "work")) {
-            if (dsfns.librefDir(name[0..dot])) |dir| {
-                const member = name[dot + 1 ..];
-                if (lib.evictDirAliases(dir, member)) found = true;
-                if (found) lib.flushDeletedTarget(arena, dir, member);
-            }
-        }
-    }
     // The on-disk member file too — else the EXIST disk probe (84242c4) still
     // finds it and a later SET resurrects the deleted data (BUG-datasetsdeletedisk).
-    // Skip files suppressed by a deferred CHANGE unlink so `DELETE old;` does
-    // not falsely report found or destroy the deferred source prematurely.
-    if (unlinkDiskEx(arena, name, false, true) > 0) found = true;
+    if (unlinkDisk(arena, name, false) > 0) found = true;
     dsfns.evictDiskCache(name);
     return found;
-}
-
-fn isFileLibref(name: []const u8) bool {
-    const dot = std.mem.indexOfScalar(u8, name, '.') orelse return false;
-    if (eqi(name[0..dot], "work")) return false;
-    const dir = dsfns.librefDir(name[0..dot]) orelse return false;
-    return io.endsWithIgnoreCase(dir, ".sas7bdat") or io.endsWithIgnoreCase(dir, ".xpt");
 }
 
 /// Unlink `lr.member`'s files under a directory libname (`prefix` = the DELETE
 /// `pfx:` wildcard / KILL sweep). One-level/WORK names have no disk side.
 /// ponytail: a single-file libname (path ends .sas7bdat/.xpt) is skipped —
 /// deleting a member of a file-libname waits for a real program to need it.
-fn unlinkDiskEx(arena: std.mem.Allocator, name: []const u8, prefix: bool, skip_suppressed: bool) usize {
+fn unlinkDisk(arena: std.mem.Allocator, name: []const u8, prefix: bool) usize {
     const dot = std.mem.indexOfScalar(u8, name, '.') orelse return 0;
     if (eqi(name[0..dot], "work")) return 0;
     const dir = dsfns.librefDir(name[0..dot]) orelse return 0;
     if (io.endsWithIgnoreCase(dir, ".sas7bdat") or io.endsWithIgnoreCase(dir, ".xpt")) return 0;
-    return io.deleteMemberFilesEx(arena, dir, name[dot + 1 ..], prefix, skip_suppressed);
+    return io.deleteMemberFiles(arena, dir, name[dot + 1 ..], prefix);
 }
 
 /// Delete every member whose (WORK-stripped) name starts with `pfx` — the
@@ -8735,34 +8708,15 @@ fn unlinkDiskEx(arena: std.mem.Allocator, name: []const u8, prefix: bool, skip_s
 /// (BUG-datasetsdeletedisk). Returns how many members/files went.
 fn dsDeletePrefix(arena: std.mem.Allocator, lib: *Library, pfx: []const u8) usize {
     const q = stripWorkPrefix(pfx);
-    const pdot = std.mem.indexOfScalar(u8, q, '.');
-    const pdir = if (pdot) |d| dsfns.librefDir(q[0..d]) else null;
-    const pmem = if (pdot) |d| q[d + 1 ..] else "";
-    const match_dir = if (pdir) |d| !io.endsWithIgnoreCase(d, ".sas7bdat") and !io.endsWithIgnoreCase(d, ".xpt") else false;
     var removed: usize = 0;
     var i: usize = 0;
     while (i < lib.names.items.len) {
-        const nm = lib.names.items[i];
-        const sw = stripWorkPrefix(nm);
-        var hit = std.ascii.startsWithIgnoreCase(sw, q);
-        if (!hit and match_dir) {
-            if (std.mem.indexOfScalar(u8, sw, '.')) |ndot| {
-                if (dsfns.librefDir(sw[0..ndot])) |ndir| {
-                    if (dsfns.dirsEqual(ndir, pdir.?) and std.ascii.startsWithIgnoreCase(sw[ndot + 1 ..], pmem)) hit = true;
-                }
-            }
-        }
-        if (hit) {
+        if (std.ascii.startsWithIgnoreCase(stripWorkPrefix(lib.names.items[i]), q)) {
             lib.removeAt(i);
-            if (std.mem.indexOfScalar(u8, nm, '.')) |dot| {
-                if (!eqi(nm[0..dot], "work")) {
-                    if (dsfns.librefDir(nm[0..dot])) |dir| lib.flushDeletedTarget(arena, dir, nm[dot + 1 ..]);
-                }
-            }
             removed += 1;
         } else i += 1;
     }
-    const disk_removed = unlinkDiskEx(arena, pfx, true, true);
+    const disk_removed = unlinkDisk(arena, pfx, true);
     dsfns.evictDiskCachePrefix(pfx);
     return removed + disk_removed;
 }
@@ -9650,39 +9604,22 @@ pub fn runDatasets(cx: ProcCtx, out: *std.ArrayList(u8), toks: []const Token) di
             var k: usize = 1;
             while (k + 2 < stmt.len + 1 and k + 2 <= stmt.len) : (k += 3) {
                 if (stmt[k].tag == .name and stmt[k + 1].tag == .eq and stmt[k + 2].tag == .name) {
-                    const oldq = try dsQualify(arena, libname, stmt[k].text);
-                    const newq = try dsQualify(arena, libname, stmt[k + 2].text);
-                    if (lib.readonlyOut(oldq)) return lib.failReadonly(oldq);
-                    if (lib.invalidOut(oldq)) return lib.failInvalid(oldq);
-                    if (lib.readonlyOut(newq)) return lib.failReadonly(newq);
-                    if (lib.invalidOut(newq)) return lib.failInvalid(newq);
-                    if (isFileLibref(oldq) or isFileLibref(newq))
-                        return failGap(diags, kw.line, "PROC DATASETS: CHANGE on a single-file libref is not supported", .{});
-                    if (lib.encryptedMember(oldq) != null or (lib.find(oldq) == null and dsfns.encryptedOnDisk(oldq)) or dsfns.encryptedOnDisk(newq))
-                        return failGap(diags, kw.line, "PROC DATASETS: CHANGE involving an encrypted member is not supported", .{});
                     // BUG-datasetschange F1: SAS errors when the target name is
                     // already taken — renaming anyway produced two same-named
                     // members (one shadowed/destroyed). A free target renames as before.
-                    if (lib.find(newq) != null or dsfns.onDisk(newq))
+                    const newq = try dsQualify(arena, libname, stmt[k + 2].text);
+                    if (lib.find(newq) != null)
                         return diags.fail(error.ExecError, stmt[k].line, "PROC DATASETS: cannot CHANGE {s} to {s}: a member named {s} already exists", .{ stmt[k].text, stmt[k + 2].text, stmt[k + 2].text });
                     // Under NOWARN a missing old-name is skipped silently and the
                     // remaining pairs still rename (GH#66, SAS run); without it
                     // SAS errors and abandons the RUN group, which stays loud here.
                     // The skip needs the member PROVABLY absent: a disk-only
                     // member we cannot rename is still a loud gap.
-                    if (!try dsRename(lib, oldq, newq)) {
-                        if (!(nowarn and !dsfns.onDisk(oldq)))
-                            unsupported("PROC DATASETS: CHANGE member not found");
-                    } else {
-                        // Defer the on-disk unlink of `oldq` until writeLibOutputs
-                        // (or a LIBNAME rebind flush) verifies `newq` was written
-                        // to the same directory. Suppress `oldq` in dsfns so all
-                        // disk readers treat it as gone immediately.
-                        try lib.recordChangeRename(oldq, newq);
-                        dsfns.unsuppressDisk(newq);
-                        dsfns.evictDiskCache(oldq);
-                        dsfns.evictDiskCache(newq);
-                    }
+                    const oldq = try dsQualify(arena, libname, stmt[k].text);
+                    if (lib.encryptedMember(oldq) != null or (lib.find(oldq) == null and dsfns.encryptedOnDisk(oldq)) or dsfns.encryptedOnDisk(newq))
+                        return failGap(diags, kw.line, "PROC DATASETS: CHANGE involving an encrypted member is not supported", .{});
+                    if (!try dsRename(lib, oldq, newq) and !(nowarn and !dsfns.onDisk(oldq)))
+                        unsupported("PROC DATASETS: CHANGE member not found");
                 } else break;
             }
         } else if (tkKw(kw, "append")) {

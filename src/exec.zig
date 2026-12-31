@@ -209,18 +209,6 @@ pub const Library = struct {
     /// SHA-256 tags of the keys used to open or create encrypted members.
     /// A later read must supply the same key. This map holds no raw keys.
     loaded_encrypted: std.StringHashMapUnmanaged(EncryptedMember) = .empty,
-    /// Disk members renamed by PROC DATASETS CHANGE whose old files are unlinked
-    /// only after `writeLibOutputs` persists the renamed targets (preventing
-    /// data loss if an early error aborts before write-back).
-    pending_unlinks: std.ArrayList(PendingUnlink) = .empty,
-
-    pub const PendingUnlink = struct {
-        dir: []const u8,
-        libref: []const u8,
-        old_member: []const u8,
-        target_member: []const u8,
-        unlink_old: bool = true,
-    };
 
     pub const EncryptedMember = struct {
         tag: [32]u8,
@@ -321,6 +309,7 @@ pub const Library = struct {
             cur = next;
         }
         self.sweepDeferredFrees();
+        dsfns.sweepRetiredDisk();
     }
 
     /// Mark that replaced datasets may be read by later continuation steps.
@@ -334,6 +323,7 @@ pub const Library = struct {
         if (!self.hold_retired) return;
         self.hold_retired = false;
         self.sweepDeferredFrees();
+        dsfns.sweepRetiredDisk();
     }
 
     /// Remove member at slot `i` and immediately free its memory if safe.
@@ -359,135 +349,6 @@ pub const Library = struct {
             _ = self.loaded_encrypted.remove(e.key_ptr.*);
             return;
         };
-    }
-
-    /// Evict any in-memory alias (e.g. `o2.a` when `o` and `o2` point to the
-    /// same directory) whose `(dir, member)` matches, so a CHANGE, DELETE, or
-    /// PROC COPY on one libref never leaves a stale copy under another libref.
-    /// Returns true if at least one member was removed.
-    pub fn evictDirAliases(self: *Library, dir: []const u8, member: []const u8) bool {
-        var removed = false;
-        var i: usize = 0;
-        while (i < self.names.items.len) {
-            const nm = self.names.items[i];
-            const match = blk: {
-                const dot = std.mem.lastIndexOfScalar(u8, nm, '.') orelse break :blk false;
-                if (std.ascii.eqlIgnoreCase(nm[0..dot], "work")) break :blk false;
-                const ldir = dsfns.librefDir(nm[0..dot]) orelse break :blk false;
-                break :blk dsfns.dirsEqual(ldir, dir) and std.ascii.eqlIgnoreCase(nm[dot + 1 ..], member);
-            };
-            if (match) {
-                self.removeAt(i);
-                removed = true;
-            } else i += 1;
-        }
-        return removed;
-    }
-
-    /// Record a PROC DATASETS CHANGE `oldq=newq` so `oldq`'s on-disk files are
-    /// unlinked only after `newq` (or its final chained rename target) is
-    /// verified written to the same directory.
-    pub fn recordChangeRename(self: *Library, oldq: []const u8, newq: []const u8) std.mem.Allocator.Error!void {
-        const odot = std.mem.lastIndexOfScalar(u8, oldq, '.') orelse return;
-        const ndot = std.mem.lastIndexOfScalar(u8, newq, '.') orelse return;
-        const libref = oldq[0..odot];
-        if (std.ascii.eqlIgnoreCase(libref, "work")) return;
-        const dir = dsfns.librefDir(libref) orelse return;
-        if (io.endsWithIgnoreCase(dir, ".sas7bdat") or io.endsWithIgnoreCase(dir, ".xpt")) return;
-        const old_member = oldq[odot + 1 ..];
-        const new_member = newq[ndot + 1 ..];
-        const new_dup = try self.arena.dupe(u8, new_member);
-        const lib_dup = try self.arena.dupe(u8, libref);
-        // Check before mutating whether `old_member` currently lives unsuppressed
-        // on disk (so swap-backs / 3-way cycles followed by another rename still
-        // record that `old_member` must be unlinked once its new target writes).
-        const old_live_on_disk = !dsfns.isSuppressed(dir, old_member) and dsfns.existsOnDiskDir(dir, old_member);
-        const dir_dup = if (old_live_on_disk) try self.arena.dupe(u8, dir) else "";
-        const old_dup = if (old_live_on_disk) try self.arena.dupe(u8, old_member) else "";
-        if (old_live_on_disk) try self.pending_unlinks.ensureUnusedCapacity(self.arena, 1);
-
-        // Drop any preloaded/cached alias copy of `old_member` under another
-        // libref pointing at `dir` (e.g. `o2.a` after `CHANGE a=b` on `o`).
-        _ = self.evictDirAliases(dir, old_member);
-
-        // Chained rename (`a=b; b=c`): retarget any existing pending rename whose
-        // target was `old_member` so `a`'s unlink now waits on `c` being written.
-        for (self.pending_unlinks.items) |*u| {
-            if (dsfns.dirsEqual(u.dir, dir) and std.ascii.eqlIgnoreCase(u.target_member, old_member)) {
-                u.target_member = new_dup;
-                u.libref = lib_dup;
-            }
-        }
-        if (!old_live_on_disk) return;
-        try dsfns.suppressDisk(oldq);
-        for (self.pending_unlinks.items) |u| {
-            if (u.unlink_old and dsfns.dirsEqual(u.dir, dir) and std.ascii.eqlIgnoreCase(u.old_member, old_member)) return;
-        }
-        self.pending_unlinks.appendAssumeCapacity(.{
-            .dir = dir_dup,
-            .libref = lib_dup,
-            .old_member = old_dup,
-            .target_member = new_dup,
-            .unlink_old = true,
-        });
-    }
-
-    fn hasDirMember(self: *const Library, dir: []const u8, member: []const u8) bool {
-        for (self.names.items) |nm| {
-            const dot = std.mem.lastIndexOfScalar(u8, nm, '.') orelse continue;
-            if (std.ascii.eqlIgnoreCase(nm[0..dot], "work")) continue;
-            const ldir = dsfns.librefDir(nm[0..dot]) orelse continue;
-            if (dsfns.dirsEqual(ldir, dir) and std.ascii.eqlIgnoreCase(nm[dot + 1 ..], member)) return true;
-        }
-        return false;
-    }
-
-    /// Prevent a pending deferred unlink from removing `(dir, member)` because
-    /// `member` is being recreated or copied back into `dir`.
-    pub fn cancelPendingUnlinkDir(self: *Library, dir: []const u8, member: []const u8) void {
-        for (self.pending_unlinks.items) |*u| {
-            if (dsfns.dirsEqual(u.dir, dir) and std.ascii.eqlIgnoreCase(u.old_member, member)) {
-                u.unlink_old = false;
-            }
-        }
-    }
-
-    /// Cancel a pending deferred unlink if `name` is recreated or renamed back.
-    pub fn cancelPendingUnlink(self: *Library, name: []const u8) void {
-        if (self.pending_unlinks.items.len == 0) return;
-        const dot = std.mem.lastIndexOfScalar(u8, name, '.') orelse return;
-        const dir = dsfns.librefDir(name[0..dot]) orelse return;
-        self.cancelPendingUnlinkDir(dir, name[dot + 1 ..]);
-    }
-
-    /// When a rename target (`target_member` in `dir`) is explicitly deleted
-    /// (PROC DELETE / DATASETS DELETE / SQL DROP TABLE), unlink its deferred
-    /// pre-rename disk file immediately so the old name does not survive.
-    pub fn flushDeletedTarget(self: *Library, arena: std.mem.Allocator, dir: []const u8, target_member: []const u8) void {
-        var i: usize = 0;
-        while (i < self.pending_unlinks.items.len) {
-            const u = self.pending_unlinks.items[i];
-            if (dsfns.dirsEqual(u.dir, dir) and std.ascii.eqlIgnoreCase(u.target_member, target_member)) {
-                if (u.unlink_old and !self.hasDirMember(u.dir, u.old_member)) {
-                    _ = io.deleteMemberFiles(arena, u.dir, u.old_member, false);
-                    dsfns.unsuppressDiskDir(u.dir, u.old_member);
-                    dsfns.evictDiskCacheDir(u.dir, u.old_member);
-                }
-                _ = self.pending_unlinks.swapRemove(i);
-            } else i += 1;
-        }
-    }
-
-    /// Drop all pending deferred unlinks and disk suppressions for `dir` (after KILL).
-    pub fn clearPendingUnlinksDir(self: *Library, dir: []const u8) void {
-        var i: usize = 0;
-        while (i < self.pending_unlinks.items.len) {
-            if (dsfns.dirsEqual(self.pending_unlinks.items[i].dir, dir)) {
-                _ = self.pending_unlinks.swapRemove(i);
-            } else i += 1;
-        }
-        dsfns.clearSuppressedDir(dir);
-        dsfns.evictDiskCacheAllInDir(dir);
     }
 
     /// Free all owned datasets remaining in the library (and any deferred frees).
@@ -729,12 +590,6 @@ pub const Library = struct {
         const sysnobs_val = try std.fmt.allocPrint(self.arena, "{d}", .{ds.rowCount()});
         try self.macro_vars.ensureUnusedCapacity(self.arena, 2);
         try self.putInput(name, ds);
-        // Only genuine creations/replacements (never read-only disk loads via
-        // putInput) unhide a previously CHANGE-renamed name. Pending unlinks
-        // stay armed until writeLibOutputs/flushLibrefBeforeRebind verifies the
-        // recreated member actually wrote to disk (so a 0-col/failed write does
-        // not leave the pre-CHANGE file behind).
-        dsfns.unsuppressDisk(name);
         // BUG-syslastrefresh: a member was just CREATED or REPLACED — refresh
         // &SYSLAST/&SYSNOBS. This is the one place to do it: every producer
         // routes here (272 call sites — the DATA-step output, all 151 proc.zig
@@ -785,16 +640,10 @@ pub const Library = struct {
         if (existing_slot) |i| if (self.sets.items[i] == ds_in) return;
         // Replace an existing member and immediately free the old one.
         if (existing_slot) |i| {
-            const rename_slot = !std.ascii.eqlIgnoreCase(stripWork(self.names.items[i]), stripWork(name));
-            const new_nm = if (rename_slot) try self.arena.dupe(u8, name) else null;
             const ds = if (self.backing) |b|
                 (if (ds_in.owned_arena != null) ds_in else try Dataset.cloneOwned(b, ds_in, name))
             else
                 ds_in;
-            if (new_nm) |nm_owned| {
-                self.names.items[i] = nm_owned;
-                self.index.clearRetainingCapacity();
-            }
             const old = self.sets.items[i];
             self.sets.items[i] = ds;
             if (old != ds) self.releaseDataset(old);
@@ -824,7 +673,6 @@ pub const Library = struct {
         const owned = try self.arena.dupe(u8, new);
         self.names.items[i] = owned;
         self.sets.items[i].name = owned;
-        self.sets.items[i].read_only_loaded = false;
         self.index.clearRetainingCapacity();
         return true;
     }
@@ -855,23 +703,9 @@ pub const Library = struct {
     }
 
     /// Ground-truth linear scan for the WORK-stripped name `s` — the fallback that
-    /// keeps `find` correct across proc.zig's direct renames/deletes (PERF-libscan)
-    /// and resolves same-directory alias librefs (skipping encrypted members so
-    /// unkeyed aliases never bypass ENCRYPTKEY checks).
+    /// keeps `find` correct across proc.zig's direct renames/deletes (PERF-libscan).
     fn scanSlot(self: *const Library, s: []const u8) ?usize {
         for (self.names.items, 0..) |n, i| if (std.ascii.eqlIgnoreCase(stripWork(n), s)) return i;
-        const dot = std.mem.lastIndexOfScalar(u8, s, '.') orelse return null;
-        const dir = dsfns.librefDir(s[0..dot]) orelse return null;
-        if (io.endsWithIgnoreCase(dir, ".sas7bdat") or io.endsWithIgnoreCase(dir, ".xpt")) return null;
-        const member = s[dot + 1 ..];
-        for (self.names.items, 0..) |n, i| {
-            const ndot = std.mem.lastIndexOfScalar(u8, n, '.') orelse continue;
-            if (std.ascii.eqlIgnoreCase(n[0..ndot], "work")) continue;
-            const ndir = dsfns.librefDir(n[0..ndot]) orelse continue;
-            if (!dsfns.dirsEqual(ndir, dir) or !std.ascii.eqlIgnoreCase(n[ndot + 1 ..], member)) continue;
-            if (self.encryptedMember(n) != null) continue;
-            return i;
-        }
         return null;
     }
 
