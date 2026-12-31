@@ -417,10 +417,12 @@ pub const Evaluator = struct {
             diag.markGap();
             return self.diags.fail(error.ExecError, 0, "the name: prefix form of var_list is only supported in function arguments", .{});
         }
-        // `of _numeric_ / _all_ / _character_` — the parser leaves the special
-        // list name; expand it here to the current PDV's matching variables (the
-        // runtime list can't be known at parse time). Skip automatic/helper vars.
-        var argv: std.ArrayList(Value) = .empty;
+        // Stack-backed argument buffer so ordinary calls (<= 16 args) allocate
+        // zero heap bytes instead of leaking a fresh ArrayList(Value) out of the
+        // process arena on every call (GH#123). Calls with more arguments (e.g.
+        // `sum(of x1-x100)`) spill to a freeing allocator released on return.
+        var argv: ArgBuf = .{};
+        defer argv.deinit();
         // BUG-prxmatchpad (GH#28): the SUBJECT of a PRX function — prxmatch(rx,
         // subject), prxchange(rx, times, subject), prxposn(rx, n, source) — is a
         // bare char VARIABLE read PADDED to its declared length: fixed-width
@@ -460,7 +462,7 @@ pub const Evaluator = struct {
                 for (self.pdv.vars.items) |v| {
                     if (isAutoVar(v.name)) continue;
                     if (std.ascii.startsWithIgnoreCase(v.name, pfx)) {
-                        try argv.append(self.arena, v.value);
+                        try argv.append(v.value);
                         matched = true;
                     }
                 }
@@ -477,21 +479,21 @@ pub const Evaluator = struct {
                     diag.markGap();
                     return self.diags.fail(error.ExecError, 0, "an OF name range list is not supported by opensas in this statement", .{});
                 };
-                for (names) |n| try argv.append(self.arena, self.pdv.get(n) orelse Value.missing);
+                for (names) |n| try argv.append(self.pdv.get(n) orelse Value.missing);
                 continue;
             }
             if (arg.* == .variable) if (specialList(arg.variable)) |kind| {
                 // STAT-ARRAYLIST-001: the declare walk froze the variables
                 // defined before this statement (its own target included).
                 if (self.pdv.frozen_of.get(@intFromPtr(arg))) |names| {
-                    for (names) |n| try argv.append(self.arena, self.pdv.get(n) orelse Value.missing);
+                    for (names) |n| try argv.append(self.pdv.get(n) orelse Value.missing);
                     continue;
                 }
                 for (self.pdv.vars.items) |v| {
                     if (isAutoVar(v.name)) continue;
                     const num = v.type == .num;
                     if (kind == .all or (kind == .numeric and num) or (kind == .character and !num))
-                        try argv.append(self.arena, v.value);
+                        try argv.append(v.value);
                 }
                 continue;
             };
@@ -504,7 +506,7 @@ pub const Evaluator = struct {
                 if (self.pdv.indexOf(arg.variable)) |vi| {
                     const vr = self.pdv.vars.items[vi];
                     if (vr.type == .char and vr.len > 0) {
-                        try argv.append(self.arena, .{ .str = try self.concatStr(arg, try self.eval(arg)) });
+                        try argv.append(.{ .str = try self.concatStr(arg, try self.eval(arg)) });
                         continue;
                     }
                 }
@@ -516,26 +518,27 @@ pub const Evaluator = struct {
             if (ai == 0 and (std.ascii.eqlIgnoreCase(c.name, "substr") or std.ascii.eqlIgnoreCase(c.name, "substrn") or
                 std.ascii.eqlIgnoreCase(c.name, "ksubstr") or std.ascii.eqlIgnoreCase(c.name, "ksubstrb")))
             {
-                try argv.append(self.arena, try self.evalPadded(arg));
+                try argv.append(try self.evalPadded(arg));
                 continue;
             }
-            try argv.append(self.arena, try self.eval(arg));
+            try argv.append(try self.eval(arg));
         }
         // BUG-indexblank: searching FOR blanks sees the trailing blanks of a
         // declared-width variable (char values are stored unpadded), so a
         // blank-only search argument pads the source, and itself, to width.
-        if (blankSearchArg(c.name)) |si| if (si < c.args.len and argv.items.len == c.args.len) {
-            const needle = argv.items[si];
+        const args_slice = argv.slice();
+        if (blankSearchArg(c.name)) |si| if (si < c.args.len and args_slice.len == c.args.len) {
+            const needle = args_slice[si];
             if (needle == .str and std.mem.trimEnd(u8, needle.str, " ").len == 0 and
                 (needle.str.len > 0 or c.args[si] == .variable))
             {
-                for ([_]usize{ 0, si }) |ai| if (argv.items[ai] == .str) {
-                    argv.items[ai] = .{ .str = try self.concatStr(&c.args[ai], argv.items[ai]) };
+                for ([_]usize{ 0, si }) |ai| if (args_slice[ai] == .str) {
+                    args_slice[ai] = .{ .str = try self.concatStr(&c.args[ai], args_slice[ai]) };
                 };
             }
         };
         if (self.call_fn) |f| {
-            const result = try f(self, c.name, argv.items);
+            const result = try f(self, c.name, args_slice);
             if (literal_prxparse and result == .num and !result.isMissing())
                 try self.prx_literal_ids.put(self.stateArena(), site, @intFromFloat(result.num));
             return result;
@@ -1514,6 +1517,103 @@ test "BUG-exprnoerrorvar: invalid conversion / div-by-zero in an expression set 
     try f.pdv.set("_error_", .{ .num = 0 });
     _ = try e.eval(b.bin(.mul, b.str("12"), b.num(1)));
     try t.expectEqual(@as(f64, 0), f.pdv.get("_error_").?.num);
+}
+
+/// Small inline argument buffer for `evalCall`: zero heap allocation for
+/// calls with <= 16 arguments; spills to a freeing allocator when wider and
+/// releases on return.
+const ArgBuf = struct {
+    const inline_cap = 16;
+    stack: [inline_cap]Value = undefined,
+    len: usize = 0,
+    overflow: std.ArrayList(Value) = .empty,
+
+    fn overflowAllocator() std.mem.Allocator {
+        return if (@import("builtin").target.cpu.arch.isWasm())
+            std.heap.wasm_allocator
+        else
+            std.heap.smp_allocator;
+    }
+
+    fn append(self: *ArgBuf, v: Value) std.mem.Allocator.Error!void {
+        if (self.overflow.items.len == 0 and self.len < inline_cap) {
+            self.stack[self.len] = v;
+            self.len += 1;
+            return;
+        }
+        const a = overflowAllocator();
+        if (self.overflow.items.len == 0) {
+            try self.overflow.ensureTotalCapacity(a, inline_cap * 2);
+            self.overflow.appendSliceAssumeCapacity(self.stack[0..self.len]);
+        }
+        try self.overflow.append(a, v);
+        self.len += 1;
+    }
+
+    fn slice(self: *ArgBuf) []Value {
+        return if (self.overflow.items.len > 0) self.overflow.items else self.stack[0..self.len];
+    }
+
+    fn deinit(self: *ArgBuf) void {
+        if (self.overflow.capacity > 0) self.overflow.deinit(overflowAllocator());
+    }
+};
+
+test "evalCall: <= 16 args allocate zero bytes from ev.arena (GH#123)" {
+    var f = fixture();
+    defer f.deinit();
+    f.prime();
+    const dummy = struct {
+        fn call(_: *Evaluator, _: []const u8, args: []const Value) Error!Value {
+            var s: f64 = 0;
+            for (args) |a| s += a.num;
+            return .{ .num = s };
+        }
+    }.call;
+    var failing = std.testing.FailingAllocator.init(std.testing.allocator, .{ .fail_index = 0 });
+    var e = Evaluator{
+        .arena = failing.allocator(),
+        .pdv = &f.pdv,
+        .diags = &f.diags,
+        .call_fn = &dummy,
+    };
+    const args_arr = [_]ast.Expr{ .{ .num = 10 }, .{ .num = 3 } };
+    const call_node = ast.Expr{ .call = .{ .name = "mod", .args = &args_arr } };
+    for (0..10_000) |_| {
+        const res = try e.eval(&call_node);
+        try std.testing.expectEqual(@as(f64, 13), res.num);
+    }
+    try std.testing.expectEqual(@as(usize, 0), failing.allocated_bytes);
+}
+
+test "evalCall: > 16 args spill cleanly and free on return (GH#123)" {
+    var f = fixture();
+    defer f.deinit();
+    f.prime();
+    const dummy = struct {
+        fn call(_: *Evaluator, _: []const u8, args: []const Value) Error!Value {
+            var s: f64 = 0;
+            for (args) |a| s += a.num;
+            return .{ .num = s };
+        }
+    }.call;
+    var e = f.ev();
+    e.call_fn = &dummy;
+    var nodes: [25]ast.Expr = undefined;
+    for (0..nodes.len) |i| nodes[i] = .{ .num = @floatFromInt(i + 1) };
+    const call_node = ast.Expr{ .call = .{ .name = "sum", .args = &nodes } };
+    const res = try e.eval(&call_node);
+    try std.testing.expectEqual(@as(f64, 25 * 26 / 2), res.num);
+
+    // Nested >16-arg calls must each keep independent overflow buffers.
+    var inner_nodes: [20]ast.Expr = undefined;
+    for (0..inner_nodes.len) |i| inner_nodes[i] = .{ .num = @floatFromInt(i + 1) };
+    var outer_nodes: [18]ast.Expr = undefined;
+    for (0..17) |i| outer_nodes[i] = .{ .num = 1 };
+    outer_nodes[17] = .{ .call = .{ .name = "sum", .args = &inner_nodes } };
+    const nested = ast.Expr{ .call = .{ .name = "sum", .args = &outer_nodes } };
+    const nres = try e.eval(&nested);
+    try std.testing.expectEqual(@as(f64, 17 + 20 * 21 / 2), nres.num);
 }
 
 test "special missings order: ._ < . < .A < .Z < number (G-specialmiss)" {

@@ -47,7 +47,7 @@ pub const Session = struct {
     pub fn queueUntraced(self: *Session, order: usize, kind: []const u8, bytes: []const u8, object: graph_ods.Object) !bool {
         try self.drawn.append(self.arena, object.name);
         if (self.listing) |dest| if (!dest.accepts(object.path)) return false;
-        try self.prepared.append(self.arena, .{ .order = order, .kind = kind, .bytes = bytes });
+        try self.prepared.append(self.arena, .{ .order = order, .kind = try self.arena.dupe(u8, kind), .bytes = try self.arena.dupe(u8, bytes) });
         return true;
     }
     pub fn queue(self: *Session, order: usize, kind: []const u8, bytes: []const u8, object: graph_ods.Object) !void {
@@ -58,7 +58,7 @@ pub const Session = struct {
                 if (dest.trace) |trace| try trace.plainLine(try std.fmt.allocPrint(self.arena, "Output Added:\n-------------\nName:       {s}\nLabel:      {s}\nData Name:  GRSEG\nPath:       {s}\n-------------", .{ entry, object.label, object.path }));
             } else try dest.traceObject(self.arena, @tagName(object.name), object.label, object.template, object.path);
         }
-        try self.prepared.append(self.arena, .{ .order = order, .kind = kind, .bytes = bytes });
+        try self.prepared.append(self.arena, .{ .order = order, .kind = try self.arena.dupe(u8, kind), .bytes = try self.arena.dupe(u8, bytes) });
     }
     pub fn clear(self: *Session) void {
         self.pending.clearRetainingCapacity();

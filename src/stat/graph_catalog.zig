@@ -75,8 +75,15 @@ pub fn save(a: A, d: *diag.Diagnostics, lib: *Library, catalog: Catalog, request
         if (!std.mem.eql(u8, original, name))
             try d.note(0, "Graph's name, {s}, changed to {s}. {s} is already used or not a valid SAS name.", .{ original, name, original });
     }
-    try lib.catalogs.append(lib.arena, .{ .libname = catalog.libname, .memname = catalog.memname, .objname = name, .objtype = "GRSEG", .objdesc = try lib.arena.dupe(u8, description) });
-    return name;
+    const owned_name = try lib.arena.dupe(u8, name);
+    try lib.catalogs.append(lib.arena, .{
+        .libname = try lib.arena.dupe(u8, catalog.libname),
+        .memname = try lib.arena.dupe(u8, catalog.memname),
+        .objname = owned_name,
+        .objtype = "GRSEG",
+        .objdesc = try lib.arena.dupe(u8, description),
+    });
+    return owned_name;
 }
 
 test "GRSEG entry names follow SAS 9.4M9" {

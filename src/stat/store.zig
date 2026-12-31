@@ -184,13 +184,19 @@ pub fn save(cx: proc.ProcCtx, original_request: Request, model: Model) diag.Erro
         return cx.diags.fail(error.ParseError, request.line, "STORE: invalid item-store name", .{});
     };
     if (cx.lib.readonlyOut(request.name)) return cx.diags.fail(error.ExecError, request.line, "STORE: library is read-only for {s}", .{request.name});
-    const bytes = encode(cx.arena, model) catch |err| {
-        if (err == error.OutOfMemory) return error.OutOfMemory;
-        return cx.diags.fail(error.ExecError, request.line, "STORE: invalid model state ({s})", .{@errorName(err)});
-    };
     if (try path(cx, request.name)) |file_path| {
+        const bytes = encode(cx.arena, model) catch |err| {
+            if (err == error.OutOfMemory) return error.OutOfMemory;
+            return cx.diags.fail(error.ExecError, request.line, "STORE: invalid model state ({s})", .{@errorName(err)});
+        };
         writeAtomic(file_path, bytes) catch return cx.diags.fail(error.ExecError, request.line, "STORE: cannot write {s}", .{file_path});
-    } else try cx.lib.item_stores.put(cx.arena, try cx.arena.dupe(u8, request.name), bytes);
+    } else {
+        const bytes = encode(cx.lib.arena, model) catch |err| {
+            if (err == error.OutOfMemory) return error.OutOfMemory;
+            return cx.diags.fail(error.ExecError, request.line, "STORE: invalid model state ({s})", .{@errorName(err)});
+        };
+        try cx.lib.item_stores.put(cx.lib.arena, try cx.lib.arena.dupe(u8, request.name), bytes);
+    }
     try cx.diags.report(.note, request.line, "PROC {s} generated OpenSAS native model item store {s} (format 1; not SAS binary ITEMSTOR).", .{ model.procedure, request.name });
 }
 pub fn restore(cx: proc.ProcCtx, name: []const u8) diag.Error!Model {

@@ -1,0 +1,13 @@
+                          The CONTENTS Procedure
+
+Data Set Name  e
+Label          Frequency Counts and Percentages
+Observations   19
+Variables      3
+
+              Alphabetic List of Variables and Attributes
+
+#  Variable  Type  Len  Format  Informat  Label
+2  COUNT     Num     8                    Frequency Count
+1  Name      Char    8                    Pupil name
+3  PERCENT   Num     8                    Percent of Total Frequency

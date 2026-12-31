@@ -456,3 +456,27 @@ test "STAT-COMMON-030 DATASETS detects native disk stores across sessions withou
     const restored = try store.restore(.{ .arena = a, .lib = &fresh, .diags = &d }, "saved.fitted");
     try close(m.coefficients[0], restored.coefficients[0]);
 }
+
+test "GH#123 store.save stores in-memory item store in lib.arena across scratch arena deinit" {
+    var lib_arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer lib_arena.deinit();
+    var lib = Library.init(lib_arena.allocator());
+    var ds = try sample(lib_arena.allocator());
+    try lib.put("sample", &ds);
+    var expected: f64 = 0;
+    {
+        var scratch = std.heap.ArenaAllocator.init(t.allocator);
+        defer scratch.deinit();
+        const sa = scratch.allocator();
+        var d = diag.Diagnostics.init(sa);
+        const cx: proc.ProcCtx = .{ .arena = sa, .lib = &lib, .diags = &d };
+        const m = try fitted(cx);
+        expected = m.coefficients[0];
+        try store.save(cx, .{ .name = "work.persisted" }, m);
+    }
+    var read_arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer read_arena.deinit();
+    var d = diag.Diagnostics.init(read_arena.allocator());
+    const restored = try store.restore(.{ .arena = read_arena.allocator(), .lib = &lib, .diags = &d }, "work.persisted");
+    try close(expected, restored.coefficients[0]);
+}

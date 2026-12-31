@@ -145,6 +145,23 @@ pub const Library = struct {
     /// DICTIONARY.CATALOGS.
     catalogs: std.ArrayList(CatalogEntry) = .empty,
     arena: std.mem.Allocator,
+    /// Optional freeing allocator backing per-dataset owned arenas (GH#123).
+    /// When set, `putInput` ensures every stored member owns its own memory
+    /// so overwriting or deleting a member reclaims its RAM immediately.
+    backing: ?std.mem.Allocator = null,
+    /// Owned datasets still referenced by an open SCL cursor or retained by
+    /// REG/GLM; intrusive singly-linked list (zero-allocation, cannot OOM).
+    deferred_frees: ?*Dataset = null,
+    /// Owned datasets replaced or deleted during the current step. They stay
+    /// alive until the step returns because a PROC may still be reading the
+    /// input it replaced via OUT= (MEANS, FREQ, SORT DUPOUT, ...).
+    /// Intrusive singly-linked list (zero-allocation, cannot OOM).
+    step_retired: ?*Dataset = null,
+    step_active: bool = false,
+    /// True after REG/GLM starts: their retained session specs keep a dataset
+    /// pointer across continuation steps, so retired datasets stay alive until
+    /// the run ends.
+    hold_retired: bool = false,
     names: std.ArrayList([]const u8),
     sets: std.ArrayList(*Dataset),
     /// GAP-sysinfometa: DATAn counter. A step that creates a data set without
@@ -208,6 +225,160 @@ pub const Library = struct {
         return .{ .arena = arena, .names = .empty, .sets = .empty };
     }
 
+    /// Create a dataset owned by this library (dedicated arena when `backing` is set).
+    pub fn createDataset(self: *Library, name: []const u8) std.mem.Allocator.Error!*Dataset {
+        if (self.backing) |b| return Dataset.createOwned(b, name);
+        const ds = try self.arena.create(Dataset);
+        ds.* = Dataset.init(self.arena, try self.arena.dupe(u8, name));
+        return ds;
+    }
+
+    fn pushRetired(head: *?*Dataset, ds: *Dataset) void {
+        std.debug.assert(ds.next_retired == null);
+        ds.next_retired = head.*;
+        head.* = ds;
+    }
+
+    pub fn deferredFreeCount(self: *const Library) usize {
+        var n: usize = 0;
+        var cur = self.deferred_frees;
+        while (cur) |ds| : (cur = ds.next_retired) n += 1;
+        return n;
+    }
+
+    /// Release a dataset that was removed or replaced. Defer freeing while it
+    /// may still be read: until step end during a step, or until unpinned for
+    /// open SCL cursors and session-retaining PROCs (REG/GLM continuations).
+    /// Uses intrusive links so retirement never allocates and cannot OOM.
+    pub fn releaseDataset(self: *Library, ds: *Dataset) void {
+        @import("sql.zig").dropConstraintsFor(ds);
+        if (ds.owned_arena == null) return;
+        if (dsfns.isOpen(ds) or self.hold_retired) {
+            pushRetired(&self.deferred_frees, ds);
+            return;
+        }
+        if (self.step_active) {
+            pushRetired(&self.step_retired, ds);
+            return;
+        }
+        ds.deinit();
+    }
+
+    pub fn beginStep(self: *Library) void {
+        self.step_active = true;
+    }
+
+    /// Free any deferred datasets that are no longer pinned by an open SCL
+    /// cursor or a session-retaining PROC (REG/GLM).
+    pub fn sweepDeferredFrees(self: *Library) void {
+        if (self.hold_retired) return;
+        var prev: ?*Dataset = null;
+        var cur = self.deferred_frees;
+        while (cur) |ds| {
+            const next = ds.next_retired;
+            if (dsfns.isOpen(ds)) {
+                prev = ds;
+            } else {
+                if (prev) |p| {
+                    p.next_retired = next;
+                } else {
+                    self.deferred_frees = next;
+                }
+                ds.next_retired = null;
+                @import("sql.zig").dropConstraintsFor(ds);
+                ds.deinit();
+            }
+            cur = next;
+        }
+    }
+
+    /// Release datasets replaced during this step once it is safe to do so,
+    /// and sweep any previously deferred datasets whose SCL cursors closed.
+    pub fn endStep(self: *Library) void {
+        self.step_active = false;
+        var cur = self.step_retired;
+        self.step_retired = null;
+        while (cur) |ds| {
+            const next = ds.next_retired;
+            ds.next_retired = null;
+            if (dsfns.isOpen(ds) or self.hold_retired) {
+                pushRetired(&self.deferred_frees, ds);
+            } else {
+                ds.deinit();
+            }
+            cur = next;
+        }
+        self.sweepDeferredFrees();
+        dsfns.sweepRetiredDisk();
+    }
+
+    /// Mark that replaced datasets may be read by later continuation steps.
+    pub fn holdRetiredDatasets(self: *Library) void {
+        self.hold_retired = true;
+    }
+
+    /// End the continuation-session hold (REG/GLM finished) and free any
+    /// deferred datasets that are no longer pinned by an open SCL cursor.
+    pub fn releaseRetiredHold(self: *Library) void {
+        if (!self.hold_retired) return;
+        self.hold_retired = false;
+        self.sweepDeferredFrees();
+        dsfns.sweepRetiredDisk();
+    }
+
+    /// Remove member at slot `i` and immediately free its memory if safe.
+    pub fn removeAt(self: *Library, i: usize) void {
+        const removed_name = self.names.orderedRemove(i);
+        dsfns.evictDiskCache(removed_name);
+        self.clearOutputIntent(removed_name);
+        self.clearEncryptedMember(removed_name);
+        const removed = self.sets.orderedRemove(i);
+        self.releaseDataset(removed);
+    }
+
+    pub fn clearEncryptedMember(self: *Library, name: []const u8) void {
+        if (self.loaded_encrypted.count() == 0) return;
+        const nm = stripWork(name);
+        var buf: [256]u8 = undefined;
+        if (nm.len <= buf.len) {
+            _ = self.loaded_encrypted.remove(std.ascii.lowerString(buf[0..nm.len], nm));
+            return;
+        }
+        var it = self.loaded_encrypted.iterator();
+        while (it.next()) |e| if (std.ascii.eqlIgnoreCase(e.key_ptr.*, nm)) {
+            _ = self.loaded_encrypted.remove(e.key_ptr.*);
+            return;
+        };
+    }
+
+    /// Free all owned datasets remaining in the library (and any deferred frees).
+    pub fn deinit(self: *Library) void {
+        for (self.sets.items) |ds| {
+            @import("sql.zig").dropConstraintsFor(ds);
+            ds.deinit();
+        }
+        self.sets.clearRetainingCapacity();
+        self.names.clearRetainingCapacity();
+        var cur = self.deferred_frees;
+        self.deferred_frees = null;
+        while (cur) |ds| {
+            const next = ds.next_retired;
+            ds.next_retired = null;
+            @import("sql.zig").dropConstraintsFor(ds);
+            ds.deinit();
+            cur = next;
+        }
+        cur = self.step_retired;
+        self.step_retired = null;
+        while (cur) |ds| {
+            const next = ds.next_retired;
+            ds.next_retired = null;
+            @import("sql.zig").dropConstraintsFor(ds);
+            ds.deinit();
+            cur = next;
+        }
+    }
+
     fn intentKey(self: *Library, name: []const u8) ![]const u8 {
         return try std.ascii.allocLowerString(self.arena, stripWork(name));
     }
@@ -230,11 +401,24 @@ pub const Library = struct {
     }
 
     pub fn clearOutputIntent(self: *Library, name: []const u8) void {
-        const key = self.intentKey(name) catch return;
-        if (self.output_intents.fetchRemove(key)) |kv| {
-            var old = kv.value;
-            old.deinit();
+        if (self.output_intents.count() == 0) return;
+        const nm = stripWork(name);
+        var buf: [256]u8 = undefined;
+        if (nm.len <= buf.len) {
+            if (self.output_intents.fetchRemove(std.ascii.lowerString(buf[0..nm.len], nm))) |kv| {
+                var old = kv.value;
+                old.deinit();
+            }
+            return;
         }
+        var it = self.output_intents.iterator();
+        while (it.next()) |e| if (std.ascii.eqlIgnoreCase(e.key_ptr.*, nm)) {
+            if (self.output_intents.fetchRemove(e.key_ptr.*)) |kv| {
+                var old = kv.value;
+                old.deinit();
+            }
+            return;
+        };
     }
 
     pub fn wipeOutputIntents(self: *Library) void {
@@ -397,6 +581,14 @@ pub const Library = struct {
     pub fn put(self: *Library, name: []const u8, ds: *Dataset) Error!void {
         if (self.readonlyOut(name)) return self.failReadonly(name);
         if (self.invalidOut(name)) return self.failInvalid(name); // BUG-libnamedircreate GH#118b
+        // Reserve macro-var storage before committing `ds` so an OOM can never
+        // leave `ds` inserted while returning an error (which would double-free
+        // via caller errdefer/defer + Library.deinit).
+        const syslast_key = try self.arena.dupe(u8, "syslast");
+        const sysnobs_key = try self.arena.dupe(u8, "sysnobs");
+        const syslast_val = try qualifiedUpper(self.arena, name);
+        const sysnobs_val = try std.fmt.allocPrint(self.arena, "{d}", .{ds.rowCount()});
+        try self.macro_vars.ensureUnusedCapacity(self.arena, 2);
         try self.putInput(name, ds);
         // BUG-syslastrefresh: a member was just CREATED or REPLACED — refresh
         // &SYSLAST/&SYSNOBS. This is the one place to do it: every producer
@@ -432,31 +624,57 @@ pub const Library = struct {
         // data sets a step only READ. Recorded so nobody mistakes it for settled.
         // The doc's `-1` sentinel ("If the number of observations … was not
         // calculated") never applies to us — rowCount() is always known.
-        try self.setMacroVar("syslast", try qualifiedUpper(self.arena, name));
-        try self.setMacroVar("sysnobs", try std.fmt.allocPrint(self.arena, "{d}", .{ds.rowCount()}));
+        self.macro_vars.putAssumeCapacity(syslast_key, syslast_val);
+        self.macro_vars.putAssumeCapacity(sysnobs_key, sysnobs_val);
     }
 
-    pub fn putInput(self: *Library, name: []const u8, ds: *Dataset) Error!void {
+    pub fn putInput(self: *Library, name: []const u8, ds_in: *Dataset) Error!void {
+        dsfns.evictDiskCache(name);
         // A new member supersedes any pending encryption intent for its old
         // contents, and any on-disk encrypted identity for a same-named input.
         self.clearOutputIntent(name);
         if (self.loaded_encrypted.count() != 0) _ = self.loaded_encrypted.remove(try self.intentKey(name));
-        // Replace an existing member: `data x; … data x; …` re-creates x, and
-        // MODIFY commits the edited master back over itself. Without this, put
-        // appended a duplicate and find (first match) kept returning the stale one.
-        ds.stamp();
-        if (self.slotOf(stripWork(name))) |i| {
+        ds_in.stamp();
+        const existing_slot = self.slotOf(stripWork(name)) orelse self.scanSlot(stripWork(name));
+        // Same pointer re-registered (e.g. in-place PROC SORT): keep as-is.
+        if (existing_slot) |i| if (self.sets.items[i] == ds_in) return;
+        // Replace an existing member and immediately free the old one.
+        if (existing_slot) |i| {
+            const ds = if (self.backing) |b|
+                (if (ds_in.owned_arena != null) ds_in else try Dataset.cloneOwned(b, ds_in, name))
+            else
+                ds_in;
+            const old = self.sets.items[i];
             self.sets.items[i] = ds;
+            if (old != ds) self.releaseDataset(old);
             return;
         }
-        // Index miss → a genuinely new member: append and index it (O(1) create).
-        // ponytail: an in-place PROC DATASETS rename that hid an existing name from
-        // the index could, if that exact name is then re-created, leave a shadowed
-        // duplicate — closed by routing the proc.zig rename through a Library method.
+        // Index miss → a genuinely new member: reserve metadata slots BEFORE
+        // cloning/committing `ds` so an OOM never leaves a caller thinking `ds`
+        // was uncommitted while `self.sets` already owns it.
         const key = try std.ascii.allocLowerString(self.arena, stripWork(name));
-        try self.names.append(self.arena, try self.arena.dupe(u8, name));
-        try self.sets.append(self.arena, ds);
+        const name_copy = try self.arena.dupe(u8, name);
+        try self.names.ensureUnusedCapacity(self.arena, 1);
+        try self.sets.ensureUnusedCapacity(self.arena, 1);
+        const ds = if (self.backing) |b|
+            (if (ds_in.owned_arena != null) ds_in else try Dataset.cloneOwned(b, ds_in, name))
+        else
+            ds_in;
+        self.names.appendAssumeCapacity(name_copy);
+        self.sets.appendAssumeCapacity(ds);
         self.index.put(self.arena, key, self.sets.items.len - 1) catch {};
+    }
+
+    /// Rename a library member in place and clear the name index so the next
+    /// lookup rebuilds it without stale entries.
+    pub fn renameMember(self: *Library, old: []const u8, new: []const u8) Error!bool {
+        const s = stripWork(old);
+        const i = self.slotOf(s) orelse self.scanSlot(s) orelse return false;
+        const owned = try self.arena.dupe(u8, new);
+        self.names.items[i] = owned;
+        self.sets.items[i].name = owned;
+        self.index.clearRetainingCapacity();
+        return true;
     }
 
     pub fn find(self: *Library, name: []const u8) ?*Dataset {
@@ -6792,7 +7010,7 @@ pub const Executor = struct {
             // it already ran above, so there is nothing to defer. Queueing the
             // blank would make the drain lex an empty program.
             if (std.mem.trim(u8, gen, " \t\r\n").len == 0) return;
-            try self.lib.execute_queue.append(self.arena, try self.arena.dupe(u8, gen));
+            try self.lib.execute_queue.append(self.lib.arena, try self.lib.arena.dupe(u8, gen));
             return;
         }
         // ── SCL / utility CALL routines that update their argument variables ──
@@ -8465,8 +8683,9 @@ pub const Executor = struct {
         }
         hashSortEntries(h); // ordered: hash writes rows in key order (BUG-hashordered)
         if (h.ordered != .none) try self.hashReindex(h); // sort moved slots (PERF-hashscan)
-        const ds = try self.arena.create(Dataset);
-        ds.* = Dataset.init(self.arena, dsname);
+        const ds = try self.lib.createDataset(dsname);
+        var ds_committed = false;
+        defer if (!ds_committed and ds.owned_arena != null) ds.deinit();
         const first = if (h.entries.items.len > 0) h.entries.items[0] else null;
         // SAS .output() writes ONLY the DEFINEDATA variables; a key is written only
         // when it is also defined as data (BUG-hashoutputkeys) — keys are not dumped
@@ -8496,10 +8715,11 @@ pub const Executor = struct {
             // (NOTE-dsoptdoublereport). Keep hashOutput's rc=1 contract by
             // watching the diagnostic count across the call.
             const nd = self.diags.count();
-            try io.applyDatasetOptions(self.arena, ds, toks, self.diags, false); // OUTPUT: DKROCOND=WARN
+            try io.applyDatasetOptions(ds.arena, ds, toks, self.diags, false); // OUTPUT: DKROCOND=WARN
             if (self.diags.count() != nd) return 1;
         }
         try self.lib.put(dsname, ds);
+        ds_committed = true;
         return 0;
     }
 
@@ -18295,4 +18515,22 @@ test "STAT-SETEND-001: each SET statement keeps its own END=, NOBS= and IN= valu
         try t.expectEqual(@as(u8, 0), rcOf(&f));
     }
     diag.resetGap();
+}
+
+test "GH#123 hashOutput frees owned dataset arena when dataset option errors" {
+    var f = fixture();
+    defer f.deinit();
+    f.prime();
+    f.lib.backing = std.testing.allocator;
+    defer f.lib.deinit();
+    var x = f.exec();
+    var h = HashObject{ .name = "h" };
+    try h.keys.append(f.a(), "k");
+    try h.datas.append(f.a(), "v");
+    try h.entries.append(f.a(), .{ .keyvals = &.{.{ .num = 1 }}, .datavals = &.{.{ .str = "owned_value" }} });
+    try x.hashes.append(f.a(), &h);
+    const out_arg = [_]ast.HashArg{.{ .name = "dataset", .value = f.e(.{ .str = "out(badopt=1)" }) }};
+    const rc = try x.hashOutput(x.hashes.items[0], &out_arg);
+    try t.expectEqual(@as(f64, 1), rc);
+    try t.expect(f.lib.find("out") == null);
 }

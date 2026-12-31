@@ -404,6 +404,7 @@ pub fn clearLetVars() void {
 /// arena must not be read after that arena is freed).
 pub fn unbindLibrary() void {
     g_lib = null;
+    dsfns.unbind();
 }
 
 /// The session SYSPARM value (GAP-sysparm-opt): ONE value behind all three

@@ -226,7 +226,21 @@ pub fn loadReferenced(a: std.mem.Allocator, lib: *Library, source: []const @impo
             if (!qualified and !split) continue;
             if (lib.find(b.full) == null) {
                 const previous_count = lib.sets.items.len;
-                try lib.putInput(b.full, try b.build(a));
+                if (lib.backing) |bk| {
+                    const oa = try bk.create(std.heap.ArenaAllocator);
+                    oa.* = std.heap.ArenaAllocator.init(bk);
+                    var adopted = false;
+                    defer if (!adopted) {
+                        oa.deinit();
+                        bk.destroy(oa);
+                    };
+                    const ds = try b.build(oa.allocator());
+                    ds.adoptOwnedArena(oa, bk);
+                    try lib.putInput(b.full, ds);
+                    adopted = true;
+                } else {
+                    try lib.putInput(b.full, try b.build(a));
+                }
                 // Loading a system input does not replace an existing implicit
                 // DATA=_LAST_ target. The Library's index is rebuilt on next lookup.
                 if (previous_count > 0) {

@@ -160,12 +160,47 @@ fn pruneConstraints(lib: *const Library) void {
     g_cons_len = keep;
 }
 
-fn registerConstraints(ds: *Dataset, cons: []const Constraint, diags: *diag.Diagnostics) void {
+/// Remove any constraint records bound to `ds` before `ds` is freed (GH#123).
+pub fn dropConstraintsFor(ds: *const Dataset) void {
+    var keep: usize = 0;
+    for (g_cons[0..g_cons_len]) |e| {
+        if (e.ds == ds) continue;
+        g_cons[keep] = e;
+        keep += 1;
+    }
+    g_cons_len = keep;
+}
+
+fn cloneConstraints(a: std.mem.Allocator, cons: []const Constraint) std.mem.Allocator.Error![]const Constraint {
+    const out = try a.alloc(Constraint, cons.len);
+    for (cons, 0..) |c, i| {
+        const cols = try a.alloc([]const u8, c.cols.len);
+        for (c.cols, 0..) |col, j| cols[j] = try a.dupe(u8, col);
+        const pred = try a.alloc(Token, c.pred.len);
+        for (c.pred, 0..) |tok, j| pred[j] = .{ .tag = tok.tag, .text = try a.dupe(u8, tok.text), .line = tok.line };
+        const ref_cols = try a.alloc([]const u8, c.ref_cols.len);
+        for (c.ref_cols, 0..) |col, j| ref_cols[j] = try a.dupe(u8, col);
+        out[i] = .{
+            .kind = c.kind,
+            .cols = cols,
+            .pred = pred,
+            .ref_table = try a.dupe(u8, c.ref_table),
+            .ref_cols = ref_cols,
+        };
+    }
+    return out;
+}
+
+fn registerConstraints(store_arena: std.mem.Allocator, ds: *Dataset, cons: []const Constraint, diags: *diag.Diagnostics) void {
     if (g_cons_len == g_cons.len) {
         diags.report(.err, 0, "PROC SQL: too many constrained tables (limit {d}); constraints on {s} not enforced", .{ g_cons.len, ds.name }) catch {};
         return;
     }
-    g_cons[g_cons_len] = .{ .ds = ds, .cons = cons };
+    const owned = cloneConstraints(store_arena, cons) catch {
+        diags.report(.err, 0, "PROC SQL: out of memory storing constraints on {s}", .{ds.name}) catch {};
+        return;
+    };
+    g_cons[g_cons_len] = .{ .ds = ds, .cons = owned };
     g_cons_len += 1;
 }
 
@@ -986,7 +1021,7 @@ pub fn run(arena: std.mem.Allocator, out: *std.ArrayList(u8), lib: *Library, dia
         // the shared title state (stamped over each SELECT's listing in runStmt),
         // exactly as the top-level global handler does. Not an SQL statement, so it
         // leaves &SQLOBS/&SQLRC untouched.
-        if (try titles.set(arena, diags, stmt)) {
+        if (try titles.set(lib.arena, diags, stmt)) {
             i = if (end < toks.len) end + 1 else end;
             continue;
         }
@@ -1542,7 +1577,7 @@ fn runAlter(arena: std.mem.Allocator, lib: *Library, diags: *diag.Diagnostics, s
                 ds.?.read_only_loaded = false; // BUG-sqldisklibwriteback: schema changed in place → persist
                 if (awidth) |w| ds.?.columns.items[idx].len = w;
                 for (ds.?.rows.items) |*r| { // back-fill existing rows with missing
-                    const nr = try arena.alloc(Value, idx + 1);
+                    const nr = try ds.?.arena.alloc(Value, idx + 1);
                     @memcpy(nr[0..idx], r.*);
                     nr[idx] = missingOf(ty);
                     r.* = nr;
@@ -1573,7 +1608,7 @@ fn runAlter(arena: std.mem.Allocator, lib: *Library, diags: *diag.Diagnostics, s
                 _ = ds.?.columns.orderedRemove(j);
                 ds.?.read_only_loaded = false; // BUG-sqldisklibwriteback: schema changed in place → persist
                 for (ds.?.rows.items) |*r| {
-                    const nr = try arena.alloc(Value, r.len - 1);
+                    const nr = try ds.?.arena.alloc(Value, r.len - 1);
                     @memcpy(nr[0..j], r.*[0..j]);
                     @memcpy(nr[j..], r.*[j + 1 ..]);
                     r.* = nr;
@@ -1592,7 +1627,7 @@ fn runAlter(arena: std.mem.Allocator, lib: *Library, diags: *diag.Diagnostics, s
         var all: std.ArrayList(Constraint) = .empty;
         if (constraintsOf(ds.?)) |old| try all.appendSlice(arena, old);
         try all.appendSlice(arena, acons.items);
-        registerConstraints(ds.?, all.items, diags);
+        registerConstraints(lib.arena, ds.?, all.items, diags);
         // existing rows must comply too (e.g. NOT NULL on a non-empty table,
         // whose back-filled missings violate it) — one ERROR at the first
         // violation; the constraint stays enforced on later INSERT/UPDATE.
@@ -1665,8 +1700,7 @@ fn libRemove(arena: std.mem.Allocator, lib: *Library, name: []const u8) bool {
     const q = stripWorkPrefix(name);
     var found = false;
     for (lib.names.items, 0..) |n, i| if (eqi(stripWorkPrefix(n), q)) {
-        _ = lib.names.orderedRemove(i);
-        _ = lib.sets.orderedRemove(i);
+        lib.removeAt(i);
         found = true;
         break;
     };
@@ -1675,6 +1709,7 @@ fn libRemove(arena: std.mem.Allocator, lib: *Library, name: []const u8) bool {
     const dir = dsfns.librefDir(name[0..dot]) orelse return found;
     if (io.endsWithIgnoreCase(dir, ".sas7bdat") or io.endsWithIgnoreCase(dir, ".xpt")) return found;
     if (io.deleteMemberFiles(arena, dir, name[dot + 1 ..], false) > 0) found = true;
+    dsfns.evictDiskCache(name);
     return found;
 }
 
@@ -1772,8 +1807,11 @@ fn runCreate(arena: std.mem.Allocator, lib: *Library, diags: *diag.Diagnostics, 
         var cons: std.ArrayList(Constraint) = .empty;
         for (try splitTopComma(arena, stmt[bstart..i])) |item|
             try parseColumnOrConstraint(arena, diags, ds, &cons, item);
-        if (cons.items.len > 0) registerConstraints(ds, cons.items, diags);
         try lib.put(name, ds);
+        if (cons.items.len > 0) {
+            const stored = lib.find(name) orelse ds;
+            registerConstraints(lib.arena, stored, cons.items, diags);
+        }
         return;
     }
     unsupported("PROC SQL: unsupported CREATE TABLE");
@@ -2056,7 +2094,7 @@ fn parseColSuffix(arena: std.mem.Allocator, diags: *diag.Diagnostics, ds: *Datas
             i += 2; // past the keyword and `=` (guaranteed progress)
             if (eqi(kw, "label")) {
                 if (atTag(item, i, .string)) {
-                    ds.columns.items[col_idx].label = item[i].text;
+                    ds.columns.items[col_idx].label = try ds.arena.dupe(u8, item[i].text);
                     i += 1;
                 }
             } else if (eqi(kw, "length")) {
@@ -2065,7 +2103,8 @@ fn parseColSuffix(arena: std.mem.Allocator, diags: *diag.Diagnostics, ds: *Datas
                 // captureFmtSpec swallow it into a bogus informat.
                 if (atTag(item, i, .number)) i += 1;
             } else if (try captureFmtSpec(arena, item, &i)) |spec| {
-                if (eqi(kw, "format")) ds.columns.items[col_idx].format = spec else ds.columns.items[col_idx].informat = spec;
+                const owned = try ds.arena.dupe(u8, spec);
+                if (eqi(kw, "format")) ds.columns.items[col_idx].format = owned else ds.columns.items[col_idx].informat = owned;
             }
         } else if (tkKw(item[i], "constraint")) { // a named column-level clause — skip the name, the kind follows
             i += 1;
@@ -2579,7 +2618,14 @@ fn runUpdate(arena: std.mem.Allocator, lib: *Library, diags: *diag.Diagnostics, 
         // BUG-sqlconstraints: keep the original row when the update would
         // violate a constraint (its own pre-update row is excluded from key scans).
         if (try violatesConstraint(arena, lib, diags, ds, cells, ri, stmt[0].line)) continue;
-        ds.rows.items[ri] = cells;
+        const owned = try ds.arena.alloc(Value, cells.len);
+        for (cells, 0..) |v, ci| {
+            owned[ci] = switch (v) {
+                .num => v,
+                .str => |s| .{ .str = try ds.arena.dupe(u8, s) },
+            };
+        }
+        ds.rows.items[ri] = owned;
         // BUG-sqldisklibwriteback: a row was rewritten in place → persist the
         // member. An UPDATE that matches no row never gets here, so a
         // disk-loaded member it did not change is not rewritten.
@@ -2627,7 +2673,7 @@ fn runDelete(arena: std.mem.Allocator, lib: *Library, diags: *diag.Diagnostics, 
             dropped = true;
             break;
         };
-        if (!dropped) try keep.append(arena, r);
+        if (!dropped) try keep.append(ds.arena, r);
     }
     ds.rows = keep;
 }
@@ -4830,7 +4876,9 @@ fn recordSort(ds: *Dataset, sort: ?SortInfo, out_opts: ?[]const Token, diags: *d
         try keys.append(ds.arena, .{ .name = ds.columns.items[j].name, .desc = k.desc });
     }
     if (keys.items.len == 0) return;
-    ds.sorted_by = keys.items;
+    const owned_keys = try ds.arena.alloc(SortedKey, keys.items.len);
+    for (keys.items, 0..) |k, ki| owned_keys[ki] = .{ .name = try ds.arena.dupe(u8, k.name), .desc = k.desc };
+    ds.sorted_by = owned_keys;
     ds.sorted_nodupkey = info.nodupkey and keys.items.len == info.keys.len;
 }
 

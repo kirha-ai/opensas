@@ -18,6 +18,9 @@ const sio = @import("io.zig");
 
 const OpenDs = struct {
     ds: *Dataset,
+    /// When `ds` is a shallow wrapper (e.g. `OPEN('m(TYPE=...)')`), points to
+    /// the backing library dataset whose arena owns its rows and column slices.
+    origin: ?*const Dataset = null,
     open: bool = true,
     cur: usize = 0, // 1-based current observation; 0 = none fetched yet
     row: ?[]const Value = null, // the fetched row (borrowed from ds.rows)
@@ -26,10 +29,62 @@ const OpenDs = struct {
 var g_arena: ?std.heap.ArenaAllocator = null;
 var opens: std.ArrayList(OpenDs) = .empty;
 var bound: ?*Library = null;
+/// Owned disk-only datasets evicted while an SCL cursor was still open;
+/// intrusive list (zero allocation), swept on `close()` and `resetPerRun()`.
+var retired_disk: ?*Dataset = null;
+
+fn freeDiskDataset(ds: *Dataset) void {
+    if (ds.owned_arena != null) ds.deinit();
+}
+
+fn retireDiskDataset(ds: *Dataset) void {
+    if (ds.owned_arena == null) return;
+    const in_step = if (bound) |lib| lib.step_active else false;
+    if (isOpen(ds) or in_step) {
+        std.debug.assert(ds.next_retired == null);
+        ds.next_retired = retired_disk;
+        retired_disk = ds;
+    } else {
+        ds.deinit();
+    }
+}
+
+/// Free evicted disk-only datasets whose SCL cursors are now closed.
+/// Must only be called outside an active step (e.g. from `Library.endStep` or
+/// `close()` when `!lib.step_active`) so PDV strings populated by `CALL SET` +
+/// `FETCH` stay valid until the step finishes.
+pub fn sweepRetiredDisk() void {
+    var prev: ?*Dataset = null;
+    var cur = retired_disk;
+    while (cur) |ds| {
+        const next = ds.next_retired;
+        if (isOpen(ds)) {
+            prev = ds;
+        } else {
+            if (prev) |p| {
+                p.next_retired = next;
+            } else {
+                retired_disk = next;
+            }
+            ds.next_retired = null;
+            ds.deinit();
+        }
+        cur = next;
+    }
+}
 
 /// Drop all handles from a prior run (taste #12) — open dsids point at that
-/// run's (now-freed) Library, the disk-load cache at this module's arena.
+/// run's (now-freed) Library, the disk-load cache at its own per-dataset arenas.
 pub fn resetPerRun() void {
+    for (disk_loaded.items) |e| freeDiskDataset(e.ds);
+    var cur = retired_disk;
+    retired_disk = null;
+    while (cur) |ds| {
+        const next = ds.next_retired;
+        ds.next_retired = null;
+        freeDiskDataset(ds);
+        cur = next;
+    }
     if (g_arena) |*ar| ar.deinit();
     g_arena = null;
     opens = .empty;
@@ -49,6 +104,18 @@ pub fn bind(lib: *Library) void {
     bound = lib;
 }
 
+/// Drop the bound Library pointer when a run or test scope exits.
+pub fn unbind() void {
+    bound = null;
+}
+
+/// True if any open SCL cursor (`OPEN(...)`) currently references `ds`.
+/// Used by `Library.releaseDataset` to defer freeing until session end.
+pub fn isOpen(ds: *const Dataset) bool {
+    for (opens.items) |o| if (o.open and (o.ds == ds or o.origin == ds)) return true;
+    return false;
+}
+
 /// A `libname NAME "dir"` declaration, as bound by the CLI (BUG-existdisk):
 /// EXIST must see members that live on disk in a libref dir even when nothing
 /// preloaded them into memory — a member named only inside macro text is
@@ -62,6 +129,7 @@ var librefs: []const Libref = &.{};
 /// run's libref dirs.
 pub fn bindLibrefs(refs: []const Libref) void {
     librefs = refs;
+    for (disk_loaded.items) |e| retireDiskDataset(e.ds);
     disk_loaded.clearRetainingCapacity();
 }
 
@@ -149,23 +217,62 @@ fn diskPath(name: []const u8) ?[]const u8 {
 /// matter how often a dataset-existence-check pattern re-opens it.
 var disk_loaded: std.ArrayList(struct { name: []const u8, ds: *Dataset }) = .empty;
 
-/// Lazy-load a disk-only member for OPEN, into the dsfns arena — deliberately
-/// NOT into the bound Library, so writeLibOutputs/loaded_ro semantics stay
-/// untouched (GAP-opendisk). Applies the `.labels` sidecar (VARLABEL/VARFMT/
-/// VARINFMT read those attrs). Null when the member isn't on disk or won't parse.
+pub fn evictDiskCache(name: []const u8) void {
+    const nm = std.mem.trim(u8, name, " ");
+    var i: usize = 0;
+    while (i < disk_loaded.items.len) {
+        if (eqi(disk_loaded.items[i].name, nm)) {
+            retireDiskDataset(disk_loaded.orderedRemove(i).ds);
+        } else i += 1;
+    }
+}
+
+pub fn evictDiskCachePrefix(pfx: []const u8) void {
+    const p = std.mem.trim(u8, pfx, " ");
+    var i: usize = 0;
+    while (i < disk_loaded.items.len) {
+        if (std.ascii.startsWithIgnoreCase(disk_loaded.items[i].name, p)) {
+            retireDiskDataset(disk_loaded.orderedRemove(i).ds);
+        } else i += 1;
+    }
+}
+
+/// Lazy-load a disk-only member for OPEN into its own per-dataset arena —
+/// deliberately NOT into the bound Library, so writeLibOutputs/loaded_ro
+/// semantics stay untouched (GAP-opendisk), while evicting or rebinding
+/// reclaims the full file + parsed rows instead of leaking into `g_arena`.
 fn loadFromDisk(name: []const u8) ?*Dataset {
     const nm = std.mem.trim(u8, name, " ");
     for (disk_loaded.items) |e| if (eqi(e.name, nm)) return e.ds;
     const path = diskPath(nm) orelse return null;
-    const a = arena();
-    const bytes = sio.readFileRaw(a, path) orelse return null;
-    const member = nm[(std.mem.lastIndexOfScalar(u8, nm, '.') orelse return null) + 1 ..];
-    const ds = (sio.readByExt(a, path, bytes, member) catch return null) orelse return null;
+    if (std.mem.lastIndexOfScalar(u8, nm, '.') == null) return null;
+    const bk = if (bound) |lib| (lib.backing orelse std.heap.page_allocator) else std.heap.page_allocator;
+    const is_s7 = sio.endsWithIgnoreCase(path, ".sas7bdat");
+    const file_bytes_opt = if (!is_s7) (sio.readFileRaw(bk, path) orelse return null) else null;
+    defer if (file_bytes_opt) |fb| bk.free(fb);
+    const ds_oa = bk.create(std.heap.ArenaAllocator) catch return null;
+    ds_oa.* = std.heap.ArenaAllocator.init(bk);
+    var adopted = false;
+    defer if (!adopted) {
+        ds_oa.deinit();
+        bk.destroy(ds_oa);
+    };
+    const parse_a = ds_oa.allocator();
+    const bytes = if (file_bytes_opt) |fb| fb else (sio.readFileRaw(parse_a, path) orelse return null);
+    const owned_nm = parse_a.dupe(u8, nm) catch return null;
+    const ds = (sio.readByExt(parse_a, path, bytes, owned_nm) catch return null) orelse return null;
+    ds.adoptOwnedArena(ds_oa, bk);
     if (std.mem.lastIndexOfScalar(u8, path, '.')) |ext| { // data path -> sidecar path
-        const lpath = std.fmt.allocPrint(a, "{s}{s}", .{ path[0..ext], sio.label_ext }) catch return null;
-        if (sio.readFileRaw(a, lpath)) |lb| sio.applyLabelSidecar(a, ds, lb) catch {};
+        var lscratch = std.heap.ArenaAllocator.init(bk);
+        defer lscratch.deinit();
+        const la = lscratch.allocator();
+        if (std.fmt.allocPrint(la, "{s}{s}", .{ path[0..ext], sio.label_ext })) |lpath| {
+            if (sio.readFileRaw(la, lpath)) |lb| sio.applyLabelSidecar(la, ds, lb) catch {};
+        } else |_| {}
     }
-    disk_loaded.append(a, .{ .name = a.dupe(u8, nm) catch return null, .ds = ds }) catch return null;
+    const cache_nm = arena().dupe(u8, nm) catch return null;
+    disk_loaded.append(arena(), .{ .name = cache_nm, .ds = ds }) catch return null;
+    adopted = true;
     return ds;
 }
 
@@ -218,9 +325,13 @@ pub fn onDisk(name: []const u8) bool {
 pub fn encryptedOnDisk(name: []const u8) bool {
     const path = diskPath(name) orelse return false;
     if (!sio.endsWithIgnoreCase(path, ".sas7bdat")) return false;
-    const bytes = sio.readFileRaw(std.heap.page_allocator, path) orelse return true;
+    const bytes = sio.readFileRaw(std.heap.page_allocator, path) orelse return false;
     defer std.heap.page_allocator.free(bytes);
-    return (@import("sas7bdat.zig").detectEncryption(bytes) catch return true) != .none;
+    const alg = @import("sas7bdat.zig").detectEncryption(bytes) catch |e| switch (e) {
+        error.UnsupportedEncryption, error.PasswordRequired => return true,
+        else => return false,
+    };
+    return alg != .none;
 }
 
 /// OPEN(member): a positive dsid, or 0 if the table does not exist. A member
@@ -237,8 +348,11 @@ pub fn open(name: []const u8) f64 {
         const src = find(ov.member) orelse loadFromDisk(ov.member) orelse return 0;
         const copy = arena().create(Dataset) catch return 0;
         copy.* = src.*;
+        copy.owned_arena = null;
+        copy.backing = null;
+        copy.next_retired = null;
         copy.ds_type = std.ascii.allocUpperString(arena(), ov.type_name) catch return 0;
-        opens.append(arena(), .{ .ds = copy }) catch return 0;
+        opens.append(arena(), .{ .ds = copy, .origin = src }) catch return 0;
         return @floatFromInt(opens.items.len);
     }
     // OPEN has no authenticated credential here, even after a keyed SET.
@@ -289,6 +403,14 @@ pub fn close(dsid: f64) f64 {
     const o = entry(dsid) orelse return -1;
     o.open = false;
     o.row = null;
+    if (bound) |lib| {
+        if (!lib.step_active) {
+            sweepRetiredDisk();
+            lib.sweepDeferredFrees();
+        }
+    } else {
+        sweepRetiredDisk();
+    }
     return 0;
 }
 
@@ -306,10 +428,14 @@ pub fn attrn(dsid: f64, attr: []const u8) f64 {
     return miss;
 }
 
-/// ATTRC(dsid, attr): a character attribute — currently MEMNAME (the table name).
+/// ATTRC(dsid, attr): a character attribute — MEMNAME (member name without
+/// libref), TYPE, LABEL.
 pub fn attrc(dsid: f64, attr: []const u8) []const u8 {
     const o = entry(dsid) orelse return "";
-    if (eqi(attr, "MEMNAME")) return o.ds.name;
+    if (eqi(attr, "MEMNAME")) {
+        if (std.mem.lastIndexOfScalar(u8, o.ds.name, '.')) |dot| return o.ds.name[dot + 1 ..];
+        return o.ds.name;
+    }
     // STAT-DATASET-001: the data set TYPE= attribute, blank for an ordinary set (SAS).
     if (eqi(attr, "TYPE")) return o.ds.ds_type orelse "";
     // STAT-DATASET-003: the data set label (S154 Figure A.2), blank when unset.

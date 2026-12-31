@@ -1,0 +1,29 @@
+                          The CONTENTS Procedure
+
+Data Set Name  u1
+Label          My label
+Data Set Type  OUT
+Observations   1
+Variables      1
+
+              Alphabetic List of Variables and Attributes
+
+#  Variable  Type  Len  Format  Informat  Label
+1  mean_x    Num     8                    the mean, Height
+Obs    mean_x
+
+  1   62.3368
+                          The CONTENTS Procedure
+
+Data Set Name  u2
+Label          Summary Statistics
+Data Set Type  OUTTABLE
+Observations   2
+Variables      3
+
+              Alphabetic List of Variables and Attributes
+
+#  Variable  Type  Len  Format  Informat  Label
+2  _MEAN_    Num     8                    Mean
+3  _STD_     Num     8                    Standard Deviation
+1  _VAR_     Char    8                    Variable Name
