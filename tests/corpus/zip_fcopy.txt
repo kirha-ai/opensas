@@ -1,0 +1,81 @@
+A: a member to TEMP
+a.csv rc=0 msg= 
+A: a member to TEMP
+l=3 x,y
+l=3 1,2
+l=3 3,4
+B: CRLF member
+crlf.csv rc=0 msg= 
+B: CRLF member
+l=3 p,q
+l=3 5,6
+l=3 7,8
+C: no final line end; empty; directory entry
+nonl.txt rc=0 msg= 
+C: no final line end; empty; directory entry
+l=5 first
+l=15 last-no-newline
+C: no final line end; empty; directory entry
+empty.txt rc=0 msg= 
+C: no final line end; empty; directory entry
+meta/ rc=0 msg= 
+D: byte order mark
+bom.csv rc=0 msg= 
+D: byte order mark
+l=3 k,n
+l=5 one,1
+l=5 two,2
+D: byte order mark
+h=6B202020 b=n
+h=6F6E6520 b=1
+h=74776F20 b=2
+E: LRECL
+source lrecl=3 rc=-7440230 msg=WARNING: 2 records were truncated when the FCOPY function read from fileref SRC.
+E: LRECL
+l=3 fir
+l=3 las
+E: LRECL
+target lrecl=3 rc=-7440230 msg=WARNING: 0 records were truncated when the FCOPY function read from fileref SRC.
+E: LRECL
+l=3 fir
+l=3 las
+E: LRECL
+long, default rc=-7440230 msg=WARNING: 1 records were truncated when the FCOPY function re
+E: LRECL
+_N_=1 l=5
+_N_=2 l=32767
+_N_=3 l=5
+E: LRECL
+long, lrecl=50000 rc=0
+E: LRECL
+_N_=1 l=5
+_N_=2 l=40000
+_N_=3 l=5
+F: DISK to DISK
+rc=0
+F: DISK to DISK
+l=3 h=6B2C6E202020
+l=5 h=616220202020
+l=4 h=6C6173742020
+F: DISK to DISK
+replace rc=0
+F: DISK to DISK
+new
+G: failures
+unassigned target rc=20004 msg=ERROR: No logical assign for filename NODST.
+unassigned source rc=20004 msg=ERROR: No logical assign for filename NOSRC.
+both unassigned rc=20004 msg=ERROR: No logical assign for filename NOPE1.
+no MEMBER= rc=20029 msg=ERROR: Insufficient authorization to access tests/corpus/includes/zip_main.zip.
+no archive rc=10005
+m1=ERROR: Open failure for tests/corpus/includes/no_s
+m2=uch_archive.zip during attempt to create a local file handle.
+not a zip rc=10005
+m1=ERROR: The file "tests/corpus/includes/zip_notzip.
+m2=zip" exists and is not a zip file.  The output file must be a zip file.
+no source file rc=20006 msg=ERROR: Physical file does not exist, tests/corpus/includes/zip_dir/no_such_file.txt.
+source is a directory rc=20002 msg=ERROR: Invalid file, tests/corpus/includes/zip_dir.
+target directory missing rc=20006
+msg=ERROR: Physical file does not exist, tests/corpus/includes/zip_dir/no_such_dir/x.out.
+_ERROR_=0
+H: %SYSFUNC
+rc=0 records=3

@@ -33,6 +33,7 @@ const Dataset = @import("dataset.zig").Dataset;
 const eval = @import("eval.zig");
 const io = @import("io.zig");
 const transcode = @import("transcode.zig");
+const zip = @import("zip.zig"); // INFILE on a FILENAME ZIP member
 const format = @import("format.zig");
 const lex = @import("lexer.zig");
 const dsfns = @import("dsfns.zig"); // SCL dataset access, for CALL LABEL
@@ -2863,7 +2864,7 @@ pub const Executor = struct {
             .call => |c| {
                 inline for (.{ "substr", "substrn", "ksubstr", "ksubstrb", "upcase", "lowcase", "kupcase", "klowcase", "strip", "trim", "left", "compress", "translate", "propcase", "reverse", "compbl", "scan", "scanq" }) |f|
                     if (eqi(c.name, f)) return if (c.args.len > 0) self.exprDescLen(&c.args[0]) else null;
-                inline for (.{ "cat", "cats", "catt", "catx", "tranwrd", "repeat", "ifc", "coalescec", "quote", "vvalue", "vvaluex", "dcreate" }) |f|
+                inline for (.{ "cat", "cats", "catt", "catx", "tranwrd", "repeat", "ifc", "coalescec", "quote", "vvalue", "vvaluex", "dcreate", "dread" }) |f|
                     if (eqi(c.name, f)) return 200;
                 inline for (.{ "byte", "char", "first" }) |f|
                     if (eqi(c.name, f)) return 1;
@@ -4370,6 +4371,43 @@ pub const Executor = struct {
     /// OBS=/LINESIZE= apply after (FEAT-infileobslinesize). An OPEN error is a
     /// HARD SAS error ("Physical file does not exist"), reported loud, never a
     /// silent 0-obs step (ISS-infilemissing). No Io (unit tests) → no records.
+    /// The bytes of `member` in the ZIP archive at `path`, for INFILE on a
+    /// ZIP fileref. Every failure stops the step with an ERROR; the wording is
+    /// real SAS 9.4M9's where SAS has one (its messages carry the absolute
+    /// path, these the path as the FILENAME statement gave it):
+    ///   - the archive cannot be opened: "Open failure for <path> during
+    ///     attempt to create a local file handle.";
+    ///   - the file is not a ZIP: `The file "<path>" exists and is not a zip
+    ///     file.  The output file must be a zip file.`;
+    ///   - no member named (`infile z;` without MEMBER=): "Insufficient
+    ///     authorization to access <path>.";
+    ///   - no such member — names match exactly, so `A.CSV`, `./a.csv` and
+    ///     `meta` (for `meta/`) are all missing: "Entry <m> in zip file
+    ///     <path> does not exist." and "Physical file does not exist, <m>.".
+    /// Zip64, an encrypted member, a compression method other than stored
+    /// and deflate, and a damaged archive are named gaps (rc 2): SAS reads or
+    /// rejects them in its own way, opensas never guesses at the bytes.
+    fn readZipMember(self: *Executor, path: []const u8, member: []const u8) Error![]const u8 {
+        const bytes = io.readFileRaw(self.arena, path) orelse
+            return self.diags.fail(error.ExecError, 0, "Open failure for {s} during attempt to create a local file handle.", .{path});
+        const list = zip.entries(self.arena, bytes) catch |e| switch (e) {
+            error.NotZip => return self.diags.fail(error.ExecError, 0, "The file \"{s}\" exists and is not a zip file.  The output file must be a zip file.", .{path}),
+            else => return self.zipGap(path, e),
+        };
+        if (member.len == 0)
+            return self.diags.fail(error.ExecError, 0, "Insufficient authorization to access {s}.", .{path});
+        const entry = zip.find(list, member) orelse {
+            self.diags.report(.err, 0, "Entry {s} in zip file {s} does not exist.", .{ member, path }) catch {};
+            return self.diags.fail(error.ExecError, 0, "Physical file does not exist, {s}.", .{member});
+        };
+        return zip.extract(self.arena, bytes, entry) catch |e| self.zipGap(path, e);
+    }
+
+    fn zipGap(self: *Executor, path: []const u8, err: zip.Error) Error {
+        const what = zip.describe(err) orelse return error.OutOfMemory;
+        return failGap(self.diags, "ZIP archive {s}: {s}", .{ path, what });
+    }
+
     fn readInfileLines(self: *Executor, inf: ast.Infile) Error![][]const u8 {
         var lines: [][]const u8 = &.{};
         var trunc: []bool = &.{}; // per record of `lines`: cut to LRECL=
@@ -4379,6 +4417,44 @@ pub const Executor = struct {
             // INFILE DATALINES/CARDS: the block is already in dl_lines (set
             // from the `.datalines` stmt); don't read a file.
             lines = self.dl_lines orelse &.{};
+        } else if (inf.zip_member) |member| {
+            // FILENAME … ZIP (FEAT-filenamezip, GH#139): the records of one
+            // member of the archive at inf.path. Real SAS 9.4M9, each from a
+            // member with those bytes:
+            //   - a record ends at LF and a CR before it is dropped (a CRLF
+            //     member reads `p,q`, length 3); a last record without a line
+            //     end is read; an empty member, or a directory entry
+            //     (`meta/`), has no records;
+            //   - a leading UTF-8 byte order mark is DATA here — `infile
+            //     z(bom.csv) dsd; input a :$20.;` gives a=EFBBBF6B… — unlike
+            //     a DISK file, where SAS drops it (BUG-bomkept). So no
+            //     stripUtf8Bom;
+            //   - LRECL truncates as for a file (a 40000-byte record reads
+            //     32767 by default, 40000 under lrecl=50000).
+            const lrecl = inf.lrecl orelse io.global_lrecl;
+            if (self.refs_infile and lrecl > io.default_lrecl)
+                return self.diags.fail(error.ExecError, 0, "The LRECL / LINESIZE for infile \"{s}\" exceeds the maximum allowable length for an _INFILE_ or _INFILE_= variable (32,767). The DATA STEP will not be executed.", .{inf.path});
+            //   - a converting ENCODING= on the INFILE statement
+            //     (FEAT-encodingopt) was not run against a ZIP member on SAS
+            //     (its byte order mark rule differs from a DISK file's): a
+            //     named gap, never an unconverted read. utf-8 changes nothing.
+            if (inf.encoding) |enc| if (enc.enc != .utf8)
+                return failGap(self.diags, "INFILE ENCODING=\"{s}\" on a ZIP member is not supported", .{enc.name});
+            const text = try self.readZipMember(inf.path, member);
+            var list: std.ArrayList([]const u8) = .empty;
+            var tlist: std.ArrayList(bool) = .empty;
+            var rest = text;
+            while (rest.len > 0) {
+                const nl = std.mem.indexOfScalar(u8, rest, '\n');
+                var rec = std.mem.trimEnd(u8, if (nl) |k| rest[0..k] else rest, "\r");
+                rest = if (nl) |k| rest[k + 1 ..] else "";
+                const cut = rec.len > lrecl;
+                if (cut) rec = rec[0..lrecl];
+                try list.append(self.arena, rec);
+                try tlist.append(self.arena, cut);
+            }
+            lines = list.items;
+            trunc = tlist.items;
         } else if (self.io) |io_| {
             // ponytail: lines still collect in the arena (the .lines driver and
             // io.readList's record-windowing want a slice; true pull-streaming
@@ -10783,7 +10859,7 @@ const char_fns = [_][]const u8{
     "scan",      "scanq",     "translate", "tranwrd", "transtrn", "repeat",    "reverse",
     "quote",     "dequote",   "byte",    "char",     "coalescec", "ifc",
     "choosec",   "symget",    "resolve", "vname",    "vtype",     "vformat",
-    "vinformat", "vlabel",    "dcreate",
+    "vinformat", "vlabel",    "dcreate",   "dread",
     // `__assignc(rhs, n)` — the parser's own assignment-to-length-n-char-var
     // wrapper; its result is char by construction. Missing here, a var first
     // assigned a literal under a (late) LENGTH guessed NUMERIC in the PDV —

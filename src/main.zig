@@ -297,11 +297,19 @@ pub fn interpret(a: std.mem.Allocator, out: *std.ArrayList(u8), diags: *sas.diag
     session.setFilerefResolver(findFilerefUnconverted);
     session.setFilerefBinder(registerFilerefReadTime);
     session.setFilerefTempBinder(registerTemporaryFilenameReadTime);
+    session.setFilerefZipBinder(registerZipFilerefReadTime);
     session.setFilerefClearer(clearFileref);
     session.setFilerefEncodingBinder(registerFilerefEncodingReadTime);
     // PATHNAME() resolves filerefs through the same registry (BUG-pathnamefileref).
-    sas.functions.fileref_path_fn = findFileref;
+    sas.functions.fileref_path_fn = findFilerefAnyDevice;
     defer sas.functions.fileref_path_fn = null;
+    // DOPEN/DNUM/DREAD/DCLOSE/FCOPY (FEAT-filenamezip) need the device too.
+    sas.extfiles.reset(); // no directory handle survives into a new run
+    sas.extfiles.fileref_info_fn = filerefInfo;
+    defer {
+        sas.extfiles.fileref_info_fn = null;
+        sas.extfiles.reset();
+    }
     // GH#13 GAP-callexecutemacro: publish the run's Session to the macro layer
     // so exec.zig's CALL EXECUTE can macro-process its argument at CALL TIME
     // (Macro Language: Reference printed p.123 — macro elements execute
@@ -1314,6 +1322,12 @@ fn runProcHttp(ctx: *StepCtx, toks: []const Token) sas.diag.Error!void {
     // a named gap, refused BEFORE anything is sent.
     if (out_ref) |ref| if (filerefConvertingEncoding(ref.text)) |e|
         return httpGap(d, ref.line, "PROC HTTP: OUT= through a fileref declared with ENCODING=\"{s}\" is not supported (the response body is not converted)", .{e});
+    // OUT= through a ZIP fileref (FEAT-filenamezip): real SAS would write the
+    // body into the archive; opensas has no ZIP writer. A named gap, refused
+    // BEFORE anything is sent — not the "No logical assign" below, which
+    // `findFileref` (blind to ZIP filerefs) would otherwise give.
+    if (out_ref) |ref| if (filerefIsZip(ref.text))
+        return httpGap(d, ref.line, "PROC HTTP: OUT= through a ZIP fileref is not supported (the ZIP access method is read-only)", .{});
     const out_path: ?[]const u8 = if (out_ref) |ref| findFileref(ref.text) orelse {
         // SAS 9.4 M9 words it so (twice), then sends the request anyway and
         // reports `NOTE: 200 OK` with &SYSERR 0 — a response nobody can read.
@@ -2914,6 +2928,7 @@ fn handleGlobal(a: std.mem.Allocator, g: *Globals, diags: *sas.diag.Diagnostics,
                 sas.diag.markGap();
                 return diags.fail(error.ParseError, toks[1].line, "FILENAME concatenation (a parenthesised list of files) is not supported", .{});
             }
+            if (device) |d| if (eqi(d, "zip")) return filenameZip(diags, toks, j);
             if (j < toks.len and toks[j].tag == .string) {
                 if (device) |d| if (!eqi(d, "disk")) {
                     // GAP-gapsexitingone §5d SPLIT: a DOCUMENTED device keyword
@@ -2968,7 +2983,12 @@ fn handleGlobal(a: std.mem.Allocator, g: *Globals, diags: *sas.diag.Diagnostics,
 // Session-wide, like the global OBS=/MISSING= state: paths are token slices
 // (program-lifetime), so no allocation. ponytail: fixed 64 slots — a program
 // declaring more filerefs errors loud rather than silently dropping one.
-const Fileref = struct { name: []const u8, path: []const u8, lrecl: ?[]const u8 = null, encoding: ?[]const u8 = null };
+/// `zip`: a FILENAME … ZIP fileref (FEAT-filenamezip) — `path` is the archive
+/// and `member` its MEMBER= option. Such a fileref is read through INFILE
+/// (resolveFilerefs) and the directory/FCOPY functions (filerefInfo) only:
+/// `findFileref`, the path lookup every other consumer uses, does not see it,
+/// so no reader can take the archive's bytes for a text file.
+const Fileref = struct { name: []const u8, path: []const u8, lrecl: ?[]const u8 = null, encoding: ?[]const u8 = null, zip: bool = false, member: ?[]const u8 = null };
 const max_filerefs = 64;
 var filerefs: [max_filerefs]Fileref = undefined;
 var fileref_count: usize = 0;
@@ -2976,9 +2996,7 @@ var fileref_count: usize = 0;
 fn registerFileref(diags: *sas.diag.Diagnostics, line: usize, name: []const u8, path: []const u8) sas.diag.Error!void {
     for (filerefs[0..fileref_count]) |*f| if (eqi(f.name, name)) { // re-declaration re-binds
         if (!std.mem.eql(u8, f.path, path)) releaseTemporaryFilename(f.path);
-        f.path = path;
-        f.lrecl = null;
-        f.encoding = null;
+        f.* = .{ .name = f.name, .path = path }; // LRECL=, ENCODING=, ZIP and MEMBER= all reset
         return;
     };
     if (fileref_count == max_filerefs) {
@@ -3073,7 +3091,36 @@ fn registerTemporaryFilename(a: std.mem.Allocator, d: *sas.diag.Diagnostics, lin
     try registerFileref(d, line, name, path);
 }
 
+/// The file a DISK or TEMP fileref names. A ZIP fileref is NOT a file path
+/// (see `Fileref`), so it reads as unassigned here.
 fn findFileref(name: []const u8) ?[]const u8 {
+    for (filerefs[0..fileref_count]) |f| if (eqi(f.name, name)) return if (f.zip) null else f.path;
+    return null;
+}
+
+/// The ZIP half of `findFilerefUnconverted`, the lookup handed to every
+/// consumer that reads or writes a fileref AS A FILE (%INCLUDE, SASAUTOS,
+/// PROC IMPORT/EXPORT DATAFILE=/OUTFILE=, a CODE FILE=, PROC HTTP OUT=, …). Real SAS can route those through a ZIP fileref; opensas reads a
+/// ZIP member through INFILE and FCOPY only, so the use is a named gap — said
+/// here, once, because the consumers only see "no such fileref" and would go
+/// on to their own, misleading, file-not-found message.
+fn filerefAsPath(name: []const u8) ?[]const u8 {
+    for (filerefs[0..fileref_count]) |f| if (eqi(f.name, name) and f.zip) {
+        sas.diag.markGap();
+        failLoud("fileref {s} is a ZIP fileref: only INFILE, DOPEN/DNUM/DREAD/DCLOSE and FCOPY read it", .{f.name});
+        return null;
+    };
+    return findFileref(name);
+}
+
+fn filerefIsZip(name: []const u8) bool {
+    for (filerefs[0..fileref_count]) |f| if (eqi(f.name, name)) return f.zip;
+    return false;
+}
+
+/// PATHNAME()'s lookup: any fileref, a ZIP one included — real SAS 9.4M9
+/// returns the archive's path for it, with or without MEMBER=.
+fn findFilerefAnyDevice(name: []const u8) ?[]const u8 {
     for (filerefs[0..fileref_count]) |f| if (eqi(f.name, name)) return f.path;
     return null;
 }
@@ -3087,7 +3134,7 @@ fn findFileref(name: []const u8) ?[]const u8 {
 fn findFilerefUnconverted(name: []const u8) ?[]const u8 {
     if (filerefConvertingEncoding(name)) |e|
         failLoud("fileref {s} was declared with ENCODING=\"{s}\"; only the INFILE and FILE statements convert, a %INCLUDE or a procedure through this fileref is not supported", .{ name, e });
-    return findFileref(name);
+    return filerefAsPath(name); // a ZIP fileref is a named gap there
 }
 
 /// The ENCODING= of fileref `name` when it is one that needs converting
@@ -3103,12 +3150,35 @@ fn filerefConvertingEncoding(name: []const u8) ?[]const u8 {
     return null;
 }
 
+/// The directory-handle functions' and FCOPY's lookup (extfiles.zig).
+fn filerefInfo(name: []const u8) ?sas.extfiles.FilerefInfo {
+    for (filerefs[0..fileref_count]) |f| if (eqi(f.name, name)) return .{
+        .path = f.path,
+        .zip = f.zip,
+        .member = f.member,
+        .lrecl = if (f.lrecl) |n| std.fmt.parseInt(usize, n, 10) catch null else null,
+        .converting = filerefConvertingEncoding(name) != null,
+    };
+    return null;
+}
+
 /// Read-time FILENAME ENCODING= (macro.zig applyFilenameStmt), for a
 /// `%include REF;` read before the statement executes. Silent: the
 /// statement's execution validates the value and reports.
 fn registerFilerefEncodingReadTime(name: []const u8, value: []const u8) void {
     for (filerefs[0..fileref_count]) |*f| if (eqi(f.name, name)) {
         f.encoding = value;
+    };
+}
+
+/// Read-time FILENAME ZIP (macro.zig applyFilenameStmt): bind the archive and
+/// its MEMBER= now, so %SYSFUNC(DOPEN()/FCOPY()) later in the same read see
+/// the fileref. The statement's execution validates the options and rebinds.
+fn registerZipFilerefReadTime(name: []const u8, path: []const u8, member: ?[]const u8) void {
+    registerFilerefReadTime(name, path);
+    for (filerefs[0..fileref_count]) |*f| if (eqi(f.name, name)) {
+        f.zip = true;
+        f.member = member;
     };
 }
 
@@ -3120,6 +3190,8 @@ fn registerFilerefReadTime(name: []const u8, path: []const u8) void {
             f.encoding = null;
         }
         f.path = path;
+        f.zip = false;
+        f.member = null;
         return;
     };
     if (fileref_count == max_filerefs) return; // handleGlobal reports the real error later
@@ -3314,6 +3386,62 @@ fn isMarginOption(name: []const u8) bool {
     return false;
 }
 
+/// `filename REF zip "archive" <MEMBER="name"> <LRECL=n>;` (FEAT-filenamezip,
+/// GH#139) — the READ side of the ZIP access method; toks[j] follows the
+/// device word. The statement only binds: real SAS 9.4M9 accepts it for an
+/// archive that does not exist, and the first USE reports that.
+/// Options, each from a real SAS run of `filename zo zip "…" <option>;`:
+///   MEMBER="name"   the member INFILE REF; and FCOPY read. Matched exactly
+///                   (case, no `./`), trailing blanks included.
+///   LRECL=n         as on a DISK fileref: INFILE truncates there (`lrecl=2`
+///                   reads `x,` from `x,y`), FCOPY cuts and warns.
+///   RECFM=V         the only record form the reader has: inert.
+///   RECFM=<other>, TERMSTR=, ENCODING=, COMPRESSION=, DEBUG, GZIP, FILEEXT
+///                   SAS accepts them; opensas does not implement them →
+///                   a named gap (rc 2), the fileref is NOT assigned.
+///   anything else   SAS: "ERROR 23-2: Invalid option name X." (COMPRESS=,
+///                   BLOCKSIZE= and a typo alike) → user error (rc 1).
+/// Writing through the fileref is refused where it is used (FILE, FCOPY).
+fn filenameZip(diags: *sas.diag.Diagnostics, toks: []const Token, j: usize) sas.diag.Error!void {
+    const line = toks[1].line;
+    if (j >= toks.len or toks[j].tag != .string)
+        return diags.fail(error.ParseError, line, "FILENAME ZIP requires the quoted path of the ZIP file", .{});
+    var member: ?[]const u8 = null;
+    var lrecl: ?[]const u8 = null;
+    var k = j + 1;
+    while (k < toks.len and toks[k].tag != .semicolon and toks[k].tag != .eof) {
+        const t = toks[k];
+        if (t.tag != .name) return diags.fail(error.ParseError, t.line, "unexpected token {s} in the FILENAME statement", .{t.text});
+        const has_value = k + 2 < toks.len and toks[k + 1].tag == .eq;
+        if (eqi(t.text, "member") and has_value and toks[k + 2].tag == .string) {
+            member = toks[k + 2].text;
+        } else if (eqi(t.text, "lrecl") and has_value and toks[k + 2].tag == .number and
+            (std.fmt.parseInt(usize, toks[k + 2].text, 10) catch 0) > 0)
+        {
+            lrecl = toks[k + 2].text;
+        } else if (eqi(t.text, "recfm") and has_value and toks[k + 2].tag == .name and eqi(toks[k + 2].text, "v")) {
+            // inert
+        } else if (eqi(t.text, "member") or eqi(t.text, "lrecl")) {
+            return diags.fail(error.ParseError, t.line, "Invalid value for the {s}= FILENAME ZIP option.", .{t.text});
+        } else {
+            inline for (.{ "recfm", "termstr", "encoding", "compression", "debug", "gzip", "fileext" }) |documented| {
+                if (eqi(t.text, documented)) {
+                    sas.diag.markGap();
+                    return diags.fail(error.ParseError, t.line, "FILENAME ZIP option {s} is not supported (MEMBER= and LRECL= only)", .{t.text});
+                }
+            }
+            return diags.fail(error.ParseError, t.line, "Invalid option name {s}.", .{t.text});
+        }
+        k += if (has_value) 3 else 1;
+    }
+    try registerFileref(diags, line, toks[1].text, toks[j].text);
+    for (filerefs[0..fileref_count]) |*f| if (eqi(f.name, toks[1].text)) {
+        f.zip = true;
+        f.member = member;
+        f.lrecl = lrecl;
+    };
+}
+
 /// The trailing `name=value` options of a FILENAME statement (DISK or TEMP),
 /// from toks[k0] on, for the fileref toks[1] (already registered). Reports
 /// an unsupported or garbage option and returns.
@@ -3389,7 +3517,16 @@ fn applyFilenameOptions(diags: *sas.diag.Diagnostics, toks: []const Token, k0: u
 /// only takes a .string — resolving here as a token patch keeps the parser
 /// untouched). No registered filerefs (the common case) or no match → the
 /// original slice, no copy.
-fn resolveFilerefs(a: std.mem.Allocator, body: []const Token) ![]const Token {
+///
+/// A ZIP fileref (FEAT-filenamezip) becomes the archive's path plus the
+/// parser's internal `__zipmember="name"` INFILE option: `infile REF(member)`
+/// names the member in parentheses — which wins over the fileref's MEMBER=
+/// (real SAS 9.4M9: `filename zm zip "…" member="a.csv"; infile
+/// zm(z_last.txt);` reads z_last.txt) — and a bare `infile REF;` uses MEMBER=.
+/// The member text is taken as written: quoted (`z("my file.txt")`) or bare
+/// (`z(meta/b.txt)`, and `z(my file.txt)` — blanks are kept, as in SAS).
+/// `file REF` on a ZIP fileref is a named gap: there is no ZIP writer.
+fn resolveFilerefs(a: std.mem.Allocator, diags: *sas.diag.Diagnostics, body: []const Token) ![]const Token {
     if (fileref_count == 0) return body;
     var patched: std.ArrayList(Token) = .empty;
     var done: usize = 0; // body tokens already copied into `patched`
@@ -3400,8 +3537,58 @@ fn resolveFilerefs(a: std.mem.Allocator, body: []const Token) ![]const Token {
             if (eqi(f.name, body[i + 1].text)) break f;
         } else continue;
         const line = body[i + 1].line;
+        var next = i + 2; // first body token not consumed by the reference
+        var zip_member: ?[]const u8 = null;
+        if (ref.zip) {
+            if (eqi(t.text, "file")) {
+                sas.diag.markGap();
+                return diags.fail(error.ParseError, line, "FILE {s}: writing a ZIP file is not supported (the ZIP access method is read-only)", .{body[i + 1].text});
+            }
+            zip_member = ref.member orelse ""; // "" → the step reports SAS's error
+            if (next < body.len and body[next].tag == .lparen) {
+                var close = next + 1;
+                while (close < body.len and body[close].tag != .rparen and body[close].tag != .semicolon) close += 1;
+                if (close >= body.len or body[close].tag != .rparen or close == next + 1)
+                    return diags.fail(error.ParseError, line, "INFILE {s}(…): expected a member name in parentheses", .{body[i + 1].text});
+                const inner = body[next + 1 .. close];
+                if (inner.len == 1 and inner[0].tag == .string) {
+                    zip_member = inner[0].text;
+                } else {
+                    // Bare member text: the SOURCE span from the first token
+                    // to the last, located by their columns (punctuation
+                    // tokens carry no text, so the tokens cannot simply be
+                    // re-joined). It must start with a name and end with a
+                    // name or one of `/ . -`, on one line; anything else is
+                    // to be quoted, which SAS accepts too.
+                    const first = inner[0];
+                    const last = inner[inner.len - 1];
+                    const last_len: usize = switch (last.tag) {
+                        .name => last.text.len,
+                        .slash, .dot, .minus => 1,
+                        else => 0,
+                    };
+                    var span: []const u8 = "";
+                    if (first.tag == .name and last_len != 0 and first.line == last.line and
+                        first.col != 0 and last.col >= first.col)
+                    {
+                        span = first.text.ptr[0 .. last.col + last_len - first.col];
+                        // The span must be what the tokens say it is.
+                        if (std.mem.indexOfAny(u8, span, ");\n") != null or
+                            (last.tag == .name and !std.mem.endsWith(u8, span, last.text))) span = "";
+                    }
+                    if (span.len == 0) return diags.fail(error.ParseError, line, "INFILE {s}(…): write the member name in quotes, as in {s}(\"name\")", .{ body[i + 1].text, body[i + 1].text });
+                    zip_member = span;
+                }
+                next = close + 1;
+            }
+        }
         try patched.appendSlice(a, body[done .. i + 1]);
         try patched.append(a, .{ .tag = .string, .text = ref.path, .line = line });
+        if (zip_member) |m| try patched.appendSlice(a, &.{
+            .{ .tag = .name, .text = sas.parser.zip_member_option, .line = line },
+            .{ .tag = .eq, .text = "=", .line = line },
+            .{ .tag = .string, .text = m, .line = line },
+        });
         // The FILENAME LRECL= rides along as a FILE/INFILE option, ahead of
         // the statement's own options so an explicit LRECL= there wins.
         if (ref.lrecl) |n| try patched.appendSlice(a, &.{
@@ -3418,7 +3605,7 @@ fn resolveFilerefs(a: std.mem.Allocator, body: []const Token) ![]const Token {
             .{ .tag = .eq, .text = "=", .line = line },
             .{ .tag = .string, .text = e, .line = line },
         });
-        done = i + 2;
+        done = next;
     }
     if (done == 0) return body;
     try patched.appendSlice(a, body[done..]);
@@ -3579,7 +3766,7 @@ fn runData(a: std.mem.Allocator, out: *std.ArrayList(u8), lib: *sas.exec.Library
             return diags.fail(error.ParseError, t.line, "The LIST statement is not supported (it echoes the current input record to the log)", .{});
         }
     }
-    const body = try resolveFilerefs(a, body_in); // GAP-filenameref
+    const body = try resolveFilerefs(a, diags, body_in); // GAP-filenameref
     var p = sas.parser.Parser.init(a, try withEof(a, body), diags);
     const program = try p.parseProgram();
 
@@ -3587,6 +3774,9 @@ fn runData(a: std.mem.Allocator, out: *std.ArrayList(u8), lib: *sas.exec.Library
     var ev: sas.eval.Evaluator = .{ .arena = a, .pdv = &pdv, .diags = diags, .call_fn = &sas.functions.dispatch };
     var ex = sas.exec.Executor.init(a, &pdv, diags, &ev, lib);
     ex.io = io;
+    // A directory a DATA step opened with DOPEN closes when the step ends
+    // (FEAT-filenamezip; a %SYSFUNC one stays open).
+    defer sas.extfiles.closeStepHandles();
     if (g) |gl| { // GAP-printlayout: FILE PRINT pages open with the titles
         var tb: std.ArrayList(u8) = .empty;
         try gl.emitTitles(a, &tb);
@@ -7863,10 +8053,29 @@ test "GAP-gapsexitingone §5d: main.zig's gaps exit 2 — and every split's typo
     try std.testing.expectEqual(@as(u8, 2), try rcOf(a, &out, "filename cmd pipe \"echo hi\";\n", &log));
     try std.testing.expect(std.mem.indexOf(u8, log, "FILENAME device pipe is not supported") != null); // unchanged
     try std.testing.expectEqual(@as(u8, 2), try rcOf(a, &out, "filename f ftp \"x\";\n", &log));
-    for ([_][]const u8{ "hadoop", "sftp", "zip", "clipboard", "dataurl", "s3", "azure", "filesrvc", "dummy", "plotter", "activemq", "jms" }) |d| {
+    for ([_][]const u8{ "hadoop", "sftp", "clipboard", "dataurl", "s3", "azure", "filesrvc", "dummy", "plotter", "activemq", "jms" }) |d| {
         const src = try std.fmt.allocPrint(a, "filename f {s} \"x\";\n", .{d});
         try std.testing.expectEqual(@as(u8, 2), try rcOf(a, &out, src, &log));
     }
+    // ZIP left this list with FEAT-filenamezip (GH#139): the read side is
+    // implemented, and the statement binds even when the archive is absent
+    // (real SAS 9.4M9: the first USE reports that). Its own gaps and typo
+    // arms: an accepted-by-SAS option opensas lacks is 2, an option SAS
+    // rejects is 1, writing through the fileref is 2.
+    try std.testing.expectEqual(@as(u8, 0), try rcOf(a, &out, "filename f zip \"x\";\n", &log));
+    try std.testing.expectEqual(@as(u8, 0), try rcOf(a, &out, "filename f zip \"x\" member=\"a.csv\" lrecl=100 recfm=v;\nfilename f clear;\n", &log));
+    for ([_][]const u8{ "gzip", "debug", "fileext", "recfm=n", "termstr=crlf", "encoding=wlatin1", "compression=9" }) |o| {
+        const src = try std.fmt.allocPrint(a, "filename f zip \"x\" {s};\n", .{o});
+        try std.testing.expectEqual(@as(u8, 2), try rcOf(a, &out, src, &log));
+        try std.testing.expect(std.mem.indexOf(u8, log, "FILENAME ZIP option") != null);
+    }
+    for ([_][]const u8{ "compress=9", "blocksize=4096", "bogus", "lrecl=0" }) |o| {
+        const src = try std.fmt.allocPrint(a, "filename f zip \"x\" {s};\n", .{o});
+        try std.testing.expectEqual(@as(u8, 1), try rcOf(a, &out, src, &log));
+    }
+    try std.testing.expectEqual(@as(u8, 1), try rcOf(a, &out, "filename f zip;\n", &log));
+    try std.testing.expectEqual(@as(u8, 2), try rcOf(a, &out, "filename f zip \"x\";\ndata _null_; file f; put 'a'; run;\n", &log));
+    try std.testing.expect(std.mem.indexOf(u8, log, "writing a ZIP file is not supported") != null);
     try std.testing.expectEqual(@as(u8, 1), try rcOf(a, &out, "filename f bogusdev \"x\";\n", &log));
     try std.testing.expect(std.mem.indexOf(u8, log, "FILENAME device bogusdev is not recognized") != null);
 
@@ -12632,6 +12841,8 @@ test "FEAT-prochttp D-039: every other documented option or statement is a NAMED
         .{ .src = "proc http url='" ++ url ++ "' in='x'; headers \"Transfer-Encoding\"=\"chunked\"; run;", .msg = "PROC HTTP HEADERS \"Transfer-Encoding\" is not supported", .rc = 2 },
         .{ .src = "proc http url='http://someone:pw0rd@127.0.0.1:9/x'; run;", .msg = "a user name or password in the URL (authentication) is not supported", .rc = 2 },
         .{ .src = "%let PROCHTTP_PROXY=127.0.0.1:9; proc http url='" ++ url ++ "'; run;", .msg = "the PROCHTTP_PROXY macro variable (a proxy server) is not supported", .rc = 2 },
+        // FEAT-filenamezip: OUT= through a ZIP fileref is the read-only gap, not "No logical assign"
+        .{ .src = "filename zo zip \"never_written.zip\" member=\"body.txt\"; proc http url='" ++ url ++ "' out=zo; run;", .msg = "PROC HTTP: OUT= through a ZIP fileref is not supported (the ZIP access method is read-only)", .rc = 2 },
         // the user's own mistakes → rc 1
         .{ .src = "proc http url='" ++ url ++ "' methdo=\"get\"; run;", .msg = "PROC HTTP option METHDO is not recognized", .rc = 1 },
         .{ .src = "proc http url='" ++ url ++ "' foo; run;", .msg = "PROC HTTP option FOO is not recognized", .rc = 1 },

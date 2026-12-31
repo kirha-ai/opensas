@@ -1,0 +1,51 @@
+A: ref(member)
+x,y
+1,2
+3,4
+B: MEMBER=
+x,y
+1,2
+3,4
+C: nested, quoted, unquoted with a blank
+hello
+C: nested, quoted, unquoted with a blank
+k=alpha v=10
+k=beta v=20
+C: nested, quoted, unquoted with a blank
+blank in name
+C: nested, quoted, unquoted with a blank
+blank in name
+C: nested, quoted, unquoted with a blank
+U,1
+D: ref(member) wins over MEMBER=
+zed
+E: a byte order mark in a member is data
+h=EFBBBF6B2020 b=n
+h=6F6E65202020 b=1
+h=74776F202020 b=2
+F: DSD FIRSTOBS= END= LENGTH= COLUMN=
+a=one b=1 e=0 l=5 c=7
+a=two b=2 e=1 l=5 c=7
+G: CRLF member
+l=3 il=3 p,q
+l=3 il=3 5,6
+l=3 il=3 7,8
+H: no final line end
+l=5 e=0 first
+l=15 e=1 last-no-newline
+I: empty member, directory entry
+no records in either
+J: LRECL
+_N_=1 l=5
+_N_=2 l=32767
+_N_=3 l=5
+J: LRECL
+_N_=1 l=5
+_N_=2 l=40000
+_N_=3 l=5
+J: LRECL
+x,
+1,
+3,
+K: FIRSTOBS= OBS=, DLM= TRUNCOVER
+p=1 q=2 r=.

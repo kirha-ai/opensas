@@ -1,0 +1,1 @@
+ERROR: The file "tests/corpus/includes/zip_notzip.zip" exists and is not a zip file.  The output file must be a zip file.

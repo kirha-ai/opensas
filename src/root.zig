@@ -12,6 +12,7 @@ pub const parser = @import("parser.zig");
 pub const io = @import("io.zig");
 pub const transcode = @import("transcode.zig");
 pub const zip = @import("zip.zig");
+pub const extfiles = @import("extfiles.zig");
 pub const listing_center = @import("listing_center.zig");
 pub const means_listing = @import("means_listing.zig");
 pub const xport = @import("xport.zig");

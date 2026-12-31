@@ -1863,6 +1863,41 @@ pub fn fileExistsRaw(path: []const u8) bool {
     return true;
 }
 
+/// What is at `path`: nothing reachable, a directory, or anything else (a
+/// file). For the no-`Io` leaf paths (DOPEN, FCOPY).
+pub const PathKind = enum { missing, file, directory };
+pub fn pathKindRaw(path: []const u8) PathKind {
+    const st = std.Io.Dir.cwd().statFile(rawIo(), path, .{}) catch return .missing;
+    return if (st.kind == .directory) .directory else .file;
+}
+
+/// The member names of the directory at `path` for DOPEN/DREAD on a DISK
+/// fileref (FEAT-filenamezip), or null when it cannot be opened as one.
+/// Real SAS 9.4M9 (Linux), a directory holding zz.txt, aa.txt, Mm.txt, .hid
+/// and a subdirectory sub: DNUM is 4 — names that start with a period are not
+/// members, a subdirectory is. SAS returns them in the order the file system
+/// enumerates them (zz.txt, aa.txt, Mm.txt, sub on that host), which no
+/// program can rely on.
+/// ponytail: sorted by byte value instead, so a run is reproducible across
+/// hosts; SAS's own order is whatever readdir yields there.
+pub fn listDirRaw(a: std.mem.Allocator, path: []const u8) error{OutOfMemory}!?[][]const u8 {
+    const io = rawIo();
+    var dir = std.Io.Dir.cwd().openDir(io, path, .{ .iterate = true }) catch return null;
+    defer dir.close(io);
+    var names: std.ArrayList([]const u8) = .empty;
+    var it = dir.iterate();
+    while (it.next(io) catch return null) |e| {
+        if (e.name.len == 0 or e.name[0] == '.') continue;
+        try names.append(a, try a.dupe(u8, e.name));
+    }
+    std.mem.sort([]const u8, names.items, {}, struct {
+        fn lt(_: void, x: []const u8, y: []const u8) bool {
+            return std.mem.lessThan(u8, x, y);
+        }
+    }.lt);
+    return names.items;
+}
+
 /// Outcome of `createDirRaw`: the new directory's full pathname, or the text
 /// SYSMSG() reports for the failure ("" when SAS's wording for that failure
 /// was never observed).

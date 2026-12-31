@@ -288,6 +288,13 @@ fn failGap(diags: *diag.Diagnostics, line: usize, comptime fmt: []const u8, args
     return diags.fail(error.ParseError, line, fmt, args);
 }
 
+/// The INFILE option main.zig's fileref resolution inserts for a ZIP fileref
+/// (FEAT-filenamezip): `infile "archive.zip" __zipmember="name" …`. It is not
+/// SAS syntax; the parser stores it as ast.Infile.zip_member.
+/// ponytail: a program that spells this option itself gets the same reader —
+/// harmless (it names an archive and a member), so it is not policed.
+pub const zip_member_option = "__zipmember";
+
 pub const Parser = struct {
     p: pe.Parser, // the expression parser IS the shared cursor
     char_lens: std.ArrayList(CharLen) = .empty, // `length v $ n;` → truncate assigns to v
@@ -863,6 +870,13 @@ pub const Parser = struct {
                 _ = self.p.advance();
                 _ = try self.p.expect(.eq, "'=' after INFILE COLUMN");
                 inf.column_var = (try self.p.expect(.name, "a variable name after COLUMN=")).text;
+            } else if (self.atKw(zip_member_option)) {
+                // Internal (FEAT-filenamezip): main.zig's fileref resolution
+                // names the ZIP member this INFILE reads; `inf.path` is the
+                // archive. Not SAS syntax.
+                _ = self.p.advance();
+                _ = try self.p.expect(.eq, "'=' after the internal ZIP member option");
+                inf.zip_member = (try self.p.expect(.string, "a ZIP member name")).text;
             } else if (self.atKw("flowover")) {
                 _ = self.p.advance();
                 inf.overflow = .flowover;

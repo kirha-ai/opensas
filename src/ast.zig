@@ -262,6 +262,9 @@ pub const Infile = struct {
     linesize: ?usize = null, // LINESIZE=/LS=n → truncate each record to n columns (FEAT-infileobslinesize)
     /// ENCODING=: each record is converted to UTF-8 before LRECL= cuts it.
     encoding: ?FileEncoding = null,
+    /// FILENAME … ZIP (FEAT-filenamezip): `path` is a ZIP archive and this is
+    /// the member to read ("" when neither `ref(member)` nor MEMBER= named one).
+    zip_member: ?[]const u8 = null,
 };
 
 /// `file "path" [dlm=x] [dsd];` — external text output destination for `put`.

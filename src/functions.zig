@@ -25,6 +25,7 @@ const format = @import("format.zig");
 const prx = @import("prx.zig");
 const dsfns = @import("dsfns.zig");
 const sio = @import("io.zig");
+const extfiles = @import("extfiles.zig");
 const Value = @import("value.zig").Value;
 
 /// Pure one-f64-in/one-f64-out numeric functions: arity 1, missing propagates,
@@ -593,6 +594,14 @@ pub fn dispatch(ev: *eval.Evaluator, name: []const u8, args: []const Value) eval
             },
         }
     }
+    // Directory handles and FCOPY (FEAT-filenamezip, GH#139): a ZIP fileref's
+    // member list, a DISK directory's, and a record copy between filerefs.
+    // Rules and their real-SAS runs are on each function in extfiles.zig.
+    if (eqi(name, "dopen")) return extfiles.dopen(ev, args);
+    if (eqi(name, "dnum")) return extfiles.dnum(ev, args);
+    if (eqi(name, "dread")) return extfiles.dread(ev, args);
+    if (eqi(name, "dclose")) return extfiles.dclose(ev, args);
+    if (eqi(name, "fcopy")) return extfiles.fcopy(ev, args);
     if (eqi(name, "kcvt")) {
         // KCVT(text, intype, outtype <, options>) (GAP-kcvt, GH#120): see
         // kcvtEncoding's comment for which pairs opensas actually transcodes

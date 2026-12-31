@@ -30,6 +30,7 @@ const functions = @import("functions.zig"); // %sysfunc routes to the DATA-step 
 const eval = @import("eval.zig");
 const sas_io = @import("io.zig"); // %PUT wraps at the LINESIZE option
 const format = @import("format.zig"); // %sysfunc output-format apply + error suppression
+const extfiles = @import("extfiles.zig"); // %sysfunc directory handles are macro-scoped
 const sysfunc_args = @import("sysfunc_args.zig"); // %sysfunc argument types and expression evaluation
 const Pdv = @import("pdv.zig").Pdv;
 const Value = @import("value.zig").Value;
@@ -532,6 +533,7 @@ const State = struct {
     fileref_fn: ?*const fn ([]const u8) ?[]const u8 = null,
     fileref_bind_fn: ?*const fn ([]const u8, []const u8) void = null,
     fileref_temp_fn: ?*const fn ([]const u8) void = null, // read-time FILENAME TEMP
+    fileref_zip_fn: ?*const fn ([]const u8, []const u8, ?[]const u8) void = null, // read-time FILENAME ZIP (name, archive, MEMBER=)
     fileref_clear_fn: ?*const fn ([]const u8) void = null, // read-time FILENAME CLEAR
     fileref_encoding_fn: ?*const fn ([]const u8, []const u8) void = null, // read-time FILENAME ENCODING=
 
@@ -970,6 +972,9 @@ pub const Session = struct {
         self.st.fileref_bind_fn = cb;
     }
 
+    pub fn setFilerefZipBinder(self: *Session, cb: ?*const fn ([]const u8, []const u8, ?[]const u8) void) void {
+        self.st.fileref_zip_fn = cb;
+    }
     pub fn setFilerefTempBinder(self: *Session, cb: ?*const fn ([]const u8) void) void {
         self.st.fileref_temp_fn = cb;
     }
@@ -2527,6 +2532,32 @@ fn applyFilenameStmt(st: *State, stmt: []const u8) Error!void {
         if (eqi(device, "clear")) {
             // CLEAR: unbind now, so PATHNAME() read after it is blank.
             if (st.fileref_clear_fn) |clear| clear(name);
+            return;
+        }
+        if (eqi(device, "zip")) {
+            // ZIP (FEAT-filenamezip): bind the archive and its MEMBER= now, so
+            // a %SYSFUNC(DOPEN()) / %SYSFUNC(FCOPY()) later in the same read
+            // sees the fileref. Options other than MEMBER= are the statement
+            // handler's to validate.
+            const bindZip = st.fileref_zip_fn orelse return;
+            p = skipOptsSpace(stmt, p);
+            if (p >= stmt.len or (stmt[p] != '\'' and stmt[p] != '"')) return;
+            const archive = try parseSasautosSpec(st.a, stmt, &p);
+            if (archive.bare or archive.text.len == 0) return;
+            var member: ?[]const u8 = null;
+            while (true) {
+                p = skipOptsSpace(stmt, p);
+                if (p >= stmt.len or !isNameStart(stmt[p])) break;
+                const opt = parseBareWord(stmt, &p);
+                p = skipOptsSpace(stmt, p);
+                if (p >= stmt.len or stmt[p] != '=') continue; // a flag option
+                p = skipOptsSpace(stmt, p + 1);
+                if (p < stmt.len and (stmt[p] == '\'' or stmt[p] == '"')) {
+                    const v = try parseSasautosSpec(st.a, stmt, &p);
+                    if (eqi(opt, "member")) member = try st.a.dupe(u8, v.text);
+                } else while (p < stmt.len and stmt[p] != ' ' and stmt[p] != ';') p += 1;
+            }
+            bindZip(try st.a.dupe(u8, name), try st.a.dupe(u8, archive.text), member);
             return;
         }
         if (!eqi(device, "disk")) return;
@@ -4634,6 +4665,20 @@ fn handleSysfunc(st: *State, src: []const u8, from: usize, out: *std.ArrayList(u
             try out.appendSlice(st.a, target.full);
         return pa.end;
     }
+    // FEAT-filenamezip: the directory-handle functions and FCOPY. The setup
+    // pass has no filerefs (FILENAME is applied in the real run only) and must
+    // not open a handle or write a file, so there they yield their "nothing
+    // open / nothing done" results: a `%do i=1 %to %sysfunc(dnum(&d))` loop
+    // runs zero times and nothing is logged. In the real run the handle is
+    // macro-scoped — it stays open across steps until its DCLOSE (real SAS).
+    inline for (.{ .{ "dopen", "0" }, .{ "dnum", "0" }, .{ "dread", "" }, .{ "dclose", "0" }, .{ "fcopy", "0" } }) |inert| {
+        if (!st.plain_put and eqi(fname, inert[0])) {
+            try out.appendSlice(st.a, inert[1]);
+            return pa.end;
+        }
+    }
+    extfiles.in_macro = true;
+    defer extfiles.in_macro = false;
     var result = try computeSysfunc(st.a, fname, fargs.items, st.diags);
     if (fmt.len > 0) {
         const put_fn: []const u8 = if (fmt[0] == '$') "putc" else "putn";
@@ -6438,6 +6483,61 @@ test "FEAT-dcreate: %sysfunc(dcreate()) creates the directory in the real run on
     try std.testing.expectEqualStrings(boxed, try session.expand(src));
     try std.testing.expect(sas_io.fileExistsRaw(want));
     try std.testing.expectEqualStrings("[]", try session.expand(src));
+    try std.testing.expect(!d2.hasErrors());
+}
+
+test "FEAT-filenamezip: %sysfunc directory handles and FCOPY do nothing in the setup expansion; a Session binds FILENAME ZIP at read time and keeps its handles across steps" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const Refs = struct {
+        var name: []const u8 = "";
+        var path: []const u8 = "";
+        var member: ?[]const u8 = null;
+        fn bind(n: []const u8, p: []const u8, m: ?[]const u8) void {
+            name = n;
+            path = p;
+            member = m;
+        }
+        fn info(n: []const u8) ?extfiles.FilerefInfo {
+            if (name.len == 0 or !eqi(n, name)) return null;
+            return .{ .path = path, .zip = true, .member = member };
+        }
+        fn noPath(_: []const u8, _: []const u8) void {}
+    };
+    Refs.name = "";
+    extfiles.reset();
+    extfiles.fileref_info_fn = Refs.info;
+    defer {
+        extfiles.fileref_info_fn = null;
+        extfiles.reset();
+    }
+    const stmt = "filename zr zip \"tests/corpus/includes/zip_main.zip\" lrecl=100 member=\"a.csv\";";
+    const calls = "[%sysfunc(dopen(zr))][%sysfunc(dnum(1))][%sysfunc(dread(1,2))][%sysfunc(dclose(1))][%sysfunc(dclose(1))]";
+
+    // The setup pass (main.interpret's first, discarded expansion) binds no
+    // fileref, opens no handle and logs nothing: every call is its inert value.
+    var d1 = diag.Diagnostics.init(a);
+    try std.testing.expectEqualStrings(stmt ++ "[0][0][][0][0][0]", try expand(a, stmt ++ calls ++ "[%sysfunc(fcopy(zr,nowhere))]", &d1));
+    try std.testing.expectEqual(@as(usize, 0), d1.list.items.len);
+    try std.testing.expectEqualStrings("", Refs.name);
+
+    // The real run: the FILENAME ZIP statement is bound when it is READ, with
+    // its MEMBER=, so the %SYSFUNC calls after it see the fileref. Real SAS
+    // 9.4M9 on this archive: d=1 n=12, member 2 is a.csv, rc=0, then 70021.
+    var d2 = diag.Diagnostics.init(a);
+    var session = Session.init(a, &d2);
+    session.setFilerefBinder(Refs.noPath);
+    session.setFilerefZipBinder(Refs.bind);
+    _ = try session.expand(stmt);
+    try std.testing.expectEqualStrings("zr", Refs.name);
+    try std.testing.expectEqualStrings("tests/corpus/includes/zip_main.zip", Refs.path);
+    try std.testing.expectEqualStrings("a.csv", Refs.member.?);
+    try std.testing.expectEqualStrings("[1][12][a.csv][0][70021]", try session.expand(calls));
+    // a %SYSFUNC handle outlives a DATA step's end
+    try std.testing.expectEqualStrings("[1]", try session.expand("[%sysfunc(dopen(zr))]"));
+    extfiles.closeStepHandles();
+    try std.testing.expectEqualStrings("[12][0]", try session.expand("[%sysfunc(dnum(1))][%sysfunc(dclose(1))]"));
     try std.testing.expect(!d2.hasErrors());
 }
 
