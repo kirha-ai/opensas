@@ -199,7 +199,12 @@ fn performNative(a: std.mem.Allocator, io: Io, req: Request) error{OutOfMemory}!
                 if (hops == max_redirects) return fail(.redirects, error.TooManyHttpRedirects);
                 hops += 1;
                 // The buffer must outlive this hop: `uri` points into it.
-                var buf = try a.alloc(u8, location.len + uri.path.percent_encoded.len + 16);
+                // Room for the Location itself and, when it is relative, for
+                // its merge with the current path (`resolveInPlace`).
+                const path_len = switch (uri.path) {
+                    .raw, .percent_encoded => |p| p.len,
+                };
+                var buf = try a.alloc(u8, 2 * location.len + path_len + 16);
                 @memcpy(buf[0..location.len], location);
                 const next = uri.resolveInPlace(location.len, &buf) catch |e| return fail(.bad_url, e);
                 // A credential goes only to the host it was written for, over
@@ -418,7 +423,8 @@ pub const TestServer = if (builtin.is_test) struct {
         const line_end = std.mem.indexOf(u8, head, "\r\n").?;
         var parts = std.mem.tokenizeScalar(u8, head[0..line_end], ' ');
         const method = parts.next().?;
-        const path = parts.next().?;
+        const target = parts.next().?;
+        const path = target[0 .. std.mem.indexOfScalar(u8, target, '?') orelse target.len];
         const is = std.mem.eql;
         if (is(u8, path, "/ok")) {
             try w.print("HTTP/1.1 200 OK\r\nContent-Type: text/csv\r\nContent-Length: {d}\r\n\r\n{s}", .{ body_ok.len, body_ok });
@@ -431,7 +437,8 @@ pub const TestServer = if (builtin.is_test) struct {
             // Same server, another host NAME: a redirect that leaves the host.
             try w.print("HTTP/1.1 302 Found\r\nLocation: http://localhost:{d}/echo\r\nContent-Length: 0\r\n\r\n", .{self.port});
         } else if (is(u8, path, "/stay")) {
-            try w.writeAll("HTTP/1.1 301 Moved Permanently\r\nLocation: echo\r\nContent-Length: 0\r\n\r\n");
+            // A RELATIVE Location, long enough to need its own merge buffer.
+            try w.writeAll("HTTP/1.1 301 Moved Permanently\r\nLocation: echo?from=a-relative-location-that-is-longer-than-the-path-it-replaces\r\nContent-Length: 0\r\n\r\n");
         } else if (is(u8, path, "/loop")) {
             try w.writeAll("HTTP/1.1 302 Found\r\nLocation: /loop\r\nContent-Length: 0\r\n\r\n");
         } else if (is(u8, path, "/cut")) {
@@ -587,6 +594,7 @@ test "FEAT-prochttp transport: POST body, default and HEADERS content type" {
     // …and follow a redirect on the same host (a relative Location)…
     try expectBody(a, io, .{ .method = .GET, .url = try srv.url(a, "/stay"), .headers = &.{ .{ .name = "Authorization", .value = "Bearer t0ken" }, .{ .name = "X-Probe", .value = "kept" } } }, 200, "GET|-|kept|");
     try std.testing.expect(std.mem.indexOf(u8, srv.seen(), "Authorization: Bearer t0ken\r\n") != null);
+    try std.testing.expect(std.mem.startsWith(u8, srv.seen(), "GET /echo?from=a-relative-location-that-is-longer-than-the-path-it-replaces HTTP/1.1\r\n"));
     // …but not one that leaves it: the other headers go, the credential does not.
     try expectBody(a, io, .{ .method = .GET, .url = try srv.url(a, "/away"), .headers = &.{ .{ .name = "Authorization", .value = "Bearer t0ken" }, .{ .name = "Cookie", .value = "sid=1" }, .{ .name = "X-Probe", .value = "kept" } } }, 200, "GET|-|kept|");
     try std.testing.expect(std.mem.startsWith(u8, srv.seen(), "GET /echo "));
