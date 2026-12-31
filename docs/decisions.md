@@ -597,3 +597,36 @@ header or function comment), with its guard and its check.
   against SAS one at a time before it changes.
   Check: tests/corpus/session_utf8_case.sas and session_utf8_case_table.sas
   (expected output from SAS 9.4 M9); unicode_case.zig tests "FEAT-sessionutf8".
+
+- D-039 **PROC HTTP: THE NETWORK IS ON BY DEFAULT; `--no-network` TURNS IT OFF
+  AND ONLY THE COMMAND LINE CAN** (user ruling, 2026-12-31, GH#138)
+  [files: src/main.zig, src/http.zig, src/wasm.zig]
+  1. Network access is ON by default, as in SAS 9.4: PROC HTTP runs with no
+     extra option.
+  2. `opensas --no-network <file.sas>` turns it off. It is a command-line
+     option, set by whoever starts opensas (`main.g_no_network`, written in
+     `main` and nowhere else). A SAS program cannot turn network access back
+     on: no OPTIONS statement, macro or function may change it. Same shape as
+     the SAS `-LOCKDOWN` start-up option, under which "the HTTP procedure does
+     not execute" (Procedures Guide, HTTP Procedure, Restrictions).
+  3. With `--no-network`, PROC HTTP is an ERROR that names the option and the
+     run ends with exit code 1, not 2: the feature exists and was switched off
+     for this run, so it is not an opensas gap (D-009).
+  4. With the network on there is NO limit on the address: any host, `http`
+     and `https`, redirects followed. **`--no-network` is the setting for
+     running a program that is not trusted.** A program that is run with the
+     network on can send whatever it can read to any server.
+  5. The first version supports only `URL=`, `METHOD=` GET and POST, `OUT=`
+     fileref, `IN=` quoted string, the HEADERS statement, and
+     SYS_PROCHTTP_STATUS_CODE / SYS_PROCHTTP_STATUS_PHRASE. Every other PROC
+     HTTP option or statement SAS documents is a NAMED gap (ERROR naming it,
+     exit code 2): list `http_gap_options` in main.zig. Do not make one of them
+     inert, not even the cache options that would be no-ops here.
+  Fixed with it, and not to be loosened: the response is received whole before
+  OUT= is written (a failed or cut-off download is an ERROR and leaves no
+  partial file); the log gets one NOTE per request with method, URL, status
+  and bytes, and never a header value or the request body; a credential header
+  (Authorization, Cookie) is not sent on when a redirect leaves the host; the
+  wasm build has no sockets, so PROC HTTP is an ERROR there (exit code 2).
+  Check: main.zig tests "FEAT-prochttp …" (a server on 127.0.0.1; no test uses
+  the internet) and corpus fixtures `prochttp_*`.
