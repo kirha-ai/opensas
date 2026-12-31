@@ -437,6 +437,13 @@ infile_option  = "DLM" "=" value | "DELIMITER" "=" value | "DSD"   (* opensas: h
                | "LENGTH" "=" name                              (* opensas: honored — temp
                  var, the length of the record INPUT last read; retained, 0 before
                  the first INPUT (BUG-infilelrecl, fixture infile_lrecl) *)
+               | "COLUMN" "=" name | "COL" "=" name            (* opensas: honored — temp
+                 var, the column of the input pointer after the last INPUT; 1
+                 before the first INPUT, retained (FEAT-infilecolumn, fixture
+                 infile_column). Named gaps, rc 2 (fixture rc_infile_column_gaps):
+                 with list input of a record holding a tab, a date informat read
+                 starting on a blank, a DSD field with text after its closing
+                 quote, or a second INFILE naming the same file *)
                | "DLMSTR" "=" value                             (* documented but NOT
                  implemented (printed p.128) — NAMED gap, rc 2
                  (GAP-ebnfholes-tick356, fixture rc_infile_dlmstr). NOT marked *)

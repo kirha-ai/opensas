@@ -248,6 +248,9 @@ pub const Infile = struct {
     pad: bool = false,
     /// LENGTH=name → temp var, the length of the record INPUT last read.
     length_var: ?[]const u8 = null,
+    /// COLUMN=/COL=name → temp var, the column of the input pointer after the
+    /// last INPUT (FEAT-infilecolumn).
+    column_var: ?[]const u8 = null,
     end_var: ?[]const u8 = null, // END=name → temp var, 1 when the current read consumes the last record (FEAT-infileend)
     obs: ?usize = null, // OBS=n → last record number read (absolute, 1-based; FEAT-infileobslinesize)
     linesize: ?usize = null, // LINESIZE=/LS=n → truncate each record to n columns (FEAT-infileobslinesize)

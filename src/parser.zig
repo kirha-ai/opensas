@@ -856,6 +856,12 @@ pub const Parser = struct {
                 _ = self.p.advance();
                 _ = try self.p.expect(.eq, "'=' after INFILE LENGTH");
                 inf.length_var = (try self.p.expect(.name, "a variable name after LENGTH=")).text;
+            } else if (self.atKw("column") or self.atKw("col")) {
+                // COLUMN=variable (alias COL=, FEAT-infilecolumn): the current
+                // column of the input pointer (Statements Ref printed p.127).
+                _ = self.p.advance();
+                _ = try self.p.expect(.eq, "'=' after INFILE COLUMN");
+                inf.column_var = (try self.p.expect(.name, "a variable name after COLUMN=")).text;
             } else if (self.atKw("flowover")) {
                 _ = self.p.advance();
                 inf.overflow = .flowover;
@@ -4374,6 +4380,11 @@ test "infile: record-boundary options parse; an unknown option fails loud (BUG-i
     try testing.expectEqual(@as(?usize, 5), q[0].infile.lrecl);
     try testing.expect(q[0].infile.pad and !q[1].infile.pad);
     try testing.expectEqualStrings("len", q[0].infile.length_var.?);
+    // COLUMN= and its alias COL= (FEAT-infilecolumn) name the pointer variable.
+    const qc = try prog(a, &diags, "infile \"/tmp/x.dat\" column=c;\ninfile \"/tmp/x.dat\" col=k dsd;");
+    try testing.expectEqualStrings("c", qc[0].infile.column_var.?);
+    try testing.expectEqualStrings("k", qc[1].infile.column_var.?);
+    try testing.expectError(error.ParseError, prog(a, &diags, "infile \"/tmp/x.dat\" column;"));
     try testing.expectError(error.ParseError, prog(a, &diags, "infile datalines lrecl=4;"));
     try testing.expectError(error.ParseError, prog(a, &diags, "infile \"/tmp/x.dat\" lrecl=0;"));
     try testing.expectError(error.ParseError, prog(a, &diags, "infile \"/tmp/x.dat\" length=;"));

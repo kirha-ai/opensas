@@ -872,6 +872,9 @@ const LineInputState = struct {
     lines: [][]const u8 = &.{},
     cur: usize = 0,
     pos: usize = 0,
+    /// The SAS input pointer's 1-based column in the held record — what INFILE
+    /// COLUMN= reports. Not `pos + 1`: `@n` may point past the record end.
+    col: usize = 1,
     hold_iter: bool = false,
     hold_across: bool = false,
     eof: bool = false,
@@ -1329,6 +1332,7 @@ pub const Executor = struct {
         for (self.infile_specs.items) |sp| {
             if (sp.spec.end_var) |ev| _ = try self.pdv.define(ev, .num);
             if (sp.spec.length_var) |lv| _ = try self.pdv.define(lv, .num);
+            if (sp.spec.column_var) |cv| _ = try self.pdv.define(cv, .num);
         }
 
         // SAS builds the WHOLE PDV at compile time: every variable a statement
@@ -1464,6 +1468,18 @@ pub const Executor = struct {
             // FIRSTOBS=/OBS=/LINESIZE=; a second inline spec with different
             // window options is not modelled — split the windows if a program
             // ever does that.
+            // FEAT-infilecolumn: in SAS a COLUMN= variable belongs to the FILE —
+            // a later `infile u;` naming the same file keeps reading at the same
+            // pointer and keeps setting it (SAS 9.4 M9). opensas reads each
+            // INFILE statement with its own options (and its own cursor, for an
+            // external path), so the column would go stale silently: a named gap.
+            for (self.infile_specs.items, 0..) |a, i| if (a.spec.column_var != null) {
+                for (self.infile_specs.items, 0..) |b, j| {
+                    if (i == j) continue;
+                    const same = if (a.spec.inline_data) b.spec.inline_data else !b.spec.inline_data and std.mem.eql(u8, a.spec.path, b.spec.path);
+                    if (same) return failGap(self.diags, "INFILE COLUMN= on a file that another INFILE statement in the step also names is not supported", .{});
+                }
+            };
             var dl_dev: ?usize = null; // sources index of the shared datalines device
             for (self.infile_specs.items, 0..) |*sp, i| {
                 if (sp.stmt) |st| try self.src_of_stmt.put(self.arena, st, i);
@@ -1523,6 +1539,13 @@ pub const Executor = struct {
         // record's length carried into the next iteration (SAS 9.4).
         for (self.infile_specs.items) |sp| {
             if (sp.spec.length_var) |lv| try self.keepReadFlag(lv);
+            // INFILE COLUMN= : 1 until the first INPUT, then carried like
+            // LENGTH= (SAS 9.4 M9: a PUT ahead of the INPUT prints c=1 in
+            // iteration 1 and the previous iteration's column afterwards).
+            if (sp.spec.column_var) |cv| {
+                try self.pdv.set(cv, .{ .num = 1 });
+                try self.retained.append(self.arena, cv);
+            }
             if (sp.spec.end_var) |ev| try self.keepReadFlag(ev);
         }
         switch (driver) {
@@ -2014,6 +2037,7 @@ pub const Executor = struct {
                     try self.infile_specs.append(self.arena, .{ .stmt = s, .spec = inf });
                     if (inf.end_var) |ev| try self.drops.append(self.arena, ev); // END= var is temporary, like SET end= (FEAT-infileend)
                     if (inf.length_var) |lv| try self.drops.append(self.arena, lv); // LENGTH= var is temporary too
+                    if (inf.column_var) |cv| try self.drops.append(self.arena, cv); // COLUMN= var likewise
                 },
                 .file => |f| if (!f.print_log) {
                     self.ext_file = f;
@@ -2521,6 +2545,7 @@ pub const Executor = struct {
         for (self.infile_specs.items) |sp| {
             if (sp.spec.end_var) |e| if (eqi(e, name)) return true;
             if (sp.spec.length_var) |e| if (eqi(e, name)) return true;
+            if (sp.spec.column_var) |e| if (eqi(e, name)) return true;
         }
         for (self.extra_sets.items) |es| if (es.end_var) |e| if (eqi(e, name)) return true;
         return false;
@@ -3647,11 +3672,14 @@ pub const Executor = struct {
         defer {
             io.card_image = false;
             io.pad_len = 0;
+            io.col_watch = false;
         }
         // Resume mid-record only when the line is currently held; a fresh read starts
         // at column 0 (readList tokenizes lines[cur] from the start with pos = 0).
         const continuing = self.li.hold_iter or self.li.hold_across;
         var pos: usize = if (continuing) self.li.pos else 0;
+        io.ptr_col = if (continuing) self.li.col else 1;
+        io.col_watch = if (self.infile) |inf| inf.column_var != null else false;
         // Record-boundary control (BUG-infilemissover). SAS 9.4: MISSOVER/TRUNCOVER/
         // STOPOVER "control what happens when an INPUT statement reaches the end of
         // the current record." Default FLOWOVER pulls values from the next record —
@@ -3744,6 +3772,7 @@ pub const Executor = struct {
                 if (i == patched.len or adv != null) {
                     if (seg.items.len > 0) {
                         var spos: usize = if (fresh) 0 else pos; // first segment resumes a held cursor
+                        if (fresh) io.ptr_col = 1;
                         if (mode == .stopover and rec < full.len and recordShort(full[rec], spos, seg.items, dlm)) {
                             self.diags.report(.err, 0, "INPUT statement reached past the end of a record (STOPOVER)", .{}) catch {};
                             return error.ExecError;
@@ -3770,6 +3799,7 @@ pub const Executor = struct {
                         }
                         try io.checkOldLine(self.pdv, patched, rec, r); // STAT-INPUT-001
                         rec = r;
+                        io.ptr_col = 1;
                         hi = @max(hi, rec);
                     }
                 }
@@ -3785,6 +3815,12 @@ pub const Executor = struct {
         // LRECL truncation, trailing blanks included).
         if (self.infile) |inf| if (inf.length_var) |lv| if (last < full.len)
             try self.pdv.set(lv, .{ .num = @floatFromInt(io.effLen(last, full[last])) });
+        // INFILE COLUMN= (FEAT-infilecolumn): where this INPUT left the pointer.
+        // A released record keeps its last column until the next INPUT loads
+        // a record (SAS 9.4 M9: `input a $2. @; input;` leaves c=3).
+        self.li.col = io.ptr_col;
+        if (self.infile) |inf| if (inf.column_var) |cv|
+            try self.pdv.set(cv, .{ .num = @floatFromInt(io.ptr_col) });
         // END= from the post-advance position (`last` is the shared high-water
         // value) — not the iteration-top guess, which went stale the moment
         // this INPUT consumed more than one record (BUG-infileendmultirec).
@@ -4952,6 +4988,7 @@ pub const Executor = struct {
             while (self.li.cur < self.li.lines.len and onlyWsFrom(self.li.lines[self.li.cur], self.li.pos)) {
                 self.li.cur += 1;
                 self.li.pos = 0;
+                self.li.col = 1;
             }
         }
         switch (d.*) {
