@@ -1862,6 +1862,76 @@ pub fn fileExistsRaw(path: []const u8) bool {
     return true;
 }
 
+/// Outcome of `createDirRaw`: the new directory's full pathname, or the text
+/// SYSMSG() reports for the failure ("" when SAS's wording for that failure
+/// was never observed).
+pub const DirCreate = union(enum) { created: []const u8, failed: []const u8 };
+
+/// Where DCREATE(name, parent) would create its directory: the normalized
+/// absolute parent and the full pathname, touching nothing. Null when a
+/// relative parent cannot be anchored (no current directory on this host).
+/// Split from `createDirRaw` for the macro processor's speculative setup
+/// expansion, which must know the pathname but may not create anything.
+pub fn dirCreateTarget(a: std.mem.Allocator, name_arg: []const u8, parent_arg: []const u8) error{OutOfMemory}!?struct { parent: []const u8, full: []const u8 } {
+    const name = std.mem.trimEnd(u8, name_arg, " ");
+    const parent = std.mem.trimEnd(u8, parent_arg, " ");
+    const base = if (std.fs.path.isAbsolute(parent))
+        try std.fs.path.resolve(a, &.{parent})
+    else blk: {
+        const here = std.process.currentPathAlloc(rawIo(), a) catch |e| switch (e) {
+            error.OutOfMemory => return error.OutOfMemory,
+            else => return null,
+        };
+        break :blk try std.fs.path.resolve(a, &.{ here, parent });
+    };
+    const sep: []const u8 = if (std.fs.path.isSep(base[base.len - 1])) "" else std.fs.path.sep_str;
+    return .{ .parent = base, .full = try std.mem.concat(a, u8, &.{ base, sep, name }) };
+}
+
+/// DCREATE's filesystem leaf (FEAT-dcreate, GH#140/GH#117): make ONE directory
+/// `name` under `parent` and return its full pathname. Every rule below is from
+/// a real SAS 9.4M9 run (Linux), cwd set with DLGCDIR:
+///   - a blank `parent` is the current directory, and a relative one resolves
+///     against it; the result is always absolute;
+///   - `parent` is normalized LEXICALLY (`p/./d/`, `p//`, `p/gone/..` — the
+///     last succeeds although `gone` does not exist), never by realpath;
+///   - `name` is appended verbatim after trailing blanks are dropped: a
+///     leading blank is part of the name, `d/sub` works when `d` exists, and
+///     `d/` returns with its slash;
+///   - only the LAST level is created — a missing parent fails;
+///   - failure writes nothing to the log; SYSMSG() carries the reason.
+/// D-008: portable std.Io.Dir only, so it compiles for every target; where the
+/// host has no directories (the wasm demo) the calls fail and this returns
+/// `.failed`, which is DCREATE's documented "cannot be created" result.
+pub fn createDirRaw(a: std.mem.Allocator, name_arg: []const u8, parent_arg: []const u8) error{OutOfMemory}!DirCreate {
+    const io = rawIo();
+    const cwd = std.Io.Dir.cwd();
+    const target = try dirCreateTarget(a, name_arg, parent_arg) orelse return .{ .failed = "" };
+    const base = target.parent;
+    const full = target.full;
+    // SAS probes the parent first: its message names the PARENT, while a
+    // missing level inside `name` (`a/b/c`) names the full path (below).
+    if (cwd.statFile(io, base, .{})) |st| {
+        if (st.kind != .directory)
+            return .{ .failed = try std.fmt.allocPrint(a, "ERROR: A component of {s} is not a directory.", .{base}) };
+    } else |_| return .{ .failed = try std.fmt.allocPrint(a, "ERROR: Physical file does not exist, {s}.", .{base}) };
+    cwd.createDir(io, full, .default_dir) catch |e| return .{ .failed = switch (e) {
+        // An existing DIRECTORY is a WARNING, an existing FILE an ERROR — the
+        // severity word is part of the SYSMSG text.
+        error.PathAlreadyExists => try std.fmt.allocPrint(a, "{s}: {s} already exists in filesystem.", .{
+            if (cwd.statFile(io, full, .{})) |st| (if (st.kind == .directory) "WARNING" else "ERROR") else |_| "ERROR",
+            full,
+        }),
+        error.FileNotFound => try std.fmt.allocPrint(a, "ERROR: Physical file does not exist, {s}.", .{full}),
+        // ponytail: SAS's wording for the remaining failures (permissions,
+        // read-only filesystem, …) was not observable on the oracle host, whose
+        // lockdown message pre-empts them; an invented text would be worse
+        // than none. The function result still says "not created".
+        else => "",
+    } };
+    return .{ .created = full };
+}
+
 /// Unlink a member's on-disk files under a directory libname: any
 /// `stem.{sas7bdat,xpt,csv}` plus the `.labels` sidecar, stem matched
 /// case-insensitively (with `prefix` set, every member whose name starts with

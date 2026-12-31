@@ -4580,6 +4580,21 @@ fn handleSysfunc(st: *State, src: []const u8, from: usize, out: *std.ArrayList(u
             return pa.end;
         }
     }
+    // FEAT-dcreate: DCREATE is the one %SYSFUNC function here with an effect
+    // OUTSIDE the session, and main.interpret expands the whole program once
+    // up front (silent, discarded — to discover LIBNAMEs) before the real run.
+    // Creating the directory there made the real call find it already present
+    // and return blank. The setup pass (not a Session: plain_put is off) only
+    // names the directory, so a `libname x "%sysfunc(dcreate(d))";` it scans
+    // still sees a path.
+    // ponytail: it assumes success. A call that will fail (blank in the real
+    // run) names a path in the setup scan only, which preloads nothing from a
+    // directory that is absent or not a library — the executed LIBNAME rebinds.
+    if (!st.plain_put and eqi(fname, "dcreate") and fargs.items.len >= 1 and fargs.items.len <= 2) {
+        if (try sas_io.dirCreateTarget(st.a, fargs.items[0], macroArg(fargs.items, 1))) |target|
+            try out.appendSlice(st.a, target.full);
+        return pa.end;
+    }
     var result = try computeSysfunc(st.a, fname, fargs.items, st.diags);
     if (fmt.len > 0) {
         const put_fn: []const u8 = if (fmt[0] == '$') "putc" else "putn";
@@ -6347,6 +6362,36 @@ test "BUG-macrosinglequote: %LET stores & inside single quotes unresolved" {
     const outp = try expand(arena.allocator(), "%let q='%let';[&q]", &diags);
     try std.testing.expectEqualStrings("['%let']", outp);
     try std.testing.expect(!diags.hasErrors());
+}
+
+test "FEAT-dcreate: %sysfunc(dcreate()) creates the directory in the real run only, never in the setup expansion" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const io_ = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const root = try tmp.dir.realPathFileAlloc(io_, ".", a);
+    const want = try std.fs.path.join(a, &.{ root, "made" });
+    const src = try std.fmt.allocPrint(a, "[%sysfunc(dcreate(made, {s}))]", .{root});
+    const boxed = try std.fmt.allocPrint(a, "[{s}]", .{want});
+
+    // main.interpret expands the program once before running it. That pass
+    // must name the directory (a LIBNAME it scans needs the path) and create
+    // nothing — else the real call finds it present and returns blank.
+    var d1 = diag.Diagnostics.init(a);
+    try std.testing.expectEqualStrings(boxed, try expand(a, src, &d1));
+    try std.testing.expect(!sas_io.fileExistsRaw(want));
+
+    // The real run (a Session) creates it and yields the pathname; a second
+    // call yields nothing — real SAS 9.4M9: `%put [%sysfunc(dcreate(m1,&w))];`
+    // twice prints the pathname, then `[]`, with no ERROR either time.
+    var d2 = diag.Diagnostics.init(a);
+    var session = Session.init(a, &d2);
+    try std.testing.expectEqualStrings(boxed, try session.expand(src));
+    try std.testing.expect(sas_io.fileExistsRaw(want));
+    try std.testing.expectEqualStrings("[]", try session.expand(src));
+    try std.testing.expect(!d2.hasErrors());
 }
 
 test "BUG-macrosinglequote: single quotes mask & and % in every macro context" {

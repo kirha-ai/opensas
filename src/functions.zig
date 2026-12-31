@@ -561,6 +561,26 @@ pub fn dispatch(ev: *eval.Evaluator, name: []const u8, args: []const Value) eval
         if (args.len != 1) return badArity(ev, name, "1", args.len);
         return .{ .num = if (sio.fileExistsRaw(try toStr(ev, args[0]))) 1 else 0 };
     }
+    if (eqi(name, "dcreate")) {
+        // DCREATE(directory-name <, parent-directory>) (FEAT-dcreate, GH#140,
+        // GH#117): the new directory's full pathname, or blank when it cannot
+        // be created — an existing directory and a missing parent included,
+        // neither of which writes anything to the log (real SAS 9.4M9). The
+        // reason goes to SYSMSG(); a success clears it. Path rules and their
+        // oracle runs are on io.createDirRaw.
+        if (args.len < 1 or args.len > 2) return badArity(ev, name, "1 or 2", args.len);
+        const parent = if (args.len == 2) try toStr(ev, args[1]) else "";
+        switch (try sio.createDirRaw(ev.arena, try toStr(ev, args[0]), parent)) {
+            .created => |path| {
+                ev.fetch_message = "";
+                return .{ .str = path };
+            },
+            .failed => |message| {
+                ev.fetch_message = message;
+                return .{ .str = "" };
+            },
+        }
+    }
     if (eqi(name, "kcvt")) {
         // KCVT(text, intype, outtype <, options>) (GAP-kcvt, GH#120): see
         // kcvtEncoding's comment for which pairs opensas actually transcodes
@@ -8464,6 +8484,63 @@ test "GAP-fileexist (GH#119): FILEEXIST probes the OS path directly, never a fil
     try t.expectEqual(@as(f64, 1), (try dispatch(&e, "fileexist", &.{strV(dir)})).num);
     try t.expectEqual(@as(f64, 0), (try dispatch(&e, "fileexist", &.{strV("")})).num);
     try t.expectError(error.ExecError, dispatch(&e, "fileexist", &.{}));
+}
+
+test "FEAT-dcreate (GH#140, GH#117): DCREATE makes one directory and returns its full path, blank on failure" {
+    var h = harness();
+    defer h.deinit();
+    h.prime();
+    var e = h.ev();
+
+    const io_ = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const root = try tmp.dir.realPathFileAlloc(io_, ".", e.arena);
+    const p = struct {
+        fn join(a: std.mem.Allocator, parts: []const []const u8) []const u8 {
+            return std.fs.path.join(a, parts) catch unreachable;
+        }
+    }.join;
+
+    // Each outcome below is a real SAS 9.4M9 run (sasrun, Linux) of the same
+    // call shape; the SYSMSG texts are its verbatim wording.
+    // success: parent/name, and the directory exists
+    const made = (try dispatch(&e, "dcreate", &.{ strV("newdir"), strV(root) })).str;
+    try t.expectEqualStrings(p(e.arena, &.{ root, "newdir" }), made);
+    try t.expect(sio.fileExistsRaw(made));
+    try t.expectEqualStrings("", e.fetch_message);
+    // it exists now: blank, no log line, SYSMSG says so as a WARNING
+    const errs = e.diags.list.items.len;
+    try t.expectEqualStrings("", (try dispatch(&e, "dcreate", &.{ strV("newdir"), strV(root) })).str);
+    try t.expectEqualStrings(try std.fmt.allocPrint(e.arena, "WARNING: {s} already exists in filesystem.", .{made}), e.fetch_message);
+    // missing parent: blank, nothing created, SYSMSG names the PARENT
+    const deeper = p(e.arena, &.{ root, "nosuch", "deeper" });
+    try t.expectEqualStrings("", (try dispatch(&e, "dcreate", &.{ strV("x"), strV(deeper) })).str);
+    try t.expectEqualStrings(try std.fmt.allocPrint(e.arena, "ERROR: Physical file does not exist, {s}.", .{deeper}), e.fetch_message);
+    try t.expect(!sio.fileExistsRaw(p(e.arena, &.{ root, "nosuch" })));
+    // a missing level inside the NAME names the full path instead
+    try t.expectEqualStrings("", (try dispatch(&e, "dcreate", &.{ strV("a/b"), strV(root) })).str);
+    try t.expect(std.mem.startsWith(u8, e.fetch_message, "ERROR: Physical file does not exist, "));
+    // an existing FILE of that name is an ERROR, a file as parent "not a directory"
+    const file = p(e.arena, &.{ root, "afile.txt" });
+    try t.expect(sio.writeFileRaw(file, "x\n"));
+    try t.expectEqualStrings("", (try dispatch(&e, "dcreate", &.{ strV("afile.txt"), strV(root) })).str);
+    try t.expectEqualStrings(try std.fmt.allocPrint(e.arena, "ERROR: {s} already exists in filesystem.", .{file}), e.fetch_message);
+    try t.expectEqualStrings("", (try dispatch(&e, "dcreate", &.{ strV("q"), strV(file) })).str);
+    try t.expectEqualStrings(try std.fmt.allocPrint(e.arena, "ERROR: A component of {s} is not a directory.", .{file}), e.fetch_message);
+    // none of the failures logged anything
+    try t.expectEqual(errs, e.diags.list.items.len);
+    // the parent is normalized lexically (`gone/..` works though `gone` does
+    // not exist; trailing separators and blanks drop), a success clears SYSMSG
+    const odd = try std.fmt.allocPrint(e.arena, "{s}/gone/..//  ", .{root});
+    try t.expectEqualStrings(p(e.arena, &.{ root, "second" }), (try dispatch(&e, "dcreate", &.{ strV("second  "), strV(odd) })).str);
+    try t.expectEqualStrings("", e.fetch_message);
+    // a leading blank is part of the name; `d/sub` works once `d` exists
+    try t.expectEqualStrings(p(e.arena, &.{ root, "  lead" }), (try dispatch(&e, "dcreate", &.{ strV("  lead"), strV(root) })).str);
+    try t.expectEqualStrings(p(e.arena, &.{ root, "newdir/sub" }), (try dispatch(&e, "dcreate", &.{ strV("newdir/sub"), strV(root) })).str);
+    // arity: ERROR 71-185 / 72-185 in SAS
+    try t.expectError(error.ExecError, dispatch(&e, "dcreate", &.{}));
+    try t.expectError(error.ExecError, dispatch(&e, "dcreate", &.{ strV("a"), strV(root), strV("c") }));
 }
 
 test "GAP-kcvt (GH#120): KCVT transcodes UTF-8 <-> Latin-1 for real, never a same-bytes shortcut" {

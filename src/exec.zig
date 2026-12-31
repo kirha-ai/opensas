@@ -2823,7 +2823,7 @@ pub const Executor = struct {
     /// length; a char variable its length; SUBSTR/SUBSTRN/UPCASE/LOWCASE/STRIP/
     /// TRIM/LEFT/COMPRESS/TRANSLATE/PROPCASE/REVERSE/COMPBL/SCAN take the first
     /// argument's length; `a||b` the sum; CAT/CATS/CATT/CATX/TRANWRD/REPEAT/
-    /// IFC/COALESCEC/QUOTE/VVALUE are 200; BYTE/CHAR/FIRST are 1; PUT with an
+    /// IFC/COALESCEC/QUOTE/VVALUE/DCREATE are 200; BYTE/CHAR/FIRST are 1; PUT with an
     /// explicit width is that width (`put(n,8.2)` 8, `put(id,z3.)` 3,
     /// `put(s,$5.)` 5, `put(n,date9.)` 9), without one the format's default
     /// width (format.putDefaultWidth); an array element its longest member
@@ -2845,7 +2845,7 @@ pub const Executor = struct {
             .call => |c| {
                 inline for (.{ "substr", "substrn", "ksubstr", "ksubstrb", "upcase", "lowcase", "strip", "trim", "left", "compress", "translate", "propcase", "reverse", "compbl", "scan", "scanq" }) |f|
                     if (eqi(c.name, f)) return if (c.args.len > 0) self.exprDescLen(&c.args[0]) else null;
-                inline for (.{ "cat", "cats", "catt", "catx", "tranwrd", "repeat", "ifc", "coalescec", "quote", "vvalue", "vvaluex" }) |f|
+                inline for (.{ "cat", "cats", "catt", "catx", "tranwrd", "repeat", "ifc", "coalescec", "quote", "vvalue", "vvaluex", "dcreate" }) |f|
                     if (eqi(c.name, f)) return 200;
                 inline for (.{ "byte", "char", "first" }) |f|
                     if (eqi(c.name, f)) return 1;
@@ -6365,7 +6365,14 @@ pub const Executor = struct {
                 // args like the CALL routine and returns a status — handle it before the
                 // plain value assignment (Phase-F-final).
                 if (!(a.value.* == .call and try self.runCombFunc(a.target, a.value.call))) {
-                    try self.pdv.set(a.target, try self.ev.eval(a.value));
+                    const rhs = try self.ev.eval(a.value);
+                    // FEAT-dcreate: a FAILED DCREATE assigned straight to a
+                    // variable leaves that variable as it was — real SAS 9.4M9:
+                    // `f="keep"; f=dcreate("x","/no/such"); put f=;` is f=keep,
+                    // with or without a LENGTH (inside an expression the call is
+                    // blank: `lengthn(dcreate(…))` is 0). A success is never blank.
+                    if (isDirectDcreate(a.value) and rhs == .str and rhs.str.len == 0 and self.pdv.get(a.target) != null) return .normal;
+                    try self.pdv.set(a.target, rhs);
                     // GH#27 (EPIC-charfixedwidth-slice1): a BARE char-literal RHS fixes
                     // an undeclared target's width — AFTER the store, so pdv.set's
                     // define has settled the type (a numeric target stays un-stamped).
@@ -10733,7 +10740,7 @@ const char_fns = [_][]const u8{
     "scan",      "scanq",     "translate", "tranwrd", "transtrn", "repeat",    "reverse",
     "quote",     "dequote",   "byte",    "char",     "coalescec", "ifc",
     "choosec",   "symget",    "resolve", "vname",    "vtype",     "vformat",
-    "vinformat", "vlabel",
+    "vinformat", "vlabel",    "dcreate",
     // `__assignc(rhs, n)` — the parser's own assignment-to-length-n-char-var
     // wrapper; its result is char by construction. Missing here, a var first
     // assigned a literal under a (late) LENGTH guessed NUMERIC in the PDV —
@@ -10741,6 +10748,15 @@ const char_fns = [_][]const u8{
     // later legitimate char format (`length nm $8; nm="Ada"; format nm $char8.;`).
     "__assignc",
 };
+
+/// `dcreate(…)` as the whole right-hand side of an assignment, bare or under
+/// the parser's `__assignc(rhs, n)` length wrapper (FEAT-dcreate; see runStmt).
+fn isDirectDcreate(e: *const ast.Expr) bool {
+    if (e.* != .call) return false;
+    if (eqi(e.call.name, "dcreate")) return true;
+    return eqi(e.call.name, "__assignc") and e.call.args.len == 2 and
+        e.call.args[0] == .call and eqi(e.call.args[0].call.name, "dcreate");
+}
 
 pub fn isCharFn(name: []const u8) bool {
     for (char_fns) |f| if (eqi(f, name)) return true;

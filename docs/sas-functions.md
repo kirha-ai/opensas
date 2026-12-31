@@ -6,7 +6,7 @@ tracker: `[x]` = implemented in opensas with a fixture; `[ ]` = TODO.
 When a dev implements a function they read ONLY that function's Dictionary page
 for exact semantics, add a corpus fixture, and tick it here.
 
-**Coverage: 471/472 feasible (99.8%) — 144 marked [~] N/A (Git/SOAP/MODULE/file-I/O/memory/OS); 616 total documented**
+**Coverage: 472/472 feasible (100%) — 144 marked [~] N/A (Git/SOAP/MODULE/file-I/O/memory/OS); 616 total documented**
 
 Truly out-of-scope for a CSV/in-memory interpreter (memory PEEK/POKE, external
 DB/file engines, Git, GTL-only) may be marked `[~]` N/A with a one-line reason;
@@ -17,9 +17,9 @@ they don't block 100% of the *feasible* set.
 > **Reading one function's spec (avoid context rot):** do NOT open the whole
 > manual. Find the function's page in the reference and read ONLY it.
 
-> **Both unblock levers LANDED (Phase-F-final, bfa2039) — zero `[ ]` remained at
-> that point. One has since been reopened: DCREATE, moved out of N/A because our
-> own code cites its absence as the reason for a D-002 carve-out (FEAT-dcreate).**
+> **Both unblock levers LANDED (Phase-F-final, bfa2039) — zero `[ ]` remain.
+> DCREATE was moved out of N/A and implemented (FEAT-dcreate): it is the
+> portable way for a program to create a directory, since `X` is inert (D-022).**
 > - **CALL routines (lever 1):** DONE. Mutation dispatch lives in `exec.runCall`
 >   (out-arg write-back incl. array elements); RNG stream state (Lehmer +
 >   MT19937 via CALL STREAMINIT) lives in evaluator state; PRX routines dispatch
@@ -187,7 +187,7 @@ they don't block 100% of the *feasible* set.
 - [x] DATETIME
 - [x] DAY
 - [~] DCLOSE   (N/A: external directory I/O)
-- [ ] DCREATE   (FEAT-dcreate — its absence forces the D-002 carve-out at main.zig:1028/9346)
+- [x] DCREATE
 - [x] DEPDB
 - [x] DEPDBSL
 - [x] DEPSL

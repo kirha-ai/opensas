@@ -1,0 +1,13 @@
+# corpus assertions
+log-row OMITTED isabs=1 tail=base seen=1
+log-row ABSOLUTE under=1 tail=newdir seen=1
+log-row DOT same=1 tail=dotdir seen=1
+log-row RELATIVE under=1 seen=1
+log-row BLANK seen=1
+log-row EXISTS lq=0 warned=1
+log-row NOPARENT lx=0 told=1 again=0 seen=0
+log-row FAILKEEP f=keep n=0
+log-row SYSFUNC t1=macdir s1=1 l2=0 t3=macdir2 s3=1 l4=0
+row 1 p Char 200
+stderr-count 0 ERROR
+stderr-count 0 WARNING
