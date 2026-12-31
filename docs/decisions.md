@@ -562,3 +562,26 @@ header or function comment), with its guard and its check.
   (stdout). A corpus fixture's `<name>.txt` is checked
   against stdout (absent means stdout must be empty) and `<name>.log` against
   stderr (absent means stderr is not checked).
+
+- D-038 **THE SESSION ENCODING IS UTF-8** (user ruling, 2026-12-31; GH#147)
+  [files: src/unicode_case.zig, src/eval.zig, src/functions.zig,
+  src/charfns.zig, src/format.zig, src/macro.zig] opensas used to pass bytes through without
+  saying which encoding it took them to be. They are UTF-8, as in a SAS 9.4
+  session started with `ENCODING=UTF-8`. What follows:
+  `&SYSENCODING` is `utf-8` and read-only. UPCASE, LOWCASE, PROPCASE,
+  `$UPCASE.` (format and informat), `%UPCASE`, `%LOWCASE` and their Q forms
+  change the case of non-ASCII letters; the mappings are the ones SAS 9.4 M9
+  applies, measured over every code point, and live with their length rules
+  in `src/unicode_case.zig`, the one place for case mapping of VALUES.
+  `ENCODING="utf-8"` on INFILE, FILE or FILENAME is a pass-through and any
+  other value converts to or from UTF-8 (FEAT-encodingopt). SAS NAMES
+  (variables, data sets, formats, macros) are not affected: they stay ASCII
+  case-insensitive through `std.ascii`. The case-insensitive modifier `i` of
+  FIND, FINDW, FINDC, COUNT, COUNTC, COUNTW, COMPARE, COMPRESS, SCAN, VERIFY,
+  COMPLEV, COMPGED and of a PRX pattern folds ASCII letters only in a SAS
+  UTF-8 session, so those stay on `std.ascii` too; do not "fix" them. A byte
+  that is not valid UTF-8 passes through unchanged (SAS replaces it with
+  U+FFFD or drops it). A function that counts or cuts by character is checked
+  against SAS one at a time before it changes.
+  Check: tests/corpus/session_utf8_case.sas and session_utf8_case_table.sas
+  (expected output from SAS 9.4 M9); unicode_case.zig tests "FEAT-sessionutf8".
