@@ -22,7 +22,6 @@ what it changes.
 
 Each issue body holds the full repro and the SAS 9.4 M9 result (`gh issue view N`). User rulings are in the issue bodies and go into `docs/decisions.md` with the task that needs them.
 
-- [DOING @dev4] FEAT-importrange (GH#144, oracle) — PROC IMPORT DBMS=XLSX `range="Sheet$A2:0"` and `"Sheet$A2:B3"`: first row of the range gives the names, `:0` = to the last used cell. (likely: src/proc.zig PROC IMPORT)
 - [DOING @dev3] FEAT-filenamezip (GH#139, oracle) — FILENAME ZIP, read side: `fileref(member)`, `member=`, DOPEN/DNUM/DREAD/DCLOSE on a ZIP fileref, FCOPY to a DISK fileref; missing ZIP `dopen` = 0, missing member = ERROR. Writing a ZIP stays a gap. (likely: src/main.zig fileref registry, src/proc.zig zipMember, src/functions.zig, docs/sas-functions.md)
 
 ---
