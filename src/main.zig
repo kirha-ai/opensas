@@ -1277,13 +1277,14 @@ fn runProcHttp(ctx: *StepCtx, toks: []const Token) sas.diag.Error!void {
     }
 
     // ── what the statement must have ──
-    const raw_url = url_text orelse {
-        // SAS 9.4 M9, `proc http method="get" out=f; run;`: these two lines,
-        // &SYSERR 3000, the status variables gone.
+    const raw_url = url_text orelse "";
+    if (raw_url.len == 0) {
+        // SAS 9.4 M9, for `proc http method="get" out=f; run;` and for
+        // `proc http url=""; run;` alike: these two lines, &SYSERR 3000, the
+        // status variables gone.
         try d.report(.err, toks[0].line, "Must specify a URL.", .{});
         return d.report(.err, 0, "URL is empty.", .{});
-    };
-    if (raw_url.len == 0) return d.report(.err, toks[0].line, "URL is empty.", .{});
+    }
     // A URL is sent as written ("assumed to be URL encoded", Procedures Guide
     // URL=). ponytail: a blank or control character in it would break the
     // request line, so it is refused rather than encoded on a guess (what SAS
@@ -1341,9 +1342,13 @@ fn runProcHttp(ctx: *StepCtx, toks: []const Token) sas.diag.Error!void {
                     try d.report(.err, 0, "Unable to establish connection to {s}.", .{f.host});
                     try d.report(.err, 0, "Unable to connect to Web server.", .{});
                 },
+                .bad_scheme => {
+                    // SAS 9.4 M9, `proc http url="ftp://…"; run;`: these two lines.
+                    try d.report(.err, 0, "The specified URI scheme is not supported.", .{});
+                    try d.report(.err, 0, "URL is empty.", .{});
+                },
                 // The rest is our own wording: these failures were not provoked on SAS.
                 .bad_url => try d.report(.err, 0, "PROC HTTP: the URL {s} is not valid ({s})", .{ url, f.cause }),
-                .bad_scheme => try d.report(.err, 0, "PROC HTTP: only http and https URLs can be requested", .{}),
                 .connect => try d.report(.err, 0, "PROC HTTP: cannot connect to {s}:{d} ({s})", .{ f.host, f.port, f.cause }),
                 .tls => try d.report(.err, 0, "PROC HTTP: no secure (TLS) connection to {s}:{d} could be made ({s})", .{ f.host, f.port, f.cause }),
                 .redirects => try d.report(.err, 0, "PROC HTTP: the request was redirected more than 5 times", .{}),
@@ -12479,18 +12484,20 @@ test "FEAT-prochttp D-038: every other documented option or statement is a NAMED
         .{ .src = "proc http url='" ++ url ++ "' foo; run;", .msg = "PROC HTTP option FOO is not recognized", .rc = 1 },
         // SAS 9.4 M9: `ERROR: Must specify a URL.` then `ERROR: URL is empty.`
         .{ .src = "filename o temp; proc http method=\"get\" out=o; run;", .msg = "ERROR(L1): Must specify a URL.\nERROR: URL is empty.\n", .rc = 1 },
-        .{ .src = "proc http url=''; run;", .msg = "URL is empty.", .rc = 1 },
+        .{ .src = "proc http url=''; run;", .msg = "ERROR(L1): Must specify a URL.\nERROR: URL is empty.\n", .rc = 1 },
         .{ .src = "proc http url=nope; run;", .msg = "PROC HTTP URL= takes a quoted string", .rc = 1 },
         .{ .src = "proc http url; run;", .msg = "PROC HTTP option URL= requires a value", .rc = 1 },
         // SAS 9.4 M9: `ERROR: No logical assign for filename NEVERSET.`
         .{ .src = "proc http url='" ++ url ++ "' out=neverset; run;", .msg = "No logical assign for filename NEVERSET.", .rc = 1 },
+        // SAS 9.4 M9: ERROR 22-322 "Expecting a name." — a syntax error there too.
         .{ .src = "proc http url='" ++ url ++ "' out='file.csv'; run;", .msg = "PROC HTTP OUT= takes a fileref", .rc = 1 },
         .{ .src = "proc http url='" ++ url ++ "'; headers \"Bad Name\"=\"v\"; run;", .msg = "\"Bad Name\" is not a valid header name", .rc = 1 },
         .{ .src = "proc http url='" ++ url ++ "'; headers \"Accept:\"=\"v\"; run;", .msg = "\"Accept:\" is not a valid header name", .rc = 1 },
         .{ .src = "proc http url='" ++ url ++ "'; headers Accept=\"v\"; run;", .msg = "PROC HTTP HEADERS takes \"name\"=\"value\" pairs", .rc = 1 },
         .{ .src = "proc http url='" ++ url ++ "'; output out=x; run;", .msg = "Statement is not valid or it is used out of proper order: output (PROC HTTP)", .rc = 1 },
         .{ .src = "proc http url='http://127.0.0.1:9/a b'; run;", .msg = "the URL contains a blank or control character", .rc = 1 },
-        .{ .src = "proc http url='ftp://127.0.0.1/x'; run;", .msg = "only http and https URLs can be requested", .rc = 1 },
+        // SAS 9.4 M9: `ERROR: The specified URI scheme is not supported.` then `ERROR: URL is empty.`
+        .{ .src = "proc http url='ftp://127.0.0.1/x'; run;", .msg = "ERROR: The specified URI scheme is not supported.\nERROR: URL is empty.\n", .rc = 1 },
     };
     for (cases) |c| {
         const run = try httpRun(a, c.src);

@@ -1,4 +1,4 @@
-ERROR(expanded L14): Must specify a URL.
+ERROR(expanded L16): Must specify a URL.
 ERROR: URL is empty.
 NOTE: The SAS System stopped processing this step because of errors.
 syserr=3000 exists=0
@@ -10,6 +10,10 @@ ERROR(expanded L2): PROC HTTP HEADERS: "Accept:" is not a valid header name
 NOTE: The SAS System stopped processing this step because of errors.
 ERROR(expanded L2): Statement is not valid or it is used out of proper order: var (PROC HTTP)
 NOTE: The SAS System stopped processing this step because of errors.
-ERROR: PROC HTTP: only http and https URLs can be requested
+ERROR: The specified URI scheme is not supported.
+ERROR: URL is empty.
+NOTE: The SAS System stopped processing this step because of errors.
+ERROR(expanded L2): Must specify a URL.
+ERROR: URL is empty.
 NOTE: The SAS System stopped processing this step because of errors.
 exists=0
