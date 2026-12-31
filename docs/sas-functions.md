@@ -384,6 +384,8 @@ they don't block 100% of the *feasible* set.
 - [x] JULDATE
 - [x] JULDATE7
 - [x] KCVT   (UTF-8 <-> Latin-1/ISO-8859-1 + identity; other pairs are a named gap — GAP-kcvt)
+- [x] KLOWCASE   (same function as LOWCASE in a UTF-8 session, D-038; fixture klowcase_kupcase)
+- [x] KUPCASE   (same function as UPCASE in a UTF-8 session, D-038; fixture klowcase_kupcase)
 - [x] KURTOSIS
 - [x] LAG
 - [x] LARGEST

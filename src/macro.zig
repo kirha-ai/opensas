@@ -4892,6 +4892,14 @@ fn computeSysfunc(a: std.mem.Allocator, fname: []const u8, args: []const []const
     const s = macroArg(args, 0);
     if (eqi(fname, "upcase")) return computeMacroFn(a, .upcase, args);
     if (eqi(fname, "lowcase")) return computeMacroFn(a, .lowcase, args);
+    // FEAT-klowcase (GH#141): KUPCASE/KLOWCASE are UPCASE/LOWCASE under
+    // another name, with the same buffer rule (SAS 9.4 M9:
+    // `%sysfunc(kupcase(..))` of `C990` stays `C990`). Any other argument
+    // count goes on to the function table, which reports it.
+    // ponytail: SAS takes `%sysfunc(kupcase(a,b))` as the one argument `a,b`
+    // and gives `A,B`; here that is an ERROR.
+    if (args.len == 1 and eqi(fname, "kupcase")) return computeMacroFn(a, .upcase, args);
+    if (args.len == 1 and eqi(fname, "klowcase")) return computeMacroFn(a, .lowcase, args);
     if (eqi(fname, "substr")) return computeMacroFn(a, .substr, args);
     if (eqi(fname, "index")) return computeMacroFn(a, .index, args);
     if (eqi(fname, "scan")) return if (args.len >= 4)

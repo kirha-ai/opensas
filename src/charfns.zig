@@ -456,8 +456,8 @@ pub fn dispatch(ev: *eval.Evaluator, name: []const u8, args: []const Value) eval
     }
 
     // ── string
-    if (eqi(name, "upcase")) return try mapCase(ev, name, args, .upper);
-    if (eqi(name, "lowcase")) return try mapCase(ev, name, args, .lower);
+    if (eqi(name, "upcase") or eqi(name, "kupcase")) return try mapCase(ev, name, args, .upper);
+    if (eqi(name, "lowcase") or eqi(name, "klowcase")) return try mapCase(ev, name, args, .lower);
     if (eqi(name, "trim")) {
         if (args.len != 1) return badArity(ev, name, "1", args.len);
         const s = try toStr(ev, args[0]);

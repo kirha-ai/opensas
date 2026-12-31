@@ -2843,7 +2843,7 @@ pub const Executor = struct {
                 return if (l + r <= pdv_mod.max_char_len) l + r else null;
             },
             .call => |c| {
-                inline for (.{ "substr", "substrn", "ksubstr", "ksubstrb", "upcase", "lowcase", "strip", "trim", "left", "compress", "translate", "propcase", "reverse", "compbl", "scan", "scanq" }) |f|
+                inline for (.{ "substr", "substrn", "ksubstr", "ksubstrb", "upcase", "lowcase", "kupcase", "klowcase", "strip", "trim", "left", "compress", "translate", "propcase", "reverse", "compbl", "scan", "scanq" }) |f|
                     if (eqi(c.name, f)) return if (c.args.len > 0) self.exprDescLen(&c.args[0]) else null;
                 inline for (.{ "cat", "cats", "catt", "catx", "tranwrd", "repeat", "ifc", "coalescec", "quote", "vvalue", "vvaluex", "dcreate" }) |f|
                     if (eqi(c.name, f)) return 200;
@@ -10734,7 +10734,7 @@ fn nameIn(list: []const []const u8, name: []const u8) bool {
 /// missing entry would mistype, as numeric missing instead of blank.
 const char_fns = [_][]const u8{
     "put",       "putc",      "substr",  "trim",     "trimn",     "left",
-    "ksubstr",   "ksubstrb",
+    "ksubstr",   "ksubstrb",  "kupcase", "klowcase",
     "right",     "strip",     "upcase",  "lowcase",  "propcase",  "compress",
     "compbl",    "cat",       "cats",    "catt",     "catx",      "catq",
     "scan",      "scanq",     "translate", "tranwrd", "transtrn", "repeat",    "reverse",

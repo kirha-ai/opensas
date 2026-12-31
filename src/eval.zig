@@ -428,10 +428,12 @@ pub const Evaluator = struct {
         // (its own bytes) and for a declared char variable (its width; the
         // value is stored unpadded, so the trailing blanks are the room). Any
         // other argument, and all-ASCII text, takes the ordinary path below.
+        // FEAT-klowcase (GH#141): KUPCASE/KLOWCASE are the same functions
+        // under another name (see charfns.zig `mapCase`).
         if (c.args.len == 1 and (c.args[0] == .str or c.args[0] == .variable)) {
             const eqi = std.ascii.eqlIgnoreCase;
-            const up = eqi(c.name, "upcase");
-            if (up or eqi(c.name, "lowcase")) blk: {
+            const up = eqi(c.name, "upcase") or eqi(c.name, "kupcase");
+            if (up or eqi(c.name, "lowcase") or eqi(c.name, "klowcase")) blk: {
                 const width: usize = switch (c.args[0]) {
                     .str => |lit| lit.len,
                     .variable => |nm| w: {

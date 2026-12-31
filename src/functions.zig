@@ -1363,8 +1363,15 @@ pub fn domErrChar(ev: *eval.Evaluator, name: []const u8) Value {
     return .{ .str = "" };
 }
 
-/// UPCASE / LOWCASE. The session encoding is UTF-8 (D-038), so a non-ASCII
-/// letter changes case too.
+/// UPCASE / LOWCASE, and KUPCASE / KLOWCASE. The session encoding is UTF-8
+/// (D-038), so a non-ASCII letter changes case too.
+/// FEAT-klowcase (GH#141): in a UTF-8 session the K names are the same
+/// functions. Measured on SAS 9.4 M9: a scan of every code point
+/// U+0080..U+10FFFF finds no character where KUPCASE differs from UPCASE or
+/// KLOWCASE from LOWCASE, and the two pairs agree on the length rule (literal,
+/// declared variable, expression, assignment without LENGTH), on invalid
+/// bytes, on a blank or numeric argument and through %SYSFUNC
+/// (tests/corpus/klowcase_kupcase.sas).
 /// ponytail: SAS writes the result into a buffer as long as the ARGUMENT
 /// (trailing blanks included) and drops what does not fit; that only matters
 /// for the few mappings that grow by a byte (`ɐ` C990 → `Ɐ` E2B1AF). A value
@@ -6933,6 +6940,24 @@ test "round to a decimal unit is clean; BESTw. keeps decimals (PROG-vs)" {
     try t.expectEqualStrings("36.2", std.mem.trim(u8, (try dispatch(&e, "put", &.{ numV(36.2), strV("best8.") })).str, " "));
     try t.expectEqualStrings("1234.5", std.mem.trim(u8, (try dispatch(&e, "put", &.{ numV(1234.5), strV("best8.") })).str, " "));
     try t.expectEqualStrings("36", std.mem.trim(u8, (try dispatch(&e, "put", &.{ numV(36), strV("best8.") })).str, " "));
+}
+
+test "FEAT-klowcase (GH#141): KUPCASE/KLOWCASE are UPCASE/LOWCASE, UTF-8 aware" {
+    var h = harness();
+    defer h.deinit();
+    h.prime();
+    var e = h.ev();
+    // SAS 9.4 M9: klowcase("ABC") is abc; klowcase('C389434F4C4520C39C4E'x) is
+    // C3A9636F6C6520C3BC6E; kupcase('C39FC3BFC2B5'x) is C39FC5B8CE9C.
+    try t.expectEqualStrings("abc", (try dispatch(&e, "klowcase", &.{strV("ABC")})).str);
+    try t.expectEqualStrings("\xC3\xA9cole \xC3\xBCn", (try dispatch(&e, "KLowcase", &.{strV("\xC3\x89COLE \xC3\x9CN")})).str);
+    try t.expectEqualStrings("\xC3\x9F\xC5\xB8\xCE\x9C", (try dispatch(&e, "kupcase", &.{strV("\xC3\x9F\xC3\xBF\xC2\xB5")})).str);
+    // a numeric argument is converted with BEST12. (SAS: kupcase(12) is ten
+    // blanks and `12`)
+    try t.expectEqualStrings("          12", (try dispatch(&e, "kupcase", &.{numV(12)})).str);
+    // SAS: ERROR 71-185 not enough / 72-185 too many arguments
+    try t.expectError(error.ExecError, dispatch(&e, "kupcase", &.{}));
+    try t.expectError(error.ExecError, dispatch(&e, "klowcase", &.{ strV("a"), strV("b") }));
 }
 
 test "string: upcase/lowcase/trim/strip/left/length/substr/index" {
