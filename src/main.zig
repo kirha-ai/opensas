@@ -1308,6 +1308,12 @@ fn runProcHttp(ctx: *StepCtx, toks: []const Token) sas.diag.Error!void {
     if (ctx.session.varValue("prochttp_proxy") orelse ctx.lib.macroVar("prochttp_proxy")) |proxy|
         if (std.mem.trim(u8, proxy, " ").len > 0)
             return httpGap(d, toks[0].line, "PROC HTTP: the PROCHTTP_PROXY macro variable (a proxy server) is not supported", .{});
+    // OUT= through a fileref declared with a converting ENCODING=
+    // (FEAT-encodingopt): the body would be written as it arrived, not in the
+    // encoding the fileref names. What SAS writes there was not run, so it is
+    // a named gap, refused BEFORE anything is sent.
+    if (out_ref) |ref| if (filerefConvertingEncoding(ref.text)) |e|
+        return httpGap(d, ref.line, "PROC HTTP: OUT= through a fileref declared with ENCODING=\"{s}\" is not supported (the response body is not converted)", .{e});
     const out_path: ?[]const u8 = if (out_ref) |ref| findFileref(ref.text) orelse {
         // SAS 9.4 M9 words it so (twice), then sends the request anyway and
         // reports `NOTE: 200 OK` with &SYSERR 0 — a response nobody can read.
@@ -3079,14 +3085,20 @@ fn findFileref(name: []const u8) ?[]const u8 {
 /// file's bytes unconverted: wrong characters with no message. Loud instead,
 /// a gap (rc 2). PATHNAME() keeps the plain lookup, a path has no encoding.
 fn findFilerefUnconverted(name: []const u8) ?[]const u8 {
+    if (filerefConvertingEncoding(name)) |e|
+        failLoud("fileref {s} was declared with ENCODING=\"{s}\"; only the INFILE and FILE statements convert, a %INCLUDE or a procedure through this fileref is not supported", .{ name, e });
+    return findFileref(name);
+}
+
+/// The ENCODING= of fileref `name` when it is one that needs converting
+/// (anything but UTF-8), else null.
+fn filerefConvertingEncoding(name: []const u8) ?[]const u8 {
     for (filerefs[0..fileref_count]) |f| if (eqi(f.name, name)) {
-        const converts = if (f.encoding) |e| switch (sas.transcode.lookup(e)) {
-            .enc => |enc| enc != .utf8,
-            .gap, .invalid => false, // the FILENAME statement itself reports these
-        } else false;
-        if (converts)
-            failLoud("fileref {s} was declared with ENCODING=\"{s}\"; only the INFILE and FILE statements convert, a %INCLUDE or a procedure through this fileref is not supported", .{ f.name, f.encoding.? });
-        return f.path;
+        const e = f.encoding orelse return null;
+        return switch (sas.transcode.lookup(e)) {
+            .enc => |enc| if (enc != .utf8) e else null,
+            .gap, .invalid => null, // the FILENAME statement itself reports these
+        };
     };
     return null;
 }
@@ -10175,6 +10187,16 @@ test "FEAT-encodingopt (GH#142): ENCODING= on INFILE, FILE and FILENAME: a name 
         var d2 = sas.diag.Diagnostics.init(a);
         try interpret(a, &out, &d2, "filename zzze \"nowhere.sas\" encoding=\"utf-8\";\n%include zzze;\n", null);
         try std.testing.expect(!g_failed);
+    }
+    // PROC HTTP OUT= writes the body unconverted: the same gap, before any
+    // request is sent.
+    {
+        resetRcSignals();
+        var out: std.ArrayList(u8) = .empty;
+        var d = sas.diag.Diagnostics.init(a);
+        try interpret(a, &out, &d, "filename zzzh \"nowhere.txt\" encoding=\"wlatin1\";\nproc http url=\"http://127.0.0.1:9/x\" out=zzzh; run;\n", null);
+        try std.testing.expect(std.mem.indexOf(u8, try d.render(), "OUT= through a fileref declared with ENCODING=\"wlatin1\" is not supported") != null);
+        try std.testing.expectEqual(@as(u8, 2), testRc(&d));
     }
     // The accepted names register the fileref and say nothing.
     for ([_][]const u8{ "encoding=\"utf-8\"", "encoding=wlatin1", "encoding='LATIN1' lrecl=200", "lrecl=200 encoding=utf8" }) |opt| {
