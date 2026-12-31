@@ -19,7 +19,14 @@ they don't block 100% of the *feasible* set.
 
 > **Both unblock levers LANDED (Phase-F-final, bfa2039) — zero `[ ]` remain.
 > DCREATE was moved out of N/A and implemented (FEAT-dcreate): it is the
-> portable way for a program to create a directory, since `X` is inert (D-022).**
+> portable way for a program to create a directory, since `X` is inert (D-022).
+> DOPEN, DNUM, DREAD, DCLOSE and FCOPY were moved out of N/A and implemented
+> (FEAT-filenamezip, GH#139) for ZIP and DISK filerefs: the read side of the
+> FILENAME ZIP access method needs them. Their rules and the real-SAS runs
+> behind them are in `src/extfiles.zig`. Not modelled: SAS reports "ERROR: At
+> least one file associated with fileref X is still in use." when a fileref is
+> cleared while a DOPEN id on it is open (or was left open by a DATA step that
+> has ended) and then refuses to reassign the name; opensas clears quietly.**
 > - **CALL routines (lever 1):** DONE. Mutation dispatch lives in `exec.runCall`
 >   (out-arg write-back incl. array elements); RNG stream state (Lehmer +
 >   MT19937 via CALL STREAMINIT) lives in evaluator state; PRX routines dispatch
@@ -186,7 +193,7 @@ they don't block 100% of the *feasible* set.
 - [x] DATEPART
 - [x] DATETIME
 - [x] DAY
-- [~] DCLOSE   (N/A: external directory I/O)
+- [x] DCLOSE   (0, or 70021 for an id that is not open)
 - [x] DCREATE
 - [x] DEPDB
 - [x] DEPDBSL
@@ -202,12 +209,12 @@ they don't block 100% of the *feasible* set.
 - [~] DINFO   (N/A: external directory I/O)
 - [x] DIVIDE
 - [~] DLGCDIR   (N/A: OS/engine external)
-- [~] DNUM   (N/A: external directory I/O)
-- [~] DOPEN   (N/A: external directory I/O)
+- [x] DNUM   (the member count of a DOPEN id)
+- [x] DOPEN   (a ZIP fileref: the archive's members in archive order; a DISK directory fileref: its members, sorted by byte value where SAS uses file-system order. DATA-step ids close with the step, %SYSFUNC ids are a separate set. Gap: Zip64 archives)
 - [~] DOPTNAME   (N/A: external directory I/O)
 - [~] DOPTNUM   (N/A: external directory I/O)
 - [~] DOSUBL   (N/A: submits SAS code — engine)
-- [~] DREAD   (N/A: external directory I/O)
+- [x] DREAD   (the n-th member name; a fractional n rounds up)
 - [x] DROPNOTE
 - [x] DSNAME
 - [~] DSNCATLGD   (N/A: OS/engine external)
@@ -224,7 +231,7 @@ they don't block 100% of the *feasible* set.
 - [~] FAPPEND   (N/A: external file I/O)
 - [~] FCLOSE   (N/A: external file I/O)
 - [~] FCOL   (N/A: external file I/O)
-- [~] FCOPY   (N/A: external file I/O)
+- [x] FCOPY   (record copy: a ZIP member or a DISK file to a DISK/TEMP fileref, LRECL truncation with rc -7440230. Gaps: a ZIP target; RECFM=N byte copy; Zip64, encrypted and non-deflate members)
 - [~] FDELETE   (N/A: external file I/O)
 - [x] FETCH
 - [x] FETCHOBS
