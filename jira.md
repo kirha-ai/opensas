@@ -22,7 +22,6 @@ what it changes.
 
 Each issue body holds the full repro and the SAS 9.4 M9 result (`gh issue view N`). User rulings are in the issue bodies and go into `docs/decisions.md` with the task that needs them.
 
-- [DOING @dev2] FEAT-klowcase (GH#141, oracle) — KLOWCASE and KUPCASE: `klowcase('C389434F4C4520C39C4E'x)` is `C3A9636F6C6520C3BC6E`, result length = argument length; `%sysfunc` signatures exist; case mapping is in src/unicode_case.zig (D-038). (likely: src/charfns.zig, src/functions.zig)
 - [DOING @dev1] FEAT-encodingopt (GH#142, oracle) — ENCODING= on INFILE, FILE and FILENAME: `utf-8` passes through, `wlatin1`/`latin1` convert to or from UTF-8 (`E9` read as `C3A9`); any other value is a named gap rc 2; a UTF-8 byte order mark under a non-UTF-8 ENCODING= is an ERROR in SAS (text in the `io.stripUtf8Bom` comment). (likely: src/parser.zig parseInfile, src/main.zig applyFilenameOptions, src/exec.zig)
 - [DOING @dev4] FEAT-importrange (GH#144, oracle) — PROC IMPORT DBMS=XLSX `range="Sheet$A2:0"` and `"Sheet$A2:B3"`: first row of the range gives the names, `:0` = to the last used cell. (likely: src/proc.zig PROC IMPORT)
 - [DOING @dev3] FEAT-filenamezip (GH#139, oracle) — FILENAME ZIP, read side: `fileref(member)`, `member=`, DOPEN/DNUM/DREAD/DCLOSE on a ZIP fileref, FCOPY to a DISK fileref; missing ZIP `dopen` = 0, missing member = ERROR. Writing a ZIP stays a gap. (likely: src/main.zig fileref registry, src/proc.zig zipMember, src/functions.zig, docs/sas-functions.md)
