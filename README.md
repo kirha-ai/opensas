@@ -80,6 +80,20 @@ saved there in the same formats.
 [`tests/programs/dm`](tests/programs/dm) is a complete example: a raw
 demographics dataset mapped to the SDTM DM domain, with the expected output.
 
+### Network access
+
+`PROC HTTP` downloads over `http` and `https`, as in SAS 9.4: `url=`,
+`method=` GET or POST, `out=<fileref>`, `in='<string>'` for a POST body, the
+`HEADERS` statement, and the `SYS_PROCHTTP_STATUS_CODE` /
+`SYS_PROCHTTP_STATUS_PHRASE` macro variables. The response is written to
+`out=` only once it has arrived whole, and each request leaves a NOTE in the
+log (method, URL, status, bytes).
+
+`opensas --no-network program.sas` turns network access off: `PROC HTTP` then
+stops with an ERROR and the run ends with exit code 1. A SAS program cannot
+turn it back on. **Use `--no-network` to run a program you do not trust**: with
+the network on, a program may contact any host.
+
 ### Graphics
 
 `opensas --graphics-dir figures program.sas` writes each plot as a numbered SVG
@@ -221,7 +235,7 @@ Numeric, character and date/time formats and informats, user formats through
 **Base procedures.** PRINT, SORT, MEANS and SUMMARY, FREQ, UNIVARIATE, CORR,
 RANK, STANDARD, TRANSPOSE, REPORT, TABULATE, SQL, DATASETS, COPY, APPEND,
 COMPARE, CONTENTS, FORMAT, DELETE, PRINTTO, IMPORT (CSV, delimited, XLSX),
-EXPORT (CSV) and SGSCATTER.
+EXPORT (CSV), HTTP (GET and POST) and SGSCATTER.
 
 **SAS/STAT procedures.** About 100 more, among them:
 
