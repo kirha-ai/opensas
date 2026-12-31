@@ -275,6 +275,13 @@ fn startsWithI(text: []const u8, prefix: []const u8) bool {
 /// loudUnsup's shape). ONLY for guards matching a SPECIFIC valid construct
 /// (a named modifier/keyword) — a catch-all that also swallows typos stays a
 /// plain user-error `fail` (see audit-exitcodecontract.md §5).
+/// A bare integer after an INPUT variable: a column number, not an informat.
+fn isColumnNumber(text: []const u8) bool {
+    if (text.len == 0) return false;
+    for (text) |ch| if (!std.ascii.isDigit(ch)) return false;
+    return true;
+}
+
 fn failGap(diags: *diag.Diagnostics, line: usize, comptime fmt: []const u8, args: anytype) Error {
     diag.markGap();
     return diags.fail(error.ParseError, line, fmt, args);
@@ -1845,6 +1852,13 @@ pub const Parser = struct {
                 // a `$` item is not valid SAS → stays the user's rc 1.
                 if (!is_char and self.p.check(.number) and self.p.peek().text.len > 1 and self.p.peek().text[0] == '.')
                     return failGap(self.p.diags, self.p.peek().line, "input: the column-input .decimals parameter (input x 1-5 .2;) is not supported", .{});
+            } else if (self.p.check(.number) and isColumnNumber(self.p.peek().text) and self.peekNext().tag != .dot) {
+                // column input of ONE column, `var n` (SAS 9.4 M9: `input e $ 2;`
+                // on `abcdef` reads `b`, pointer 3). A width informat always
+                // carries its period (`$2.` lexes as the number `2.`), so a bare
+                // integer is a column — it used to read as the informat `2.`.
+                const c = self.p.advance().text;
+                informat = try std.fmt.allocPrint(self.p.arena, "@{s}-{s}", .{ c, c });
             } else {
                 // a formatted informat right after the variable (`d date9.`, `x 5.`).
                 informat = try self.tryFormatSpec();
@@ -4954,6 +4968,13 @@ test "column & formatted INPUT: ranges, informats, / pointer (G-input)" {
     const in = p[0].input;
     try testing.expectEqual(@as(usize, 6), in.len);
     try testing.expectEqualStrings("@1-3", in[0].informat.?); // column range
+    // one column, `var n`: a bare integer is a column number, `n.` an informat
+    const one = (try prog(a, &diags, "input e $ 2 x 7 y 3. z $4.;"))[0].input;
+    try testing.expectEqualStrings("@2-2", one[0].informat.?);
+    try testing.expectEqualStrings("@7-7", one[1].informat.?);
+    try testing.expectEqualStrings("3.", one[2].informat.?);
+    try testing.expectEqualStrings("4.", one[3].informat.?); // `$` is the item's type
+    try testing.expect(one[0].type == .char and one[3].type == .char);
     try testing.expect(in[1].type == .char);
     try testing.expectEqualStrings("@4-11", in[1].informat.?); // char column range
     try testing.expectEqualStrings("date9.", in[2].informat.?); // formatted informat
