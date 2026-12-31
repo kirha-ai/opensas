@@ -1,4 +1,4 @@
-/* FEAT-prochttp (GH#138, D-038 ruling 5): the first version of PROC HTTP does
+/* FEAT-prochttp (GH#138, D-039 ruling 5): the first version of PROC HTTP does
    url=, method= GET|POST, out=<fileref>, in='<string>' and HEADERS. Every other
    option or statement SAS 9.4 documents (Procedures Guide, HTTP Procedure,
    "Summary of Optional Arguments") is valid SAS that opensas does not do: a

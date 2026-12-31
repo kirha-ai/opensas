@@ -51,7 +51,7 @@ pub fn main(init: std.process.Init) !void {
             ai += 1;
             graphics_dir = args[ai];
         } else if (std.mem.eql(u8, args[ai], "--no-network")) {
-            // D-038: the ONE place this is ever set. Whoever starts opensas
+            // D-039: the ONE place this is ever set. Whoever starts opensas
             // decides; nothing a SAS program can write turns it back off.
             g_no_network = true;
         } else if (std.mem.eql(u8, args[ai], "--version") or std.mem.eql(u8, args[ai], "-V")) {
@@ -1119,16 +1119,16 @@ fn syncInvalidRef(ctx: *StepCtx, lr: Libref) !void {
     try ctx.invalid_refs.append(ctx.a, lr.name);
 }
 
-// ── PROC HTTP (FEAT-prochttp, GH#138, D-038) ────────────────────────────────
+// ── PROC HTTP (FEAT-prochttp, GH#138, D-039) ────────────────────────────────
 
-/// `--no-network` (D-038). Set by `main` from the command line and by nothing
+/// `--no-network` (D-039). Set by `main` from the command line and by nothing
 /// else: no OPTIONS statement, macro or function writes it, so a SAS program
 /// cannot turn network access back on. It belongs to the process, not to the
 /// program, and `interpret` deliberately does NOT reset it.
 pub var g_no_network: bool = false;
 
 /// PROC HTTP statement options SAS 9.4 accepts and opensas does not implement
-/// (D-038 ruling 5: each is a NAMED gap, rc 2). The list is the union of the
+/// (D-039 ruling 5: each is a NAMED gap, rc 2). The list is the union of the
 /// Procedures Guide syntax ("PROC HTTP Statement", Summary of Optional
 /// Arguments, printed pp.1280-1282) and the option list real SAS prints in its
 /// own syntax error (Example 12, printed p.1313: "expecting one of the
@@ -1168,7 +1168,7 @@ fn dropHttpStatus(ctx: *StepCtx) void {
     }
 }
 
-/// PROC HTTP, first version (D-038): `url=`, `method=` GET|POST, `out=<fileref>`,
+/// PROC HTTP, first version (D-039): `url=`, `method=` GET|POST, `out=<fileref>`,
 /// `in='<string>'`, the HEADERS statement, SYS_PROCHTTP_STATUS_CODE and
 /// SYS_PROCHTTP_STATUS_PHRASE. Everything else SAS documents is a named gap.
 ///
@@ -1321,7 +1321,7 @@ fn runProcHttp(ctx: *StepCtx, toks: []const Token) sas.diag.Error!void {
     if (comptime !http.supported)
         return httpGap(d, toks[0].line, "PROC HTTP is not available in this build of opensas: it has no network sockets", .{});
     if (g_no_network) {
-        // D-038 ruling 3: the feature exists and was switched off for this
+        // D-039 ruling 3: the feature exists and was switched off for this
         // run, so this is rc 1, not an opensas gap. Same shape as SAS under
         // -LOCKDOWN, where "the HTTP procedure does not execute".
         return d.report(.err, toks[0].line, "PROC HTTP did not run: network access is turned off for this run (--no-network).", .{});
@@ -12141,7 +12141,7 @@ test "BUG-sqldisklibwriteback: an in-place PROC SORT of a disk-loaded member per
     try std.testing.expectEqualStrings("i   v\n\n3   1\n2   2\n1   3\n", try diskRun(a, prefix, "proc print data=o.t noobs; run;", 0));
 }
 
-// ── PROC HTTP (FEAT-prochttp, GH#138, D-038) ────────────────────────────────
+// ── PROC HTTP (FEAT-prochttp, GH#138, D-039) ────────────────────────────────
 // No test here uses the internet: `http.TestServer` answers on 127.0.0.1 from
 // a fixed script. The expected log lines and variable values are SAS 9.4 M9's
 // (GH#138 and the 2026-12-31 runs quoted in http.zig and runProcHttp).
@@ -12384,7 +12384,7 @@ test "FEAT-prochttp: the consumer's download step runs unchanged, on 200 and on 
     defer dir.cleanup();
     const io_ = std.testing.io;
     const root = try dir.dir.realPathFileAlloc(io_, ".", a);
-    // `abort;` stands in for the consumer's `abort cancel;` (another ticket).
+    // Verbatim, `abort cancel;` included (FEAT-abortcancel, GH#145).
     const step =
         \\filename raw_dl "{s}/file.csv";
         \\proc http url='{s}' method="get" out=raw_dl;
@@ -12397,7 +12397,7 @@ test "FEAT-prochttp: the consumer's download step runs unchanged, on 200 and on 
         \\        __status = strip(symget('sys_prochttp_status_code'));
         \\    if __status ne '200' then do;
         \\        put 'ERROR: the download answered HTTP ' __status;
-        \\        stop;
+        \\        abort cancel;
         \\    end;
         \\    put 'DOWNLOAD OK';
         \\run;
@@ -12411,10 +12411,11 @@ test "FEAT-prochttp: the consumer's download step runs unchanged, on 200 and on 
 
     const bad = try httpRun(a, try std.fmt.allocPrint(a, step, .{ root, try srv.url(a, "/missing") }));
     try std.testing.expect(logHas(bad, "ERROR: the download answered HTTP 404\n"));
+    try std.testing.expectEqual(@as(u8, 1), bad.rc); // the consumer's own ABORT CANCEL, not PROC HTTP
     try std.testing.expect(!logHas(bad, "DOWNLOAD OK"));
 }
 
-test "FEAT-prochttp D-038: --no-network — an ERROR that names the option, rc 1, and nothing is sent" {
+test "FEAT-prochttp D-039: --no-network — an ERROR that names the option, rc 1, and nothing is sent" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const a = arena.allocator();
@@ -12449,7 +12450,7 @@ test "FEAT-prochttp D-038: --no-network — an ERROR that names the option, rc 1
     try std.testing.expectEqual(@as(u8, 2), gap.rc);
 }
 
-test "FEAT-prochttp D-038: every other documented option or statement is a NAMED gap (rc 2); a typo is the user's (rc 1)" {
+test "FEAT-prochttp D-039: every other documented option or statement is a NAMED gap (rc 2); a typo is the user's (rc 1)" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const a = arena.allocator();

@@ -1,4 +1,4 @@
-//! PROC HTTP transport (FEAT-prochttp, GH#138, D-038): one request out, one
+//! PROC HTTP transport (FEAT-prochttp, GH#138, D-039): one request out, one
 //! COMPLETE response back. Parsing the step and reporting to the SAS log stay
 //! in main.zig; this file only talks HTTP, through `std.http.Client` (TLS and
 //! the system CA bundle come with it — no third-party dependency).
