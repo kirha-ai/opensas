@@ -533,6 +533,7 @@ const State = struct {
     fileref_bind_fn: ?*const fn ([]const u8, []const u8) void = null,
     fileref_temp_fn: ?*const fn ([]const u8) void = null, // read-time FILENAME TEMP
     fileref_clear_fn: ?*const fn ([]const u8) void = null, // read-time FILENAME CLEAR
+    fileref_encoding_fn: ?*const fn ([]const u8, []const u8) void = null, // read-time FILENAME ENCODING=
 
     /// Open the local symbol table for an invocation of macro `owner`.
     fn pushScope(st: *State, owner: []const u8) Error!void {
@@ -975,6 +976,10 @@ pub const Session = struct {
 
     pub fn setFilerefClearer(self: *Session, cb: ?*const fn ([]const u8) void) void {
         self.st.fileref_clear_fn = cb;
+    }
+
+    pub fn setFilerefEncodingBinder(self: *Session, cb: ?*const fn ([]const u8, []const u8) void) void {
+        self.st.fileref_encoding_fn = cb;
     }
 
     pub fn expand(self: *Session, src: []const u8) Error![]const u8 {
@@ -2531,6 +2536,20 @@ fn applyFilenameStmt(st: *State, stmt: []const u8) Error!void {
     const spec = try parseSasautosSpec(st.a, stmt, &p);
     if (spec.bare or spec.text.len == 0) return;
     bind(try st.a.dupe(u8, name), try st.a.dupe(u8, spec.text));
+    // ENCODING= is bound now too (FEAT-encodingopt): a `%include REF;` read
+    // before this statement executes must already see that the fileref names
+    // a file opensas would have to convert, or it would run it unconverted.
+    const bindEnc = st.fileref_encoding_fn orelse return;
+    while (true) {
+        p = skipOptsSpace(stmt, p);
+        const opt = parseBareWord(stmt, &p);
+        if (opt.len == 0) return;
+        p = skipOptsSpace(stmt, p);
+        if (p >= stmt.len or stmt[p] != '=') continue;
+        p = skipOptsSpace(stmt, p + 1);
+        const val = try parseSasautosSpec(st.a, stmt, &p);
+        if (eqi(opt, "encoding")) bindEnc(name, try st.a.dupe(u8, val.text));
+    }
 }
 
 /// Read-time LIBNAME apply for LIBREF() (GH#67 ISS-libref): `libname REF

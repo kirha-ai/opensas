@@ -576,7 +576,7 @@ header or function comment), with its guard and its check.
   stderr (absent means stderr is not checked).
 
 - D-038 **THE SESSION ENCODING IS UTF-8** (user ruling, 2026-12-31; GH#147)
-  [files: src/unicode_case.zig, src/eval.zig, src/functions.zig,
+  [files: src/unicode_case.zig, src/transcode.zig, src/eval.zig, src/functions.zig,
   src/charfns.zig, src/format.zig, src/macro.zig] opensas used to pass bytes through without
   saying which encoding it took them to be. They are UTF-8, as in a SAS 9.4
   session started with `ENCODING=UTF-8`. What follows:
@@ -586,7 +586,10 @@ header or function comment), with its guard and its check.
   applies, measured over every code point, and live with their length rules
   in `src/unicode_case.zig`, the one place for case mapping of VALUES.
   `ENCODING="utf-8"` on INFILE, FILE or FILENAME is a pass-through and any
-  other value converts to or from UTF-8 (FEAT-encodingopt). SAS NAMES
+  other value converts to or from UTF-8 (FEAT-encodingopt). The names and
+  byte tables are in `src/transcode.zig`, the one place for transcoding,
+  shared with KCVT: on SAS 9.4 M9 LATIN1 is the same table as WLATIN1
+  (Windows-1252, 80 is the euro sign), not ISO-8859-1; do not "fix" it. SAS NAMES
   (variables, data sets, formats, macros) are not affected: they stay ASCII
   case-insensitive through `std.ascii`. The case-insensitive modifier `i` of
   FIND, FINDW, FINDC, COUNT, COUNTC, COUNTW, COMPARE, COMPRESS, SCAN, VERIFY,

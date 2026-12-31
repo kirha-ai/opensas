@@ -1,0 +1,1 @@
+ERROR: The file "tests/corpus/includes/enc_bom_wl.txt" could not be opened. A byte-order mark indicates that the data is encoded in "utf-8". This conflicts with the "wlatin1" encoding that was specified for the file.

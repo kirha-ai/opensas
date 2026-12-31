@@ -17,6 +17,7 @@
 
 const std = @import("std");
 const VarType = @import("pdv.zig").VarType;
+const transcode = @import("transcode.zig");
 
 // ── Expressions ──────────────────────────────────────────────────────────
 
@@ -234,6 +235,11 @@ pub const OverflowMode = enum { flowover, missover, truncover, stopover };
 /// `infile "path" [dlm=x] [dsd] [firstobs=n] [missover|truncover|stopover|flowover] [pad];`
 /// — read an external text file, one line per DATA-step iteration, parsed by the
 /// following `input`.
+/// ENCODING= of INFILE or FILE (its own, or its FILENAME's): the encoding of
+/// the external file, and the name as written (for messages). null on the
+/// statement = the session encoding, UTF-8 (D-038).
+pub const FileEncoding = struct { enc: transcode.Encoding, name: []const u8 };
+
 pub const Infile = struct {
     path: []const u8,
     dlm: ?[]const u8 = null, // delimiter SET — each byte is an independent single-char delimiter (null → whitespace, SAS default). DLM='|;' splits on '|' AND ';' (BUG-dlmmultichar).
@@ -254,6 +260,8 @@ pub const Infile = struct {
     end_var: ?[]const u8 = null, // END=name → temp var, 1 when the current read consumes the last record (FEAT-infileend)
     obs: ?usize = null, // OBS=n → last record number read (absolute, 1-based; FEAT-infileobslinesize)
     linesize: ?usize = null, // LINESIZE=/LS=n → truncate each record to n columns (FEAT-infileobslinesize)
+    /// ENCODING=: each record is converted to UTF-8 before LRECL= cuts it.
+    encoding: ?FileEncoding = null,
 };
 
 /// `file "path" [dlm=x] [dsd];` — external text output destination for `put`.
@@ -271,6 +279,8 @@ pub const File = struct {
     notitles: bool = false,
     /// LRECL= of an external file, from FILE or its FILENAME: PUT wraps there.
     lrecl: ?usize = null,
+    /// ENCODING=: the finished lines are converted from UTF-8 when written.
+    encoding: ?FileEncoding = null,
 };
 
 /// One argument to a hash method: `key: 1` (named) or `"k"` (positional, name null).

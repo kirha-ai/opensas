@@ -32,6 +32,7 @@ const missingOf = pdv_mod.missingOf;
 const Dataset = @import("dataset.zig").Dataset;
 const eval = @import("eval.zig");
 const io = @import("io.zig");
+const transcode = @import("transcode.zig");
 const format = @import("format.zig");
 const lex = @import("lexer.zig");
 const dsfns = @import("dsfns.zig"); // SCL dataset access, for CALL LABEL
@@ -1813,7 +1814,24 @@ pub const Executor = struct {
         // print/log keyword destination (GAP-fileprint) writes NO file — its
         // PUT output is in `print_out` or `log`.
         if (self.ext_file) |f| if (self.io) |io_| {
-            Io.Dir.cwd().writeFile(io_, .{ .sub_path = f.path, .data = self.file_out.items }) catch |e|
+            // FILE ENCODING= (FEAT-encodingopt, GH#142): the lines PUT laid out
+            // in UTF-8 (columns, LRECL= wrapping: real SAS 9.4 M9 writes
+            // `put 'C3A9C3A9C3A9'x 'ab' @7 'Q' +1 'R';` under encoding="wlatin1"
+            // as E9 E9 E9 51 62 52) are converted as they are written. A
+            // character with no byte in the target becomes 1A and SAS warns
+            // once per step; opensas exits 1 on it, the file lost data.
+            // encoding="utf-8" writes the bytes as they are, with NO byte
+            // order mark.
+            var data: []const u8 = self.file_out.items;
+            if (f.encoding) |enc| switch (enc.enc) {
+                .utf8 => {},
+                .cp1252 => {
+                    var lossy = false;
+                    data = try transcode.utf8ToCp1252(self.arena, data, &lossy);
+                    if (lossy) try self.diags.warnStatus(0, "A character that could not be transcoded was encountered.", .{});
+                },
+            };
+            Io.Dir.cwd().writeFile(io_, .{ .sub_path = f.path, .data = data }) catch |e|
                 return self.diags.fail(error.ExecError, 0, "Cannot write to the external file {s}: {t}.", .{ f.path, e });
         };
     }
@@ -4398,7 +4416,7 @@ pub const Executor = struct {
                             // fits in the buffer, keep its first LRECL bytes and
                             // skip the rest; otherwise the record cannot be held
                             // whole → loud, never silently cut short.
-                            const head = if (at_start) io.stripUtf8Bom(fr.interface.buffered()) else fr.interface.buffered();
+                            const head = try self.decodeInfileRecord(inf, fr.interface.buffered(), at_start);
                             at_start = false;
                             if (lrecl > head.len) {
                                 self.diags.report(.err, 0, "INFILE record exceeds the {d} KiB line buffer, {s}", .{ rbuf.len / 1024, inf.path }) catch {};
@@ -4420,7 +4438,7 @@ pub const Executor = struct {
                             return error.ExecError;
                         },
                     } orelse break;
-                    var rec = std.mem.trimEnd(u8, if (at_start) io.stripUtf8Bom(ln) else ln, "\r");
+                    var rec = try self.decodeInfileRecord(inf, std.mem.trimEnd(u8, ln, "\r"), at_start);
                     at_start = false;
                     const cut = rec.len > lrecl;
                     if (cut) rec = rec[0..lrecl];
@@ -4534,6 +4552,31 @@ pub const Executor = struct {
         };
         self.read_trunc = trunc;
         return lines;
+    }
+
+    /// One external record as INPUT sees it (FEAT-encodingopt, GH#142): without
+    /// the file's byte order mark (`first` = the file's first record) and
+    /// converted from the INFILE ENCODING= to UTF-8. Real SAS 9.4 M9, UTF-8
+    /// session:
+    ///   - E9 E9 'abcdef' under encoding="wlatin1": LENGTH= is 10, `@1 $char3.`
+    ///     reads C3A9C3 and LRECL=3 keeps C3A9C3, so every count is in bytes of
+    ///     the CONVERTED record. The caller cuts to LRECL= after this.
+    ///   - encoding="utf-8" changes nothing at all: bytes that are not UTF-8
+    ///     reach INPUT unchanged, exactly as with no ENCODING=.
+    ///   - a UTF-8 mark is dropped under encoding="utf-8" as without ENCODING=;
+    ///     under "wlatin1" or "latin1" the file is refused (the step stops).
+    ///     SAS names its fileref at the end of that message; opensas has
+    ///     replaced the fileref with the path by now and names the file.
+    fn decodeInfileRecord(self: *Executor, inf: ast.Infile, raw: []const u8, first: bool) Error![]const u8 {
+        const enc = inf.encoding orelse return if (first) io.stripUtf8Bom(raw) else raw;
+        switch (enc.enc) {
+            .utf8 => return if (first) io.stripUtf8Bom(raw) else raw,
+            .cp1252 => {
+                if (first and std.mem.startsWith(u8, raw, io.utf8_bom))
+                    return self.diags.fail(error.ExecError, 0, "The file \"{s}\" could not be opened. A byte-order mark indicates that the data is encoded in \"utf-8\". This conflicts with the \"{s}\" encoding that was specified for the file.", .{ inf.path, enc.name });
+                return transcode.cp1252ToUtf8(self.arena, raw);
+            },
+        }
     }
 
     /// SAS 9.4's "One or more lines were truncated." NOTE, once per INFILE

@@ -1833,11 +1833,12 @@ pub const utf8_bom = "\xEF\xBB\xBF";
 /// reader calls this ONE helper (INFILE in exec.zig, readDelimited below for
 /// PROC IMPORT, %INCLUDE/autocall in macro.zig); readFileRaw must not strip,
 /// it also carries binary members (sas7bdat/xpt/xlsx).
-/// ponytail: UTF-8 mark only. ENCODING= (FEAT-encodingopt) will need the mark
-/// as a signal before dropping it: SAS errors when a mark contradicts the
-/// requested encoding ("A byte-order mark indicates that the data is encoded
-/// in "utf-8". This conflicts with the "wlatin1" encoding ..."). UTF-16 marks
-/// (FF FE / FE FF) are not recognised here.
+/// INFILE ENCODING= looks at the mark BEFORE this drops it: SAS refuses a
+/// file whose mark contradicts the requested encoding ("A byte-order mark
+/// indicates that the data is encoded in "utf-8". This conflicts with the
+/// "wlatin1" encoding ..."), exec.zig decodeInfileRecord (FEAT-encodingopt).
+/// ponytail: UTF-8 mark only. UTF-16 marks (FF FE / FE FF) are not
+/// recognised here.
 pub fn stripUtf8Bom(text: []const u8) []const u8 {
     return if (std.mem.startsWith(u8, text, utf8_bom)) text[utf8_bom.len..] else text;
 }

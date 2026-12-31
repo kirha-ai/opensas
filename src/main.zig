@@ -294,10 +294,11 @@ pub fn interpret(a: std.mem.Allocator, out: *std.ArrayList(u8), diags: *sas.diag
     // output) is run afterwards. CALL SYMPUT vars feed back into the session so
     // later macro code (%put/%if/%do &n) sees them.
     var session = sas.macro.Session.init(a, diags);
-    session.setFilerefResolver(findFileref);
+    session.setFilerefResolver(findFilerefUnconverted);
     session.setFilerefBinder(registerFilerefReadTime);
     session.setFilerefTempBinder(registerTemporaryFilenameReadTime);
     session.setFilerefClearer(clearFileref);
+    session.setFilerefEncodingBinder(registerFilerefEncodingReadTime);
     // PATHNAME() resolves filerefs through the same registry (BUG-pathnamefileref).
     sas.functions.fileref_path_fn = findFileref;
     defer sas.functions.fileref_path_fn = null;
@@ -459,24 +460,24 @@ fn runExpanded(ctx: *StepCtx, text: []const u8) sas.diag.Error!void {
     toks = try coalesceLibrefs(a, toks, ctx.librefs.items);
     // Built-in samples must never shadow an explicitly assigned SASHELP libref.
     if(findLibref(ctx.librefs.items,"sashelp")==null) try sas.sashelp.loadReferenced(a,ctx.lib,toks);
-    if (try sas.anova.continuation(.{ .resolve_fileref = &findFileref, .arena = a, .lib = ctx.lib, .diags = ctx.diags, .capture = &ods_capture, .listing = &ods_listing, .graphics = native_graphics_session, .listing_titles = ctx.globals }, ctx.out, toks)) return;
+    if (try sas.anova.continuation(.{ .resolve_fileref = &findFilerefUnconverted, .arena = a, .lib = ctx.lib, .diags = ctx.diags, .capture = &ods_capture, .listing = &ods_listing, .graphics = native_graphics_session, .listing_titles = ctx.globals }, ctx.out, toks)) return;
     // STAT-PLAN-004: an open PROC PLAN takes the leading PLAN statements.
-    if (try sas.plan.continuation(.{ .resolve_fileref = &findFileref, .arena = a, .lib = ctx.lib, .diags = ctx.diags, .capture = &ods_capture, .listing = &ods_listing, .graphics = native_graphics_session, .listing_titles = ctx.globals }, ctx.out, toks)) |n| {
+    if (try sas.plan.continuation(.{ .resolve_fileref = &findFilerefUnconverted, .arena = a, .lib = ctx.lib, .diags = ctx.diags, .capture = &ods_capture, .listing = &ods_listing, .graphics = native_graphics_session, .listing_titles = ctx.globals }, ctx.out, toks)) |n| {
         if (n >= toks.len or toks[n].tag == .eof) return;
         toks = toks[n..];
     }
     try sas.catmod.applyTitles(a, ctx.globals, ctx.diags, toks);
-    if (try sas.catmod.continuation(.{ .resolve_fileref = &findFileref, .arena = a, .lib = ctx.lib, .diags = ctx.diags, .capture = &ods_capture, .listing = &ods_listing, .graphics = native_graphics_session, .listing_titles = ctx.globals }, ctx.out, toks)) return;
+    if (try sas.catmod.continuation(.{ .resolve_fileref = &findFilerefUnconverted, .arena = a, .lib = ctx.lib, .diags = ctx.diags, .capture = &ods_capture, .listing = &ods_listing, .graphics = native_graphics_session, .listing_titles = ctx.globals }, ctx.out, toks)) return;
     if (ctx.glm_session) |*session| {
         if (toks.len > 0 and toks[0].tag == .name and sas.glm.continuationKeyword(toks[0].text)) {
-            const pcx: sas.proc.ProcCtx = .{ .resolve_fileref = &findFileref, .arena = a, .lib = ctx.lib, .diags = ctx.diags, .capture = &ods_capture, .listing = &ods_listing, .graphics = native_graphics_session };
+            const pcx: sas.proc.ProcCtx = .{ .resolve_fileref = &findFilerefUnconverted, .arena = a, .lib = ctx.lib, .diags = ctx.diags, .capture = &ods_capture, .listing = &ods_listing, .graphics = native_graphics_session };
             if (!try session.continuation(pcx, toks)) ctx.glm_session = null;
             return;
         }
     }
     if (ctx.reg_session) |*session| {
         if (sas.reg.continuationStart(toks)) {
-            const pcx: sas.proc.ProcCtx = .{ .resolve_fileref = &findFileref, .arena = a, .lib = ctx.lib, .diags = ctx.diags, .capture = &ods_capture, .listing = &ods_listing, .graphics = native_graphics_session };
+            const pcx: sas.proc.ProcCtx = .{ .resolve_fileref = &findFilerefUnconverted, .arena = a, .lib = ctx.lib, .diags = ctx.diags, .capture = &ods_capture, .listing = &ods_listing, .graphics = native_graphics_session };
             var discard: std.ArrayList(u8) = .empty;
             // STAT-ODSSEL-001: REG does not route its objects; see runProc.
             const named = ods_listing.open and ods_listing.named() and !ods_listing.onlyGraphs();
@@ -2934,7 +2935,8 @@ fn handleGlobal(a: std.mem.Allocator, g: *Globals, diags: *sas.diag.Diagnostics,
                 //   RECFM=V — INERT: variable-length records are the only record
                 //     form the reader has. RECFM=<fixed-length F/N…> would need
                 //     a padded-record reader → LOUD, never a silent line-split.
-                //   anything else (ENCODING=, a typo, …) → LOUD, naming it.
+                //   ENCODING=<name> — the file's encoding (applyFilenameOptions).
+                //   anything else (a typo, …) → LOUD, naming it.
                 try applyFilenameOptions(diags, toks, j + 1);
             }
         }
@@ -2960,7 +2962,7 @@ fn handleGlobal(a: std.mem.Allocator, g: *Globals, diags: *sas.diag.Diagnostics,
 // Session-wide, like the global OBS=/MISSING= state: paths are token slices
 // (program-lifetime), so no allocation. ponytail: fixed 64 slots — a program
 // declaring more filerefs errors loud rather than silently dropping one.
-const Fileref = struct { name: []const u8, path: []const u8, lrecl: ?[]const u8 = null };
+const Fileref = struct { name: []const u8, path: []const u8, lrecl: ?[]const u8 = null, encoding: ?[]const u8 = null };
 const max_filerefs = 64;
 var filerefs: [max_filerefs]Fileref = undefined;
 var fileref_count: usize = 0;
@@ -2970,6 +2972,7 @@ fn registerFileref(diags: *sas.diag.Diagnostics, line: usize, name: []const u8, 
         if (!std.mem.eql(u8, f.path, path)) releaseTemporaryFilename(f.path);
         f.path = path;
         f.lrecl = null;
+        f.encoding = null;
         return;
     };
     if (fileref_count == max_filerefs) {
@@ -3069,11 +3072,40 @@ fn findFileref(name: []const u8) ?[]const u8 {
     return null;
 }
 
+/// `findFileref` for a reader or writer that does NOT convert: %INCLUDE and
+/// autocall (macro.zig) and the procedures (PROC IMPORT/EXPORT/PRINTTO ...).
+/// Only INFILE and FILE apply a FILENAME ENCODING= (FEAT-encodingopt), so a
+/// fileref declared with an encoding other than UTF-8 would hand these the
+/// file's bytes unconverted: wrong characters with no message. Loud instead,
+/// a gap (rc 2). PATHNAME() keeps the plain lookup, a path has no encoding.
+fn findFilerefUnconverted(name: []const u8) ?[]const u8 {
+    for (filerefs[0..fileref_count]) |f| if (eqi(f.name, name)) {
+        const converts = if (f.encoding) |e| switch (sas.transcode.lookup(e)) {
+            .enc => |enc| enc != .utf8,
+            .gap, .invalid => false, // the FILENAME statement itself reports these
+        } else false;
+        if (converts)
+            failLoud("fileref {s} was declared with ENCODING=\"{s}\"; only the INFILE and FILE statements convert, a %INCLUDE or a procedure through this fileref is not supported", .{ f.name, f.encoding.? });
+        return f.path;
+    };
+    return null;
+}
+
+/// Read-time FILENAME ENCODING= (macro.zig applyFilenameStmt), for a
+/// `%include REF;` read before the statement executes. Silent: the
+/// statement's execution validates the value and reports.
+fn registerFilerefEncodingReadTime(name: []const u8, value: []const u8) void {
+    for (filerefs[0..fileref_count]) |*f| if (eqi(f.name, name)) {
+        f.encoding = value;
+    };
+}
+
 fn registerFilerefReadTime(name: []const u8, path: []const u8) void {
     for (filerefs[0..fileref_count]) |*f| if (eqi(f.name, name)) {
         if (!std.mem.eql(u8, f.path, path)) {
             releaseTemporaryFilename(f.path);
             f.lrecl = null;
+            f.encoding = null;
         }
         f.path = path;
         return;
@@ -3284,6 +3316,31 @@ fn applyFilenameOptions(diags: *sas.diag.Diagnostics, toks: []const Token, k0: u
                     f.lrecl = v.text;
                 };
                 k += 3;
+            } else if (eqi(t.text, "encoding")) {
+                // ENCODING= (FEAT-encodingopt, GH#142): the encoding of the
+                // file, for every INFILE and FILE through this fileref
+                // (resolveFilerefs hands it to both; their own ENCODING= wins).
+                // Names: transcode.zig. Real SAS 9.4 M9 on a name it does not
+                // know: "ERROR: Error in the FILENAME statement." / "ERROR
+                // 24-2: Invalid value for the encoding option.", and the
+                // fileref is NOT assigned ("No logical assign for filename").
+                const known = v.tag == .string or v.tag == .name or v.tag == .number;
+                switch (if (known) sas.transcode.lookup(v.text) else .invalid) {
+                    .enc => for (filerefs[0..fileref_count]) |*f| if (eqi(f.name, toks[1].text)) {
+                        f.encoding = v.text;
+                    },
+                    .gap => {
+                        sas.diag.markGap();
+                        try diags.report(.err, t.line, "FILENAME ENCODING=\"{s}\" is not supported (UTF-8, WLATIN1 and LATIN1 only)", .{v.text});
+                        return;
+                    },
+                    .invalid => {
+                        clearFileref(toks[1].text);
+                        try diags.report(.err, t.line, "Error in the FILENAME statement. Invalid value for the encoding option.", .{});
+                        return;
+                    },
+                }
+                k += 3;
             } else if (eqi(t.text, "termstr") and v.tag == .name and
                 (eqi(v.text, "crlf") or eqi(v.text, "cr") or eqi(v.text, "lf") or eqi(v.text, "nl")))
             {
@@ -3339,6 +3396,15 @@ fn resolveFilerefs(a: std.mem.Allocator, body: []const Token) ![]const Token {
             .{ .tag = .name, .text = "lrecl", .line = line },
             .{ .tag = .eq, .text = "=", .line = line },
             .{ .tag = .number, .text = n, .line = line },
+        });
+        // So does the FILENAME ENCODING=. Real SAS 9.4 M9: a fileref declared
+        // encoding="wlatin1" over a file with a UTF-8 mark is refused by
+        // `infile ref;` and read by `infile ref encoding="utf-8";`, and
+        // `file ref encoding="utf-8";` writes UTF-8: the statement's wins.
+        if (ref.encoding) |e| try patched.appendSlice(a, &.{
+            .{ .tag = .name, .text = "encoding", .line = line },
+            .{ .tag = .eq, .text = "=", .line = line },
+            .{ .tag = .string, .text = e, .line = line },
         });
         done = i + 2;
     }
@@ -4050,7 +4116,7 @@ fn runProc(a: std.mem.Allocator, listing_out: *std.ArrayList(u8), lib: *sas.exec
     const visible = if (routed) ods_listing.open else !unrouted_named and ods_listing.accepts(proc);
     const out = if (visible) listing_out else &discard;
     const graph_sink = if (native_graphics_session) |graphics| graphics.sink() else null;
-    const pcx: sas.proc.ProcCtx = .{ .resolve_fileref = &findFileref, .arena = a, .lib = lib, .diags = diags, .capture = &ods_capture, .listing = &ods_listing, .listing_titles = if (eqi(proc, "freq") or eqi(proc, "contents")) g else null, .univariate_plot_sink = graph_sink, .graphics = if (graph_sink != null) native_graphics_session else null, .graph_title = g.titles[0], .page_titles = g };
+    const pcx: sas.proc.ProcCtx = .{ .resolve_fileref = &findFilerefUnconverted, .arena = a, .lib = lib, .diags = diags, .capture = &ods_capture, .listing = &ods_listing, .listing_titles = if (eqi(proc, "freq") or eqi(proc, "contents")) g else null, .univariate_plot_sink = graph_sink, .graphics = if (graph_sink != null) native_graphics_session else null, .graph_title = g.titles[0], .page_titles = g };
     if (native_graphics_session) |graphics| graphics.begin();
     // TITLE/FOOTNOTE print with the report procs (a listing), not with SORT or
     // TRANSPOSE (which produce a dataset, no page). Titles atop, footnotes below.
@@ -10054,6 +10120,70 @@ test "GAP-libnameopt + GAP-filenameopt: LIBNAME/FILENAME option lists end in a r
         try interpret(a, &out, &d, "filename zzzf \"nowhere.txt\" lrecl=32767 termstr=crlf recfm=v;\nfilename zzzf clear;\nfilename zzzg;\ndata _null_; put \"OK2\"; run;\n", null);
         try std.testing.expect(!d.hasErrors());
         try std.testing.expect(std.mem.indexOf(u8, (try d.render()), "OK2") != null);
+    }
+}
+
+test "FEAT-encodingopt (GH#142): ENCODING= on INFILE, FILE and FILENAME: a name SAS accepts and opensas does not convert is a gap (rc 2), a name SAS rejects is rc 1" {
+    // Real SAS 9.4 M9 (UTF-8 session): encoding="latin9" / "utf-16le" /
+    // "shift-jis" / "open_ed-1047" run; encoding="bogus", encoding=utf-8
+    // (no quotes: the value ends at the `-`), encoding="" and encoding= are
+    // "ERROR 24-2: Invalid value for the ENCODING option."; on INFILE
+    // DATALINES and FILE LOG/PRINT the option is "Invalid context (INFILE
+    // CARDS | FILE LOG | FILE PRINT) for option name ENCODING.".
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const Case = struct { src: []const u8, rc: u8, msg: []const u8 };
+    const cases = [_]Case{
+        .{ .src = "data _null_; infile \"nowhere.txt\" encoding=\"latin9\"; input; run;\n", .rc = 2, .msg = "INFILE ENCODING=\"latin9\" is not supported" },
+        .{ .src = "data _null_; file \"nowhere.txt\" encoding=\"utf-16le\"; put \"x\"; run;\n", .rc = 2, .msg = "FILE ENCODING=\"utf-16le\" is not supported" },
+        .{ .src = "filename zzze \"nowhere.txt\" encoding=\"shift-jis\";\n", .rc = 2, .msg = "FILENAME ENCODING=\"shift-jis\" is not supported" },
+        .{ .src = "filename zzze temp encoding=\"open_ed-1047\";\n", .rc = 2, .msg = "FILENAME ENCODING=\"open_ed-1047\" is not supported" },
+        .{ .src = "data _null_; infile \"nowhere.txt\" encoding=\"bogus\"; input; run;\n", .rc = 1, .msg = "Invalid value for the ENCODING option." },
+        .{ .src = "data _null_; infile \"nowhere.txt\" encoding=utf-8; input; run;\n", .rc = 1, .msg = "Invalid value for the ENCODING option." },
+        .{ .src = "data _null_; infile \"nowhere.txt\" encoding=\"\"; input; run;\n", .rc = 1, .msg = "Invalid value for the ENCODING option." },
+        .{ .src = "data _null_; infile \"nowhere.txt\" encoding= truncover; input; run;\n", .rc = 1, .msg = "Invalid value for the ENCODING option." },
+        .{ .src = "data _null_; file \"nowhere.txt\" encoding=\"bogus\"; put \"x\"; run;\n", .rc = 1, .msg = "Invalid value for the ENCODING option." },
+        .{ .src = "filename zzze \"nowhere.txt\" encoding=\"bogus\";\n", .rc = 1, .msg = "Invalid value for the encoding option." },
+        .{ .src = "data _null_; infile datalines encoding=\"wlatin1\"; input s $; datalines;\nabc\n;\nrun;\n", .rc = 1, .msg = "Invalid context (INFILE CARDS) for option name ENCODING." },
+        .{ .src = "data _null_; file log encoding=\"wlatin1\"; put \"x\"; run;\n", .rc = 1, .msg = "Invalid context (FILE LOG) for option name ENCODING." },
+        .{ .src = "data _null_; file print encoding=\"utf-8\"; put \"x\"; run;\n", .rc = 1, .msg = "Invalid context (FILE PRINT) for option name ENCODING." },
+    };
+    for (cases) |c| {
+        resetRcSignals();
+        var out: std.ArrayList(u8) = .empty;
+        var d = sas.diag.Diagnostics.init(a);
+        try interpret(a, &out, &d, c.src, null);
+        try std.testing.expect(d.hasErrors());
+        try std.testing.expect(std.mem.indexOf(u8, try d.render(), c.msg) != null);
+        try std.testing.expectEqual(c.rc, testRc(&d));
+    }
+    // SAS does not assign a fileref whose ENCODING= it rejects ("ERROR: No
+    // logical assign for filename F5." at the INFILE that names it).
+    try std.testing.expect(findFileref("zzze") == null);
+    // %INCLUDE (and the procedures) do not convert: through a fileref whose
+    // ENCODING= would need it they are a loud gap, also when the %INCLUDE is
+    // read before the FILENAME statement has executed. UTF-8 needs nothing.
+    {
+        resetRcSignals();
+        var out: std.ArrayList(u8) = .empty;
+        var d = sas.diag.Diagnostics.init(a);
+        try interpret(a, &out, &d, "filename zzze \"nowhere.sas\" encoding=\"wlatin1\";\n%include zzze;\n", null);
+        try std.testing.expect(g_failed);
+        try std.testing.expect(std.mem.indexOf(u8, g_test_last_err, "only the INFILE and FILE statements convert") != null);
+        resetRcSignals();
+        var d2 = sas.diag.Diagnostics.init(a);
+        try interpret(a, &out, &d2, "filename zzze \"nowhere.sas\" encoding=\"utf-8\";\n%include zzze;\n", null);
+        try std.testing.expect(!g_failed);
+    }
+    // The accepted names register the fileref and say nothing.
+    for ([_][]const u8{ "encoding=\"utf-8\"", "encoding=wlatin1", "encoding='LATIN1' lrecl=200", "lrecl=200 encoding=utf8" }) |opt| {
+        resetRcSignals();
+        var out: std.ArrayList(u8) = .empty;
+        var d = sas.diag.Diagnostics.init(a);
+        try interpret(a, &out, &d, try std.fmt.allocPrint(a, "filename zzze \"nowhere.txt\" {s};\n", .{opt}), null);
+        try std.testing.expect(!d.hasErrors());
+        try std.testing.expectEqualStrings("nowhere.txt", findFileref("zzze").?);
     }
 }
 

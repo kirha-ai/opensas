@@ -143,6 +143,9 @@ filename_stmt  = "FILENAME" fileref [ device ] [ quoted_path ]
                  name=value options (GAP-filenameopt): LRECL= honored — the
                  record length a FILE wraps at and an INFILE truncates to
                  (BUG-infilelrecl, fixture infile_lrecl), also on FILENAME TEMP;
+                 ENCODING= honored — the file's encoding for every INFILE and
+                 FILE through the fileref, whose own ENCODING= wins
+                 (FEAT-encodingopt, fixture infile_encoding);
                  TERMSTR=CRLF|CR|LF|NL / RECFM=V accepted inert — the reader
                  splits on \n and trims \r, observing none of them;
                  RECFM=<fixed-length> and any unknown option FAIL
@@ -454,8 +457,16 @@ infile_option  = "DLM" "=" value | "DELIMITER" "=" value | "DSD"   (* opensas: h
                  p.130) but NOT implemented — named gaps, rc 2 (GAP-infileoptrc /
                  GAP-infileeov, fixtures rc_infile_eof, rc_infile_eov).
                  NOT marked *)
+               | "ENCODING" "=" value                           (* opensas: honored —
+                 UTF-8 (the session encoding, D-038) is a pass-through; WLATIN1
+                 and LATIN1 and their aliases (both Windows-1252 on SAS 9.4 M9)
+                 convert each record to UTF-8 before LRECL= counts; any other
+                 name SAS accepts is a NAMED gap, rc 2; a name SAS rejects is
+                 rc 1 (FEAT-encodingopt, fixtures infile_encoding,
+                 infile_encoding_bom_conflict, rc_infile_encoding_gap,
+                 rc_infile_encoding_invalid; names in src/transcode.zig) *)
                | "EXPANDTABS" | "NOEXPANDTABS" | "RECFM" "=" value
-               | "FILEVAR" "=" name | "LENGTH" "=" name | "ENCODING" "=" value
+               | "FILEVAR" "=" name | "LENGTH" "=" name
                  (* documented INFILE options (Statements: INFILE; the
                    GAP-inputlow-tick287 F11 batch) that CORRECTLY fail loud by
                    name — but today via the rc-1 unknown-option catch-all below,
@@ -523,6 +534,12 @@ file_option    = "DLM" "=" value | "DELIMITER" "=" value | "DSD"   (* opensas: h
                | "LRECL" "=" number                              (* opensas: external
                  files only — the line length PUT wraps at (default OPTIONS LRECL=, 32767; also
                  taken from FILENAME LRECL=) (put_linesize) *)
+               | "ENCODING" "=" value                            (* opensas: external
+                 files only — the UTF-8 lines are converted as they are written
+                 (WLATIN1/LATIN1; UTF-8 writes them as they are, no byte order
+                 mark); a character the target cannot hold is written 1A with a
+                 WARNING, rc 1 (FEAT-encodingopt, fixtures infile_encoding,
+                 file_encoding_lossy) *)
                | "MOD" | "PRINT" | "FOOTNOTES" | "NOFOOTNOTES"     (* documented FILE
                  options (Statements: FILE — MOD appends to an existing file,
                  PRINT routes print-formatted output, FOOTNOTES|NOFOOTNOTES

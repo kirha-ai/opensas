@@ -23,6 +23,7 @@ const lex = @import("lexer.zig");
 const pe = @import("parser_expr.zig");
 const sql = @import("sql.zig"); // reuse desugarPredicates so the WHERE stmt matches where= (GAP-wherestmtops)
 const format = @import("format.zig"); // constant-fold a numeric-literal PUT item (GAP-putnumliteral)
+const transcode = @import("transcode.zig");
 const pdv = @import("pdv.zig"); // max_char_len — the declared-length cap (BUG-lengthcapnostore)
 const Value = @import("value.zig").Value;
 
@@ -922,6 +923,9 @@ pub const Parser = struct {
                 // Instream records are 80-column card images either way.
                 inf.pad = self.atKw("pad");
                 _ = self.p.advance();
+            } else if (self.atKw("encoding")) {
+                if (inf.inline_data) return self.p.diags.fail(error.ParseError, self.p.peek().line, "Invalid context (INFILE CARDS) for option name ENCODING.", .{});
+                inf.encoding = try self.parseEncodingOpt("INFILE");
             } else if (self.atKw("dlmstr")) {
                 // GAP-ebnfholes-tick356: DLMSTR= (printed p.128) is a DOCUMENTED
                 // INFILE option opensas has not implemented → gap rc 2 (D-009),
@@ -938,6 +942,29 @@ pub const Parser = struct {
         if (inf.dsd and inf.dlm == null) inf.dlm = ","; // DSD → comma by default
         _ = try self.p.expect(.semicolon, "';' after infile");
         return .{ .infile = inf };
+    }
+
+    /// `ENCODING=value` of INFILE and FILE (FEAT-encodingopt, GH#142): the
+    /// encoding of the external file. The value is a quoted string or a bare
+    /// word (`encoding=wlatin1`, `encoding=1252`); the names and what SAS 9.4 M9
+    /// does with each are in transcode.zig. On real SAS a second ENCODING= on
+    /// the statement replaces the first, which is also how the statement's
+    /// option overrides its FILENAME's (main.zig resolveFilerefs puts that one
+    /// first). A name SAS accepts and opensas does not convert is a gap (rc 2);
+    /// a name SAS rejects gets SAS's own message (rc 1). `encoding=utf-8`
+    /// without quotes is one of those on real SAS: the value ends at the `-`.
+    fn parseEncodingOpt(self: *Parser, comptime stmt: []const u8) Error!ast.FileEncoding {
+        const kw = self.p.advance();
+        _ = try self.p.expect(.eq, "'=' after " ++ stmt ++ " ENCODING");
+        const v = self.p.peek();
+        if (v.tag != .string and v.tag != .name and v.tag != .number)
+            return self.p.diags.fail(error.ParseError, kw.line, "Invalid value for the ENCODING option.", .{});
+        _ = self.p.advance();
+        switch (transcode.lookup(v.text)) {
+            .enc => |e| return .{ .enc = e, .name = v.text },
+            .gap => return failGap(self.p.diags, v.line, stmt ++ " ENCODING=\"{s}\" is not supported (UTF-8, WLATIN1 and LATIN1 only)", .{v.text}),
+            .invalid => return self.p.diags.fail(error.ParseError, v.line, "Invalid value for the ENCODING option.", .{}),
+        }
     }
 
     /// `file "path" [DLM=|DELIMITER= "x"] [DSD];` — external text output for
@@ -974,6 +1001,10 @@ pub const Parser = struct {
                 const v = std.fmt.parseInt(usize, n.text, 10) catch 0;
                 if (v == 0) return self.p.diags.fail(error.ParseError, n.line, "FILE LRECL= expects a positive integer", .{});
                 f.lrecl = v;
+            } else if (self.atKw("encoding")) {
+                // SAS 9.4: "ERROR 18-123: Invalid context (FILE LOG) for option name ENCODING."
+                if (f.print_log) return self.p.diags.fail(error.ParseError, self.p.peek().line, "Invalid context (FILE {s}) for option name ENCODING.", .{try std.ascii.allocUpperString(self.p.arena, f.path)});
+                f.encoding = try self.parseEncodingOpt("FILE");
             } else {
                 // House rule: an unrecognized FILE option must FAIL LOUD, never a
                 // silent no-op — a swallowed DLM=/DSD silently misformats the
