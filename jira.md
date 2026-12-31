@@ -18,14 +18,6 @@ what it changes.
 
 ---
 
-## GitHub batch 12 — GH#138 to GH#147 (split from GH#137)
-
-Each issue body holds the full repro and the SAS 9.4 M9 result (`gh issue view N`). User rulings are in the issue bodies and go into `docs/decisions.md` with the task that needs them.
-
-- [DOING @dev3] FEAT-filenamezip (GH#139, oracle) — FILENAME ZIP, read side: `fileref(member)`, `member=`, DOPEN/DNUM/DREAD/DCLOSE on a ZIP fileref, FCOPY to a DISK fileref; missing ZIP `dopen` = 0, missing member = ERROR. Writing a ZIP stays a gap. (likely: src/main.zig fileref registry, src/proc.zig zipMember, src/functions.zig, docs/sas-functions.md)
-
----
-
 ## Follow-ups found during fixes
 
 - [TODO] GAP-defaultgraphs (oracle, P2) — Graphs SAS draws by default under `ods graphics on;` that opensas does not draw. Measured on SAS 9.4 (SAS Studio) with ODS TRACE; the false warnings are fixed. The medium-difficulty graphs have their own tickets (FEAT-graph-*); the rest below waits for the user's go-ahead.
