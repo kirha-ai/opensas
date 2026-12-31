@@ -16,6 +16,7 @@
 
 const std = @import("std");
 const unicode_case = @import("unicode_case.zig");
+const transcode = @import("transcode.zig");
 const calendar = @import("calendar.zig");
 const eval = @import("eval.zig");
 const pdv_mod = @import("pdv.zig");
@@ -595,7 +596,7 @@ pub fn dispatch(ev: *eval.Evaluator, name: []const u8, args: []const Value) eval
     if (eqi(name, "kcvt")) {
         // KCVT(text, intype, outtype <, options>) (GAP-kcvt, GH#120): see
         // kcvtEncoding's comment for which pairs opensas actually transcodes
-        // (UTF-8 <-> Latin-1). Identity — intype and outtype naming the SAME
+        // (UTF-8 <-> WLATIN1/LATIN1). Identity — intype and outtype naming the SAME
         // encoding, including a spelling neither side recognizes — is always
         // a true no-op: no bytes move, so there is nothing to get wrong.
         // Every other pair is a real SAS feature opensas does not implement:
@@ -612,12 +613,13 @@ pub fn dispatch(ev: *eval.Evaluator, name: []const u8, args: []const Value) eval
         if (from_enc == null and to_enc == null and eqi(from_raw, to_raw)) return .{ .str = text };
         if (from_enc == null or to_enc == null) {
             diag.markGap();
-            ev.diags.report(.err, 0, "KCVT(): conversion from {s} to {s} is not supported (UTF-8 and LATIN1/ISO-8859-1 only)", .{ from_raw, to_raw }) catch {};
+            ev.diags.report(.err, 0, "KCVT(): conversion from {s} to {s} is not supported (UTF-8, WLATIN1 and LATIN1 only)", .{ from_raw, to_raw }) catch {};
             return .{ .str = "" }; // BUG-scanmissingtype: KCVT is CHARACTER too
         }
+        var lossy = false; // KCVT substitutes without a message
         return .{ .str = switch (from_enc.?) {
-            .utf8 => try kcvtUtf8ToLatin1(ev.arena, text),
-            .latin1 => try kcvtLatin1ToUtf8(ev.arena, text),
+            .utf8 => try transcode.utf8ToCp1252(ev.arena, text, &lossy),
+            .cp1252 => try transcode.cp1252ToUtf8(ev.arena, text),
         } };
     }
     if (eqi(name, "pathname")) {
@@ -2966,68 +2968,19 @@ pub fn htmlDecode(ev: *eval.Evaluator, s: []const u8) ![]const u8 {
     return out.items;
 }
 
-/// The two encodings KCVT actually transcodes (GAP-kcvt, GH#120). opensas has
-/// no session-encoding concept — macro.zig's &SYSCHARWIDTH comment notes it's
-/// unimplemented, and LIBNAME's INENCODING=/OUTENCODING= are a named gap for
-/// the same reason (main.zig isDocLibnameGapOpt) — the engine runs UTF-8
-/// end-to-end. KCVT agrees with that: UTF-8 and Latin-1 (ISO-8859-1) are the
-/// one pair with real demand (the reporter's accented Portuguese names) and a
-/// closed, well-defined byte mapping; nothing else is attempted.
-const KcvtEnc = enum { utf8, latin1 };
-
-fn kcvtEncoding(raw: []const u8) ?KcvtEnc {
-    if (eqi(raw, "utf-8") or eqi(raw, "utf8")) return .utf8;
-    if (eqi(raw, "latin1") or eqi(raw, "iso-8859-1") or eqi(raw, "iso8859-1")) return .latin1;
-    return null;
-}
-
-/// UTF-8 -> Latin-1: Latin-1's repertoire IS Unicode's first 256 codepoints
-/// by definition, so a decoded codepoint <= 0xFF becomes that one byte;
-/// anything higher has no Latin-1 representation and becomes the SAS
-/// substitution byte 0x1A — oracle-verified (real SAS 9.4M9, sasrun): a
-/// codepoint outside Latin-1 (CJK U+65E5 tried) converts to 0x1A with NO
-/// ERROR/NOTE, never the untranscoded multi-byte sequence. A malformed or
-/// truncated UTF-8 lead byte is passed through as its own raw byte (already
-/// <= 0xFF, so no substitution is needed) and resynced by one byte — garbage
-/// input degrades instead of trapping.
-fn kcvtUtf8ToLatin1(a: std.mem.Allocator, s: []const u8) ![]const u8 {
-    var out: std.ArrayList(u8) = .empty;
-    var i: usize = 0;
-    while (i < s.len) {
-        const b0 = s[i];
-        const seqlen = std.unicode.utf8ByteSequenceLength(b0) catch {
-            try out.append(a, b0);
-            i += 1;
-            continue;
-        };
-        if (i + seqlen > s.len) {
-            try out.append(a, b0);
-            i += 1;
-            continue;
-        }
-        const cp = std.unicode.utf8Decode(s[i .. i + seqlen]) catch {
-            try out.append(a, b0);
-            i += 1;
-            continue;
-        };
-        try out.append(a, if (cp <= 0xFF) @intCast(cp) else 0x1A);
-        i += seqlen;
-    }
-    return out.items;
-}
-
-/// Latin-1 -> UTF-8: every Latin-1 byte IS a Unicode codepoint 0-255 by
-/// definition (oracle-verified: byte 0xE3 -> UTF-8 C3 A3, i.e. U+00E3), so
-/// this direction never fails — utf8Encode always succeeds for a codepoint
-/// this small.
-fn kcvtLatin1ToUtf8(a: std.mem.Allocator, s: []const u8) ![]const u8 {
-    var out: std.ArrayList(u8) = .empty;
-    var buf: [4]u8 = undefined;
-    for (s) |b| {
-        const n = std.unicode.utf8Encode(@as(u21, b), &buf) catch unreachable; // b <= 255, always representable
-        try out.appendSlice(a, buf[0..n]);
-    }
-    return out.items;
+/// The encodings KCVT transcodes (GAP-kcvt, GH#120): UTF-8, the session
+/// encoding (D-038), and the one table SAS uses for both WLATIN1 and LATIN1.
+/// Names and tables live in transcode.zig, shared with ENCODING= on INFILE,
+/// FILE and FILENAME. Real SAS 9.4M9: KCVT('80'x,'latin1','utf-8') is E282AC
+/// (LATIN1 is Windows-1252 there, not ISO-8859-1), a character with no byte
+/// in the target becomes 1A with no ERROR/NOTE (U+65E5 tried), and so does a
+/// group of bytes that is not UTF-8 (KCVT('61E97A'x,'utf-8','wlatin1') is
+/// 611A7A). Nothing else is attempted.
+fn kcvtEncoding(raw: []const u8) ?transcode.Encoding {
+    return switch (transcode.lookup(raw)) {
+        .enc => |e| e,
+        .gap, .invalid => null,
+    };
 }
 
 /// Net present value at time 0 for cash flows c0,c1,…,cn (missing→0), rate `r`
@@ -8613,6 +8566,18 @@ test "GAP-kcvt (GH#120): KCVT transcodes UTF-8 <-> Latin-1 for real, never a sam
     // multi-byte sequence.
     const got3 = try dispatch(&e, "kcvt", &.{ strV("\xE6\x97\xA5"), strV("utf-8"), strV("latin1") });
     try t.expectEqualStrings("\x1A", got3.str);
+
+    // FEAT-encodingopt: SAS's LATIN1 is Windows-1252 in 80..9F, and bytes
+    // that are not UTF-8 are substituted, not passed through. Real SAS 9.4M9:
+    // kcvt('80'x,'latin1','utf-8') E282AC; kcvt('E282AC'x,'utf-8','latin1') 80;
+    // kcvt('C280'x,'utf-8','latin1') 1A; kcvt('819D'x,'latin1','utf-8')
+    // C281C29D; kcvt('61E97A'x,'utf-8','wlatin1') 611A7A.
+    try t.expectEqualStrings("\xE2\x82\xAC", (try dispatch(&e, "kcvt", &.{ strV("\x80"), strV("latin1"), strV("utf-8") })).str);
+    try t.expectEqualStrings("\x80", (try dispatch(&e, "kcvt", &.{ strV("\xE2\x82\xAC"), strV("utf-8"), strV("latin1") })).str);
+    try t.expectEqualStrings("\xE2\x82\xAC", (try dispatch(&e, "kcvt", &.{ strV("\x80"), strV("wlatin1"), strV("utf-8") })).str);
+    try t.expectEqualStrings("\x1A", (try dispatch(&e, "kcvt", &.{ strV("\xC2\x80"), strV("utf-8"), strV("latin1") })).str);
+    try t.expectEqualStrings("\xC2\x81\xC2\x9D", (try dispatch(&e, "kcvt", &.{ strV("\x81\x9D"), strV("latin1"), strV("utf-8") })).str);
+    try t.expectEqualStrings("a\x1Az", (try dispatch(&e, "kcvt", &.{ strV("a\xE9z"), strV("utf-8"), strV("wlatin1") })).str);
 
     // Any pair opensas does not implement fails LOUD — markGap + a message
     // naming both sides — never a silent pass-through.

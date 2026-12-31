@@ -383,7 +383,7 @@ they don't block 100% of the *feasible* set.
 - [~] JSONPP   (N/A: file-I/O (input/output files/filerefs), not in-memory)
 - [x] JULDATE
 - [x] JULDATE7
-- [x] KCVT   (UTF-8 <-> Latin-1/ISO-8859-1 + identity; other pairs are a named gap — GAP-kcvt)
+- [x] KCVT   (UTF-8 <-> WLATIN1/LATIN1, both Windows-1252 on SAS 9.4 M9, + identity; other pairs are a named gap — GAP-kcvt, tables in src/transcode.zig)
 - [x] KLOWCASE   (same function as LOWCASE in a UTF-8 session, D-038; fixture klowcase_kupcase)
 - [x] KUPCASE   (same function as UPCASE in a UTF-8 session, D-038; fixture klowcase_kupcase)
 - [x] KURTOSIS

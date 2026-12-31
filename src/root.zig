@@ -10,6 +10,7 @@ pub const lexer = @import("lexer.zig");
 pub const parser_expr = @import("parser_expr.zig");
 pub const parser = @import("parser.zig");
 pub const io = @import("io.zig");
+pub const transcode = @import("transcode.zig");
 pub const listing_center = @import("listing_center.zig");
 pub const means_listing = @import("means_listing.zig");
 pub const xport = @import("xport.zig");
@@ -352,6 +353,7 @@ test {
     _ = @import("functions.zig");
     _ = @import("calendar.zig");
     _ = @import("unicode_case.zig");
+    _ = @import("transcode.zig");
     _ = @import("format.zig");
     _ = @import("exec.zig");
     _ = @import("proc.zig");
