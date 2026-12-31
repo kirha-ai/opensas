@@ -39,6 +39,7 @@ const listing_center = @import("listing_center.zig");
 const means_listing = @import("means_listing.zig");
 const io = @import("io.zig"); // reuse the DATA-step WHERE / dataset-option evaluator
 const dsfns = @import("dsfns.zig"); // libref→dir map for on-disk member deletes
+const zip_mod = @import("zip.zig"); // the shared ZIP reader (an .xlsx is a ZIP of XML)
 
 const Token = lex.Token;
 const freq_stat = @import("stat/freq.zig");
@@ -13016,61 +13017,24 @@ pub fn runImport(cx: ProcCtx, toks: []const Token) diag.Error!void {
 // type). Anything outside → fail loud, never a silently-wrong table. Upgrade
 // path: honor number formats (dates) and named ranges when a program needs them.
 
-/// Extract one member of an in-memory ZIP by exact name, decompressed. Returns
-/// null if the member isn't present. Walks the central directory (whose sizes
-/// are authoritative even when a local header uses a data descriptor).
+/// One member of the workbook's ZIP container by exact name, or null when it
+/// is absent. The ZIP reader is shared (zip.zig); an archive it cannot read
+/// exactly (Zip64, encrypted, an unsupported method, damage) is reported by
+/// name and reads as absent, so the caller's own "no workbook.xml" follows.
 fn zipMember(arena: std.mem.Allocator, zip: []const u8, name: []const u8) !?[]const u8 {
-    // End-of-central-directory: scan back for the PK\x05\x06 signature.
-    if (zip.len < 22) return null;
-    var p: usize = zip.len - 22;
-    while (true) : (p -= 1) {
-        if (std.mem.eql(u8, zip[p .. p + 4], &.{ 'P', 'K', 5, 6 })) break;
-        if (p == 0) return null;
-    }
-    var cd: usize = rdU32(zip, p + 16); // central-directory offset
-    const n_ent = rdU16(zip, p + 10);
-    var e: usize = 0;
-    while (e < n_ent and cd + 46 <= zip.len) : (e += 1) {
-        if (!std.mem.eql(u8, zip[cd .. cd + 4], &.{ 'P', 'K', 1, 2 })) return null;
-        const method = rdU16(zip, cd + 10);
-        const csize = rdU32(zip, cd + 20);
-        const usize_ = rdU32(zip, cd + 24);
-        const fn_len = rdU16(zip, cd + 28);
-        const ex_len = rdU16(zip, cd + 30);
-        const cm_len = rdU16(zip, cd + 32);
-        const lho = rdU32(zip, cd + 42);
-        const fname = zip[cd + 46 .. cd + 46 + fn_len];
-        if (std.mem.eql(u8, fname, name)) {
-            // Local header: data starts after its own (independent) name+extra.
-            if (!std.mem.eql(u8, zip[lho .. lho + 4], &.{ 'P', 'K', 3, 4 })) return null;
-            const l_fn = rdU16(zip, lho + 26);
-            const l_ex = rdU16(zip, lho + 28);
-            const data = zip[lho + 30 + l_fn + l_ex ..][0..csize];
-            if (method == 0) return data; // stored
-            if (method == 8) return try inflateRaw(arena, data, usize_); // deflate
-            unsupported("PROC IMPORT XLSX: unsupported ZIP compression");
+    return zip_mod.member(arena, zip, name) catch |e| switch (e) {
+        error.OutOfMemory => return error.OutOfMemory,
+        error.NotZip => null, // "not an .xlsx": the caller's missing-workbook message says so
+        else => {
+            unsupported(switch (e) {
+                error.Zip64 => "PROC IMPORT XLSX: Zip64 workbook",
+                error.Encrypted => "PROC IMPORT XLSX: encrypted workbook",
+                error.Method => "PROC IMPORT XLSX: unsupported ZIP compression",
+                else => "PROC IMPORT XLSX: damaged ZIP container",
+            });
             return null;
-        }
-        cd += 46 + fn_len + ex_len + cm_len;
-    }
-    return null;
-}
-
-fn rdU16(b: []const u8, o: usize) usize {
-    return @as(usize, b[o]) | (@as(usize, b[o + 1]) << 8);
-}
-fn rdU32(b: []const u8, o: usize) usize {
-    return rdU16(b, o) | (rdU16(b, o + 2) << 16);
-}
-
-fn inflateRaw(arena: std.mem.Allocator, comp: []const u8, expected: usize) ![]u8 {
-    const out = try arena.alloc(u8, expected);
-    var in: std.Io.Reader = .fixed(comp);
-    var window: [std.compress.flate.max_window_len]u8 = undefined;
-    var dc: std.compress.flate.Decompress = .init(&in, .raw, &window);
-    var w: std.Io.Writer = .fixed(out);
-    _ = dc.reader.streamRemaining(&w) catch return error.InflateFailed;
-    return out;
+        },
+    };
 }
 
 /// The cells PROC IMPORT reads from a sheet. The default is the whole sheet,
