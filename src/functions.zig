@@ -445,6 +445,17 @@ pub fn setLetVar(name: []const u8, val: []const u8) !void {
     try v.set(val);
     try g_letvars.put(a, if (lower) |l| try a.dupe(u8, l) else lname, v);
 }
+/// Remove `name` from the %let mirror, so SYMEXIST answers 0 again. PROC HTTP
+/// deletes its status variables when a request gets no response (FEAT-prochttp).
+pub fn dropLetVar(name: []const u8) void {
+    var buf: [256]u8 = undefined;
+    if (name.len == 0 or name.len > buf.len) return;
+    if (g_letvars.fetchRemove(std.ascii.lowerString(buf[0..name.len], name))) |kv| {
+        VarVal.alloc.free(kv.key);
+        var v = kv.value;
+        v.deinit();
+    }
+}
 fn letVar(name: []const u8) ?[]const u8 {
     var buf: [256]u8 = undefined;
     if (name.len == 0 or name.len > buf.len) return null;

@@ -876,6 +876,26 @@ pub const Session = struct {
         try self.st.setVar(name, val);
     }
 
+    /// Delete a variable a PROCEDURE owns, from the symbol table and from the
+    /// SYMGET/SYMEXIST mirror: afterwards `&name` is an unresolved reference
+    /// and `%symexist(name)` is 0. PROC HTTP does this to its status variables
+    /// when a request gets no response (FEAT-prochttp; SAS 9.4 M9 behaviour).
+    /// Not %SYMDEL: that statement refuses the automatic `sys*` names.
+    pub fn dropVar(self: *Session, name: []const u8) void {
+        var buf: [256]u8 = undefined;
+        if (name.len == 0 or name.len > buf.len) return;
+        if (self.st.vars.fetchRemove(std.ascii.lowerString(buf[0..name.len], name))) |kv| {
+            var v = kv.value;
+            v.deinit();
+        }
+        functions.dropLetVar(name);
+    }
+
+    /// The current value of a macro variable, or null when it does not exist.
+    pub fn varValue(self: *Session, name: []const u8) ?[]const u8 {
+        return self.st.getVar(name);
+    }
+
     /// A DATA or PROC step just ran: &SYSERR takes the step's own code (0
     /// clean, 4 a warning, 1012 a failed DATA step or PROC SQL, 3000 another
     /// failed PROC — SAS 9.4) and &SYSCC rises to it, never lower, until a
