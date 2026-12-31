@@ -1,0 +1,4 @@
+ERROR(expanded L7): Execution terminated by an ABORT CANCEL statement at line 7 column 17.
+name=abc i=3 _ERROR_=1 _N_=1
+WARNING: Data set WORK.KEEP1 was not replaced because this step was stopped
+NOTE: The SAS System stopped processing due to receiving a CANCEL request.

@@ -224,6 +224,7 @@ pub fn interpret(a: std.mem.Allocator, out: *std.ArrayList(u8), diags: *sas.diag
     // format flags above came to leak there.
     g_failed = false;
     sas.exec.g_abort_rc = null; // clear any prior run's ABORT (BUG-abortreturncode)
+    sas.exec.g_abort_cancel = null; // …and its ABORT CANCEL (FEAT-abortcancel)
     temporary_filenames = .empty;
     read_time_temps = .empty;
     temp_alloc = a;
@@ -403,6 +404,9 @@ fn pendingYearcutoff(toks: []const Token) ?i64 {
 /// back into the macro session.
 fn runExpanded(ctx: *StepCtx, text: []const u8) sas.diag.Error!void {
     const a = ctx.a;
+    // ENDSAS or an executed ABORT CANCEL ended the program: the text left
+    // over after the step that did it (a chunk's remainder) never runs.
+    if (ctx.ended) return;
     var sql_cont = ctx.session.takeSqlContinuation(); // BUG-sqlintomacrotiming
     var toks = sas.lexer.tokenize(a, text, ctx.diags) catch |e| {
         // The step never ran, but it failed: &SYSERR/&SYSCC take its code.
@@ -573,8 +577,9 @@ fn runExpanded(ctx: *StepCtx, text: []const u8) sas.diag.Error!void {
             // step's own macro text was reset by macro.zig's process().
             try ctx.lib.setMacroVar("sysinfo", "0");
             const step_mark = ctx.diags.count();
+            var cancel_code: ?u32 = null; // ABORT CANCEL ran in this step
             defer {
-                const code = stepCode(ctx.diags, step_mark, toks[seg.start..seg.end]);
+                const code = cancel_code orelse stepCode(ctx.diags, step_mark, toks[seg.start..seg.end]);
                 (if (sql_part) ctx.session.stepContinued(code) else ctx.session.stepEnded(code)) catch {};
             }
             const bound_toks = try sas.macro.bindStepVars(a, toks[seg.start..seg.end], &ctx.lib.macro_vars, ctx.diags);
@@ -612,6 +617,25 @@ fn runExpanded(ctx: *StepCtx, text: []const u8) sas.diag.Error!void {
             // print it only for the SKIPPED ones. Reaching this branch proves no
             // step error was live at entry (the gate skips otherwise;
             // NOSYNTAXCHECK spent them), so a NOTE here is THIS step's own.
+            if (sas.exec.g_abort_cancel) |kind| {
+                // FEAT-abortcancel (GH#145): an executed ABORT CANCEL. Batch
+                // mode "terminates the entire SAS program" (Statements Ref
+                // printed p.17): no later step, global statement, macro
+                // statement or CALL EXECUTE text runs, under SYNTAXCHECK and
+                // NOSYNTAXCHECK alike. CANCEL FILE inside a %INCLUDE file
+                // drops only the rest of that file (Session.cancelFile).
+                // The NOTE is real SAS 9.4 M9's, in both cases; &SYSERR and
+                // &SYSCC take 5 (CANCEL) or 6 (CANCEL FILE) there.
+                sas.exec.g_abort_cancel = null;
+                cancel_code = kind.code();
+                ctx.lib.execute_queue.clearRetainingCapacity();
+                try ctx.diags.note(0, "The SAS System stopped processing due to receiving a CANCEL request.", .{});
+                if (kind == .program or !ctx.session.cancelFile()) {
+                    ctx.session.cancelProgram();
+                    ctx.ended = true;
+                }
+                break;
+            }
             if (ctx.diags.hasStepErrors()) try ctx.diags.note(0, step_halt_note, .{});
         }
     }
@@ -6764,6 +6788,7 @@ fn resetRcSignals() void {
     g_test_last_err = "";
     sas.format.g_fmt_error = false;
     sas.exec.g_abort_rc = null; // D-009 ABORT override; interpret clears it too
+    sas.exec.g_abort_cancel = null;
     sas.pdv.setValidVarName(.v7);
     sas.diag.resetGap(); // (interpret resets this too; explicit so testRc is honest before a run)
 }
@@ -6787,6 +6812,59 @@ fn rcOf(a: std.mem.Allocator, out: *std.ArrayList(u8), src: []const u8, log: *[]
     };
     log.* = try d.render();
     return testRc(&d);
+}
+
+test "FEAT-abortcancel: an executed ABORT CANCEL ends the program with rc 1; an unexecuted one changes nothing (D-009)" {
+    // GH#145. Statements Ref, ABORT Statement (printed pp.16-18): CANCEL in
+    // batch mode "terminates the entire SAS program"; n goes to &SYSINFO. The
+    // exit code 1 is the D-009 user ruling. Captured diagnostics, nothing
+    // spawned (D-003).
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var out: std.ArrayList(u8) = .empty;
+    var log: []const u8 = "";
+    const has = std.mem.indexOf;
+
+    // Executed: the ERROR names line and column, the variables are listed,
+    // and neither the later DATA step nor the PROC PRINT runs. KEEP1 is not
+    // replaced. `abort cancel 7` exits 1, not 7.
+    const run_src =
+        "data keep1; x=99; run;\n" ++
+        "data keep1;\n" ++
+        "  do i=1 to 5; output;\n" ++
+        "    if i=3 then abort cancel 7;\n" ++
+        "  end;\n" ++
+        "run;\n" ++
+        "data _null_; put 'LATER STEP'; run;\n" ++
+        "proc print data=keep1; run;\n";
+    try std.testing.expectEqual(@as(u8, 1), try rcOf(a, &out, run_src, &log));
+    try std.testing.expect(has(u8, log, "Execution terminated by an ABORT CANCEL statement at line 4 column 17.") != null);
+    try std.testing.expect(has(u8, log, "i=3 _ERROR_=1 _N_=1") != null);
+    try std.testing.expect(has(u8, log, "WORK.KEEP1 was not replaced") != null);
+    try std.testing.expect(has(u8, log, "stopped processing due to receiving a CANCEL request") != null);
+    try std.testing.expect(has(u8, log, "LATER STEP") == null);
+    try std.testing.expectEqual(@as(usize, 0), out.items.len);
+    try std.testing.expect(sas.exec.g_abort_cancel == null); // taken by the step driver
+
+    // OPTIONS NOSYNTAXCHECK keeps later steps running past a step ERROR
+    // (D-024); it does not keep a cancelled program going.
+    try std.testing.expectEqual(@as(u8, 1), try rcOf(a, &out, "options nosyntaxcheck;\ndata _null_; abort cancel nolist; run;\ndata _null_; put 'LATER STEP'; run;\n", &log));
+    try std.testing.expect(has(u8, log, "ABORT NOLIST suppressed output of variable listing.") != null);
+    try std.testing.expect(has(u8, log, "_ERROR_=1") == null);
+    try std.testing.expect(has(u8, log, "LATER STEP") == null);
+
+    // Not executed (the guard passes): no diagnostic, the program runs on, rc 0.
+    try std.testing.expectEqual(@as(u8, 0), try rcOf(a, &out, "data a; x=1; if x=2 then abort cancel; run;\ndata _null_; put 'LATER STEP'; run;\nproc print data=a; run;\n", &log));
+    try std.testing.expect(has(u8, log, "LATER STEP") != null);
+    try std.testing.expect(out.items.len > 0);
+
+    // A global statement after the cancelled step is not run either: this
+    // OPTIONS statement is a named gap (rc 2, rc_opt_noreplace.sas) and is
+    // reached after an ABORT RETURN (qa_rc_abort_outranks_gap.sas); after an
+    // ABORT CANCEL it is never read, so the run exits 1.
+    try std.testing.expectEqual(@as(u8, 1), try rcOf(a, &out, "data _null_; abort cancel; run;\noptions noreplace;\n", &log));
+    try std.testing.expect(has(u8, log, "NOREPLACE") == null);
 }
 
 test "GAP-mprint-loglines: macro trace options emit plain lines through NONOTES and honor NO toggles" {

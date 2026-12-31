@@ -69,6 +69,18 @@ header or function comment), with its guard and its check.
   with its return code, including 0 (`abort return 3` exits 3). It has no effect
   if its step is skipped: default SYNTAXCHECK can skip it after an earlier step
   error; NOSYNTAXCHECK can make it reachable (D-024).
+  ABORT CANCEL (user ruling, 2026-12-31, GH#145): an executed ABORT CANCEL ends
+  the run with exit code 1. It is not an override: the ABORT writes an ERROR
+  and the normal classification applies (a gap reported before it still
+  gives 2). Its `n` goes to `&SYSINFO`, never to the exit code. Nothing after
+  the step runs — no step, global statement or macro statement, under
+  SYNTAXCHECK and NOSYNTAXCHECK alike (Statements reference, ABORT, batch
+  mode: "terminates the entire SAS program"). CANCEL FILE inside a %INCLUDE
+  file drops only the rest of that file: the statements after the %INCLUDE
+  run, steps included (same reference: "Other submitted source statements are
+  executed after the ... %INCLUDE file"), and the exit code is still 1.
+  Outside a %INCLUDE file it is CANCEL. Like the other forms it has no effect
+  if its step is skipped. Check: tests/corpus/abort_cancel*.sas.
   Check: `diag.exitCode` and `main.processExitCode` tests.
 - D-010 The board carries OPEN work only; after a task passes the authoritative
   gate, clear its ID from dependent tasks (unblocking any whose last dependency

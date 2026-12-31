@@ -534,14 +534,21 @@ output_stmt    = "OUTPUT" { dataset } ";" ;                        (* opensas *)
 return_stmt    = "RETURN" ";" ;                                   (* opensas *)
 delete_stmt    = "DELETE" ";" ;                                    (* opensas *)
 stop_stmt      = "STOP" ";" ;                                      (* opensas *)
-abort_stmt     = "ABORT" [ "ABEND" | "RETURN" ] [ number ] ";" ;   (* opensas: every arm
+abort_stmt     = "ABORT" [ "ABEND" | "CANCEL" [ "FILE" ] | "RETURN" ] [ number ] [ "NOLIST" ] ";" ;   (* opensas: every arm
                    honored, incl. the optional-rc-after-RETURN arm — `abort return;`
                    (no n) is legal SAS (Statements Ref printed p.16, marker "=== pdf
                    27 ==="; the doc's own z/OS example runs it bare, printed p.19)
                    and takes the no-n error-condition default rc 1, ABEND-no-n's
                    exec-side default (GAP-ebnfholes-tick356, fixture
                    abort_return_norc). A NON-number after RETURN stays a loud typo.
-                   NOLIST / CANCEL are outside this grammar body and still fail loud. *)
+                   CANCEL [FILE] [n] [NOLIST] (FEAT-abortcancel, GH#145; Statements
+                   Ref printed pp.16-18; fixtures abort_cancel*): an executed one
+                   writes the ERROR line with its line and column and the variable
+                   listing (NOLIST: a NOTE instead), puts n in &SYSINFO and ends
+                   the program, exit code 1 (D-009); CANCEL FILE inside a %INCLUDE
+                   file drops only the rest of that file. NOLIST is taken on
+                   every form and must be last; ABORT / ABEND / RETURN print no
+                   variable listing here, so theirs has nothing to suppress. *)
                  (* terminates processing like STOP — abort; (ctl_abort), abort
                    return 3; (abort_rc) and abort abend; all end the run; the rc
                    IS the process exit code (probes: abend 4 → exit 4, return 3

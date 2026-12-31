@@ -316,7 +316,7 @@ pub const Stmt = union(enum) {
     delete, // `delete;` — drop the current obs and return to the top of the step
     null_stmt, // lone `;` — the SAS null statement, a no-op (PARSE-nullstmt)
     stop, // `stop;` — terminate the DATA step immediately
-    abort: AbortArg, // `abort [abend [n]|return n|n];` — plain ends the step w/ _ERROR_=1; the rest halt the session with an exit rc (BUG-abortreturncode)
+    abort: AbortArg, // `abort [abend [n]|return n|n|cancel [file] [n]] [nolist];` — plain ends the step w/ _ERROR_=1; ABEND/RETURN/n halt the session with an exit rc (BUG-abortreturncode); CANCEL ends the program (FEAT-abortcancel)
     continue_, // `continue;` — skip to the next iteration of the enclosing DO loop
     leave, // `leave;` — exit the enclosing DO loop
     return_, // `return;` — implicit output (or return from a LINK), then top of step
@@ -331,6 +331,17 @@ pub const AbortArg = union(enum) {
     plain, // `abort;` — end the DATA step now, _ERROR_=1 (like STOP)
     abend: ?u8, // `abort abend [n];` — halt the whole session, rc = n (default 1)
     n: u8, // `abort return n;` / `abort n;` — halt the whole session, rc = n
+    cancel: AbortCancel, // `abort cancel [file] [n] [nolist];` — cancel the submitted program (FEAT-abortcancel, GH#145)
+};
+
+/// `abort cancel [file] [n] [nolist];` (SAS 9.4 DATA Step Statements: Reference,
+/// ABORT Statement, printed pp.16-18).
+pub const AbortCancel = struct {
+    file: bool = false, // CANCEL FILE: inside a %INCLUDE file only that file is cleared
+    n: ?u32 = null, // goes to &SYSINFO, never to the exit code
+    nolist: bool = false, // no variable listing after the ERROR line
+    line: usize = 0, // of the ABORT keyword: SAS names both in the ERROR line
+    col: usize = 0,
 };
 
 /// The parser's output: the statement stream inside one DATA step. The

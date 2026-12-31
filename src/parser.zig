@@ -577,9 +577,12 @@ pub const Parser = struct {
         return self.parseAssign();
     }
 
-    /// `abort [abend [n] | return [n] | n];` (BUG-abortreturncode, Language Reference: Concepts p.485-486).
+    /// `abort [abend [n] | return [n] | cancel [file] [n] | n] [nolist];`
+    /// (BUG-abortreturncode, Language Reference: Concepts p.485-486; CANCEL and
+    /// NOLIST: FEAT-abortcancel, Statements Ref printed pp.16-18).
     /// Plain `abort;` ends the DATA step with _ERROR_=1 (like STOP); ABEND /
-    /// RETURN [n] / bare n terminate the WHOLE session with a process exit code.
+    /// RETURN [n] / bare n terminate the WHOLE session with a process exit code;
+    /// CANCEL ends the program at this step (exec.runAbort).
     /// `abort return;` (no n) is LEGAL — the syntax makes n optional (Statements
     /// Ref printed p.16, marker "=== pdf 27 ===") and the doc's own z/OS example
     /// runs `if errcode=16 then abort return;` (printed p.19, marker "=== pdf 30
@@ -589,34 +592,72 @@ pub const Parser = struct {
     /// NON-number after RETURN) is a hard parse ERROR — a silently-misparsed
     /// ABORT is a clinical fail-fast that never fires.
     fn parseAbort(self: *Parser) Error!ast.Stmt {
-        _ = self.p.advance(); // abort
-        if (self.p.check(.semicolon)) {
+        const kw = self.p.advance(); // abort
+        const arg = try self.abortArg(kw);
+        _ = try self.p.expect(.semicolon, "';' after abort");
+        return .{ .abort = arg };
+    }
+
+    /// Everything between ABORT and its `;`. NOLIST is taken by every form and
+    /// "must be the last option" (Statements Ref printed p.18): real SAS 9.4 M9
+    /// rejects `abort cancel nolist 5;` (ERROR 79-322), and so does the `;`
+    /// the caller expects next.
+    fn abortArg(self: *Parser, kw: Token) Error!ast.AbortArg {
+        if (self.atKw("cancel")) {
+            // FEAT-abortcancel (GH#145): `CANCEL <FILE> <n> <NOLIST>`.
             _ = self.p.advance();
-            return .{ .abort = .plain };
+            var c: ast.AbortCancel = .{ .line = kw.line, .col = kw.col };
+            if (self.atKw("file")) {
+                _ = self.p.advance();
+                c.file = true;
+            }
+            if (self.p.check(.number)) {
+                // n goes to &SYSINFO, not to the exit code, so it is not held
+                // to ABEND/RETURN's 0-255.
+                const text = self.p.advance().text;
+                c.n = std.fmt.parseInt(u32, text, 10) catch
+                    return self.p.diags.fail(error.ParseError, kw.line, "ABORT CANCEL value must be a non-negative integer, got '{s}'", .{text});
+            }
+            c.nolist = self.abortNolist();
+            if (!self.p.check(.semicolon))
+                return self.p.diags.fail(error.ParseError, self.p.peek().line, "unsupported ABORT CANCEL argument (want CANCEL [FILE] [n] [NOLIST])", .{});
+            return .{ .cancel = c };
         }
+        // ponytail: the other forms print no variable listing here (real SAS
+        // does, after its ERROR line), so their NOLIST has nothing to suppress
+        // and is accepted as it stands.
+        if (self.abortNolist()) return .plain;
+        if (self.p.check(.semicolon)) return .plain;
         if (self.atKw("abend")) {
             _ = self.p.advance();
             const n = try self.abortCode();
-            _ = try self.p.expect(.semicolon, "';' after abort abend");
-            return .{ .abort = .{ .abend = n } };
+            _ = self.abortNolist();
+            return .{ .abend = n };
         }
         if (self.atKw("return")) {
             _ = self.p.advance();
             const n = try self.abortCode() orelse blk: {
-                // No n: legal ONLY at `;` (default rc 1, see the doc comment).
-                // A stray word here is the typo it always was — abortCode's
-                // null cannot tell the two apart, the semicolon check does.
-                if (!self.p.check(.semicolon))
+                // No n: legal ONLY at `;` or NOLIST (default rc 1, see the doc
+                // comment). A stray word here is the typo it always was —
+                // abortCode's null cannot tell the two apart, this check does.
+                if (!self.abortNolist() and !self.p.check(.semicolon))
                     return self.p.diags.fail(error.ParseError, self.p.peek().line, "ABORT RETURN requires a return code", .{});
                 break :blk 1;
             };
-            _ = try self.p.expect(.semicolon, "';' after abort return");
-            return .{ .abort = .{ .n = n } };
+            _ = self.abortNolist();
+            return .{ .n = n };
         }
         const n = try self.abortCode() orelse
-            return self.p.diags.fail(error.ParseError, self.p.peek().line, "unsupported ABORT argument (want ABEND [n] | RETURN n | n)", .{});
-        _ = try self.p.expect(.semicolon, "';' after abort");
-        return .{ .abort = .{ .n = n } };
+            return self.p.diags.fail(error.ParseError, self.p.peek().line, "unsupported ABORT argument (want ABEND [n] | RETURN [n] | CANCEL [FILE] [n] | n, then NOLIST)", .{});
+        _ = self.abortNolist();
+        return .{ .n = n };
+    }
+
+    /// Consume a NOLIST option if it is next.
+    fn abortNolist(self: *Parser) bool {
+        if (!self.atKw("nolist")) return false;
+        _ = self.p.advance();
+        return true;
     }
 
     /// The optional integer return code of an ABORT: null at `;`, a loud parse
@@ -4488,6 +4529,30 @@ test "abort variants parse distinctly; junk fails LOUD (BUG-abortreturncode)" {
     var d4 = diag.Diagnostics.init(a);
     try testing.expectError(error.ParseError, prog(a, &d4, "abort return 300;"));
     try testing.expect(d4.hasErrors());
+
+    // FEAT-abortcancel (GH#145): `ABORT <ABEND | CANCEL <FILE> | RETURN> <n>
+    // <NOLIST>;` (Statements Ref printed p.16). CANCEL's n is the &SYSINFO
+    // value, so it is not held to 0-255; line/col are the ABORT keyword's.
+    var d5 = diag.Diagnostics.init(a);
+    const c = try prog(a, &d5, "abort cancel;\n  abort cancel 7;\nabort cancel file;\nabort cancel file 300 nolist;\nabort cancel nolist;\nabort nolist;\nabort abend nolist;\nabort return 4 nolist;\nabort return nolist;\nabort 6 nolist;");
+    try testing.expect(!d5.hasErrors());
+    try testing.expectEqual(ast.AbortCancel{ .line = 1, .col = 1 }, c[0].abort.cancel);
+    try testing.expectEqual(ast.AbortCancel{ .n = 7, .line = 2, .col = 3 }, c[1].abort.cancel);
+    try testing.expectEqual(ast.AbortCancel{ .file = true, .line = 3, .col = 1 }, c[2].abort.cancel);
+    try testing.expectEqual(ast.AbortCancel{ .file = true, .n = 300, .nolist = true, .line = 4, .col = 1 }, c[3].abort.cancel);
+    try testing.expectEqual(ast.AbortCancel{ .nolist = true, .line = 5, .col = 1 }, c[4].abort.cancel);
+    try testing.expect(c[5].abort == .plain);
+    try testing.expectEqual(@as(?u8, null), c[6].abort.abend);
+    try testing.expectEqual(@as(u8, 4), c[7].abort.n);
+    try testing.expectEqual(@as(u8, 1), c[8].abort.n);
+    try testing.expectEqual(@as(u8, 6), c[9].abort.n);
+    // NOLIST "must be the last option" (printed p.18): real SAS 9.4 M9 answers
+    // `abort cancel nolist 5;` with ERROR 79-322. FILE belongs to CANCEL only.
+    for ([_][]const u8{ "abort cancel nolist 5;", "abort cancel 5 file;", "abort cancel banana;", "abort nolist cancel;", "abort return file;", "abort cancel -1;" }) |bad| {
+        var db = diag.Diagnostics.init(a);
+        try testing.expectError(error.ParseError, prog(a, &db, bad));
+        try testing.expect(db.hasErrors());
+    }
 }
 
 test "do over of a non-array name fails LOUD via captured reporter (FEAT-doover, D-002)" {

@@ -370,6 +370,12 @@ const State = struct {
     /// scan: every statement after %ABORT is dropped from the expanded text and
     /// thus never lexed/executed (NOTE-macroloudlabels).
     aborting: bool = false,
+    /// How many %INCLUDE files are being read (handleInclude). An executed
+    /// ABORT CANCEL FILE clears only the innermost one (FEAT-abortcancel).
+    include_depth: usize = 0,
+    /// ABORT CANCEL FILE ran inside a %INCLUDE file: `returning`/`aborting`
+    /// unwind the scan to that file's handleInclude, which clears all three.
+    cancel_file: bool = false,
     /// How many macro invocations are currently on the stack. Unlike call_depth
     /// (bumped by EVERY process() re-entry — nested %if branches, arg/%let text),
     /// this counts only handleCall bodies, so `%return` can tell whether it is
@@ -877,6 +883,26 @@ pub const Session = struct {
     pub fn stepEnded(self: *Session, code: u32) Error!void {
         try self.st.setVar("syserr", try std.fmt.allocPrint(self.st.a, "{d}", .{code}));
         if (code > 0) try raiseSyscc(&self.st, code);
+    }
+
+    /// An executed ABORT CANCEL ended the program (FEAT-abortcancel, GH#145):
+    /// nothing after the cancelled step is read. The %ABORT halt flags do it:
+    /// every scan loop bails and no macro boundary clears them.
+    pub fn cancelProgram(self: *Session) void {
+        self.st.returning = true;
+        self.st.aborting = true;
+    }
+
+    /// An executed ABORT CANCEL FILE. Inside a %INCLUDE file it clears the
+    /// rest of that file only — "all open macros are closed and execution
+    /// resumes at the next source line" (Statements Ref printed p.18) — and
+    /// this returns true. Outside any %INCLUDE it returns false and the caller
+    /// ends the program (real SAS 9.4 M9: the same as ABORT CANCEL).
+    pub fn cancelFile(self: *Session) bool {
+        if (self.st.include_depth == 0) return false;
+        self.st.cancel_file = true;
+        self.cancelProgram();
+        return true;
     }
 
     /// BUG-sqlintomacrotiming: a later part of a PROC SQL step that was split
@@ -2944,7 +2970,23 @@ fn handleInclude(st: *State, src: []const u8, from: usize, out: *std.ArrayList(u
         if (st.fileref_fn) |resolve| path = resolve(path) orelse path;
     }
     if (readFileText(st.a, path)) |text| {
+        st.include_depth += 1;
+        defer st.include_depth -= 1;
         try process(st, text, out); // splice + expand the included source in place
+        if (st.cancel_file) {
+            // FEAT-abortcancel: ABORT CANCEL FILE ran in this file. Its rest was
+            // dropped (macros it had open are closed); the statements after the
+            // %INCLUDE run (Statements Ref printed p.17: "Other submitted source
+            // statements are executed after the autoexec file or %INCLUDE
+            // file"; real SAS 9.4 M9 ran the steps after it). So the ABORT's
+            // ERROR stays in the log and in the exit code, but does not skip
+            // the later steps as another step error would (D-024).
+            st.cancel_file = false;
+            st.returning = false;
+            st.aborting = false;
+            st.goto_target = null;
+            st.diags.spendStepErrors();
+        }
     } else {
         // Missing %include is a hard ERROR in SAS 9.4 (F5): silently continuing on
         // a NOTE drops code the program expected to run → silent-wrong downstream.

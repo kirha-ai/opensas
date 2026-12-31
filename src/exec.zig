@@ -132,6 +132,22 @@ const max_put_ptr: usize = 32767;
 /// in main.interpret (wasm runs many programs per load).
 pub var g_abort_rc: ?u8 = null;
 
+/// Set when an `abort cancel [file]` fires (FEAT-abortcancel, GH#145): main
+/// takes it after the step and ends the program, or for CANCEL FILE inside a
+/// %INCLUDE file only the rest of that file. Reset per run in main.interpret.
+pub var g_abort_cancel: ?AbortCancelKind = null;
+pub const AbortCancelKind = enum {
+    program,
+    file,
+    /// &SYSERR / &SYSCC after the step, as real SAS 9.4 M9 sets them.
+    pub fn code(self: AbortCancelKind) u32 {
+        return switch (self) {
+            .program => 5,
+            .file => 6,
+        };
+    }
+};
+
 /// A named table store, so `set foo;` can find the dataset a prior step made.
 /// The CLI (C3) owns one across a program and registers each step's output.
 /// `names`/`sets` stay the ordered append-only store (write order, iterated by
@@ -6500,9 +6516,27 @@ pub const Executor = struct {
             .plain => return .stop,
             .abend => |n| n orelse 1, // ABEND is abnormal: never exit 0
             .n => |n| n,
+            .cancel => |c| return try self.runAbortCancel(c),
         };
         g_abort_rc = rc;
         self.diags.report(.err, 0, "Execution terminated by an ABORT statement, return code {d}", .{rc}) catch {};
+        return .stop;
+    }
+
+    /// ABORT CANCEL (FEAT-abortcancel, GH#145; Statements Ref printed pp.16-18).
+    /// Log as real SAS 9.4 M9 writes it: the ERROR line naming the statement's
+    /// line and column, then every variable (`name=abc i=3 _ERROR_=1 _N_=1`),
+    /// or with NOLIST the NOTE below instead. `n` goes to &SYSINFO. The step
+    /// ends like STOP; the ERROR keeps its output from replacing an existing
+    /// data set (main's not-replaced rule), and main ends the program on
+    /// `g_abort_cancel`.
+    fn runAbortCancel(self: *Executor, c: ast.AbortCancel) Error!Flow {
+        g_abort_cancel = if (c.file) .file else .program;
+        try self.diags.report(.err, c.line, "Execution terminated by an ABORT CANCEL {s}statement at line {d} column {d}.", .{ if (c.file) "FILE " else "", c.line, c.col });
+        if (c.nolist) {
+            try self.diags.note(0, "ABORT NOLIST suppressed output of variable listing.", .{});
+        } else try self.dumpErrorObs();
+        if (c.n) |n| try self.lib.setMacroVar("sysinfo", try std.fmt.allocPrint(self.arena, "{d}", .{n}));
         return .stop;
     }
 
