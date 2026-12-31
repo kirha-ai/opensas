@@ -4329,6 +4329,13 @@ pub const Executor = struct {
                 var fr = file.reader(io_, &rbuf);
                 var list: std.ArrayList([]const u8) = .empty;
                 var tlist: std.ArrayList(bool) = .empty;
+                // BUG-bomkept (GH#146): a UTF-8 byte order mark at the start of
+                // the FILE is dropped from its first record, before LRECL=
+                // counts (real SAS 9.4M9: EF BB BF 'abcdef' under lrecl=4 reads
+                // `abcd`, length 4). A file holding only the mark is ONE empty
+                // record there (1 record read, length 0), which is what
+                // stripping the record, not the stream, gives.
+                var at_start = true;
                 // Buffer slices are transient → dupe each record into the arena.
                 // null = EOF; "\n" never yields a phantom trailing "" and a blank
                 // final record survives (no pop needed, unlike splitScalar).
@@ -4339,7 +4346,8 @@ pub const Executor = struct {
                             // fits in the buffer, keep its first LRECL bytes and
                             // skip the rest; otherwise the record cannot be held
                             // whole → loud, never silently cut short.
-                            const head = fr.interface.buffered();
+                            const head = if (at_start) io.stripUtf8Bom(fr.interface.buffered()) else fr.interface.buffered();
+                            at_start = false;
                             if (lrecl > head.len) {
                                 self.diags.report(.err, 0, "INFILE record exceeds the {d} KiB line buffer, {s}", .{ rbuf.len / 1024, inf.path }) catch {};
                                 return error.ExecError;
@@ -4360,7 +4368,8 @@ pub const Executor = struct {
                             return error.ExecError;
                         },
                     } orelse break;
-                    var rec = std.mem.trimEnd(u8, ln, "\r");
+                    var rec = std.mem.trimEnd(u8, if (at_start) io.stripUtf8Bom(ln) else ln, "\r");
+                    at_start = false;
                     const cut = rec.len > lrecl;
                     if (cut) rec = rec[0..lrecl];
                     try list.append(self.arena, try self.arena.dupe(u8, rec));

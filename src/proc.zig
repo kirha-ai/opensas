@@ -12944,7 +12944,9 @@ pub fn runImport(cx: ProcCtx, toks: []const Token) diag.Error!void {
     // not found". The Procedures Guide IMPORT chapter is silent on the exact
     // SAS message (wording here is ours); we make it an ERROR and create NO
     // dataset — fail loud at the cause, per house rules.
-    if ((is_csv or is_dlm) and std.mem.trim(u8, bytes, " \t\r\n").len == 0) {
+    // A file holding only a UTF-8 byte order mark is empty too (BUG-bomkept:
+    // readDelimited drops the mark, so it would import 0 variables).
+    if ((is_csv or is_dlm) and std.mem.trim(u8, io.stripUtf8Bom(bytes), " \t\r\n").len == 0) {
         return diags.fail(error.ExecError, toks[0].line, "PROC IMPORT: DATAFILE \"{s}\" is empty — no variables or observations to import", .{path});
     }
     const ds: *Dataset = if (is_csv)

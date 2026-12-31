@@ -1702,6 +1702,27 @@ pub fn writeFileRaw(path: []const u8, data: []const u8) bool {
     return true;
 }
 
+/// The UTF-8 byte order mark. SAS 9.4 drops it when it opens an external TEXT
+/// file for reading, with or without ENCODING= (BUG-bomkept, GH#146).
+pub const utf8_bom = "\xEF\xBB\xBF";
+
+/// `text` without a leading UTF-8 byte order mark. `text` is the START of an
+/// external text file (the whole file, or its first record): the mark is file
+/// metadata only there. Real SAS 9.4M9 (UTF-8 session), a file whose 1st and
+/// 3rd lines both start with EF BB BF: INFILE gives `6B...` for record 1 and
+/// `EFBBBF7A` for record 3, so a later mark is DATA and stays. Every text
+/// reader calls this ONE helper (INFILE in exec.zig, readDelimited below for
+/// PROC IMPORT, %INCLUDE/autocall in macro.zig); readFileRaw must not strip,
+/// it also carries binary members (sas7bdat/xpt/xlsx).
+/// ponytail: UTF-8 mark only. ENCODING= (FEAT-encodingopt) will need the mark
+/// as a signal before dropping it: SAS errors when a mark contradicts the
+/// requested encoding ("A byte-order mark indicates that the data is encoded
+/// in "utf-8". This conflicts with the "wlatin1" encoding ..."). UTF-16 marks
+/// (FF FE / FE FF) are not recognised here.
+pub fn stripUtf8Bom(text: []const u8) []const u8 {
+    return if (std.mem.startsWith(u8, text, utf8_bom)) text[utf8_bom.len..] else text;
+}
+
 /// Read the whole file at `path`. Null on any open/read error.
 pub fn readFileRaw(a: std.mem.Allocator, path: []const u8) ?[]const u8 {
     return std.Io.Dir.cwd().readFileAlloc(rawIo(), path, a, .limited(1 << 31)) catch null;
@@ -2274,9 +2295,13 @@ fn upperDup(a: std.mem.Allocator, s: []const u8) std.mem.Allocator.Error![]const
 /// begins (SAS default 2 with names). `detect_dates` enables PROC IMPORT's EFI
 /// date/time guessing (GAP-importtypes; off for the `.csv` libname engine).
 /// `readCsv` is the `,`/getnames/datarow=2/no-dates case.
-pub fn readDelimited(a: std.mem.Allocator, text: []const u8, name: []const u8, delim: u8, getnames: bool, datarow: usize, detect_dates: bool) diag.Error!*Dataset {
+pub fn readDelimited(a: std.mem.Allocator, file_text: []const u8, name: []const u8, delim: u8, getnames: bool, datarow: usize, detect_dates: bool) diag.Error!*Dataset {
     const ds = try a.create(Dataset);
     ds.* = Dataset.init(a, name);
+    // BUG-bomkept (GH#146): a leading UTF-8 byte order mark is not data. Kept,
+    // it became `___` in the first GETNAMES name (SAS 9.4M9 names it `k`, not
+    // `___k`) or three bytes at the head of the first value (GETNAMES=NO).
+    const text = stripUtf8Bom(file_text);
 
     // Collect records (CR-trimmed) so DATAROW can index them. The split is
     // QUOTE-AWARE (BUG-importdelimread): under DSD a '\n' (or '\r\n') inside an
@@ -4704,4 +4729,28 @@ test "output-path ENCRYPT= blocks the dataset; input ENCRYPTKEY= is consumed" {
     try std.testing.expect(!inp.write_blocked);
     try std.testing.expect(!diag.gapHit());
     diag.resetGap();
+}
+
+test "BUG-bomkept: a leading UTF-8 byte order mark is dropped, a later one is data" {
+    // Real SAS 9.4M9 (GH#146): PROC IMPORT DBMS=CSV GETNAMES=YES over
+    // EF BB BF "k,n" / "a,1" / EF BB BF "z,2" names the variables k and n, and
+    // row 2's k is EFBBBF7A.
+    try std.testing.expectEqualStrings("k,n", stripUtf8Bom("\xEF\xBB\xBFk,n"));
+    try std.testing.expectEqualStrings("k,n", stripUtf8Bom("k,n"));
+    try std.testing.expectEqualStrings("", stripUtf8Bom(utf8_bom));
+    try std.testing.expectEqualStrings("\xEF\xBB", stripUtf8Bom("\xEF\xBB")); // a partial mark is data
+    try std.testing.expectEqualStrings("\xEF\xBB\xBFz", stripUtf8Bom("\xEF\xBB\xBF\xEF\xBB\xBFz")); // only ONE mark
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    for ([_][]const u8{ "\xEF\xBB\xBFk,n\na,1\n\xEF\xBB\xBFz,2\n", "k,n\na,1\n\xEF\xBB\xBFz,2\n" }) |text| {
+        const ds = try readDelimited(a, text, "d", ',', true, 2, true);
+        try std.testing.expectEqual(@as(usize, 2), ds.columns.items.len);
+        try std.testing.expectEqualStrings("k", ds.columns.items[0].name);
+        try std.testing.expectEqualStrings("n", ds.columns.items[1].name);
+    }
+    // GETNAMES=NO: the mark is not part of the first value either.
+    const ds = try readDelimited(a, "\xEF\xBB\xBFk,n\na,1\n", "d", ',', false, 1, true);
+    try std.testing.expectEqualStrings("VAR1", ds.columns.items[0].name);
+    try std.testing.expectEqualStrings("k", std.mem.trimEnd(u8, ds.rows.items[0][0].str, " "));
 }

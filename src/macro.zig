@@ -2955,9 +2955,13 @@ fn handleInclude(st: *State, src: []const u8, from: usize, out: *std.ArrayList(u
 /// single-threaded blocking Io via the portable std.Io.Dir API — CWD-relative and
 /// cross-platform (posix.openat's AT.FDCWD is absent on Windows: BUILD-windows).
 /// Returns null on any open/read error so the caller can degrade to a NOTE.
+/// A leading UTF-8 byte order mark is dropped (BUG-bomkept, GH#146): real SAS
+/// 9.4M9 runs a %INCLUDE file (by fileref and by path) and an autocall member
+/// that start with EF BB BF as if the mark were absent.
 fn readFileText(a: std.mem.Allocator, path: []const u8) ?[]const u8 {
     const io = std.Io.Threaded.global_single_threaded.io();
-    return std.Io.Dir.cwd().readFileAlloc(io, path, a, .limited(1 << 31)) catch null;
+    const text = std.Io.Dir.cwd().readFileAlloc(io, path, a, .limited(1 << 31)) catch return null;
+    return sas_io.stripUtf8Bom(text);
 }
 
 /// `%let name = value ;` — value is macro-expanded then blank-trimmed.
