@@ -1167,6 +1167,11 @@ pub const Executor = struct {
 
     /// Execute one DATA step, filling `out` with its observations.
     pub fn run(self: *Executor, program: ast.Program, out: *Dataset) Error!void {
+        // BUG-cardwidthsdangling: the DATALINES width cache (io.card_widths)
+        // lives in THIS step's arena and is keyed by the address of its lines.
+        // Drop it on the way in and on the way out so it never outlives them.
+        io.resetCardBlock();
+        defer io.resetCardBlock();
         self.cur_out = out;
         self.lib.var_labels.clearRetainingCapacity(); // labels are per-step (like self.formats)
         // BUG-declaredobjnamevalue: register this step's component-object names

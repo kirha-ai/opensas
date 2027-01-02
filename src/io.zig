@@ -557,6 +557,42 @@ pub fn setCardBlock(a: std.mem.Allocator, lines: []const []const u8) !void {
     card_widths_src = lines.ptr;
 }
 
+/// Forget the cached DATALINES block. `card_widths` is allocated in the arena
+/// of the step that built it and is found again by the ADDRESS of that step's
+/// `lines`; once the step is over neither is valid, and a later step whose
+/// `lines` happens to land at the same address with the same length would read
+/// the freed widths. Executor.run calls this on entry and on exit.
+/// BUG-cardwidthsdangling: latent since the cache was added; FEAT-infilecolumn
+/// (GH#143) made every list read consult `effLen`, and on Linux three
+/// exec.zig unit tests then segfaulted in `effLen` (`card_widths[li]`), because
+/// each test frees its arena and the next one reuses the address. macOS kept
+/// the freed pages mapped, so the local gate stayed green while PR CI was red.
+pub fn resetCardBlock() void {
+    card_widths = &.{};
+    card_widths_src = null;
+}
+
+test "BUG-cardwidthsdangling: resetCardBlock drops the cached block, so a freed arena is never read through it" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    const lines = [_][]const u8{ "1 2 3", "4 5" };
+    try setCardBlock(arena.allocator(), &lines);
+    try std.testing.expectEqual(@as(usize, 2), card_widths.len);
+    resetCardBlock();
+    arena.deinit(); // the widths are gone; nothing may point at them any more
+    try std.testing.expectEqual(@as(usize, 0), card_widths.len);
+    const was = card_image;
+    card_image = true;
+    defer card_image = was;
+    // With no block cached a record is judged on its own: one 80-column card.
+    try std.testing.expectEqual(@as(usize, 80), effLen(1, "4 5"));
+    // The same `lines` address is rebuilt, not taken for the old block.
+    var arena2 = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena2.deinit();
+    try setCardBlock(arena2.allocator(), &lines);
+    try std.testing.expectEqual(@as(usize, 2), card_widths.len);
+    resetCardBlock();
+}
+
 /// BZ sees field blanks as zeros, so on a card image the blanks past the
 /// record's text count (`1 2` with `x $ y bz4.` → y=2000, real SAS 9.4).
 fn cardPad(a: std.mem.Allocator, seg: []const u8, lim: usize, s: usize, w: usize) ![]const u8 {
