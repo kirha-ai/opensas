@@ -1939,8 +1939,19 @@ pub var g_test_last_note: []const u8 = "";
 /// p.518 reporter doesn't print a SECOND note for the same field (SAS prints
 /// one). io.zig's readNum clears it per field read; single-threaded.
 pub var read_noted: bool = false;
+/// BUG-inputqqleak (GH#137): set by a caller whose read carries a `?` or `??`
+/// modifier, for the duration of that one read. The NOTE below is printed from
+/// here, under the caller, so without this gate it leaked through both
+/// modifiers: `input(s, ?? best32.)` on 'House of Commons' (an embedded blank)
+/// printed it, while 'abc' (no blank, the caller's own note) was silent. Real
+/// SAS 9.4M9 prints no invalid-data NOTE under `?` or `??`, for the INPUT
+/// function and for the INPUT statement (`input x ?? 5.;` on `1 2 3`).
+/// `read_noted` is still set, so the caller does not print a note of its own
+/// either; _ERROR_ stays the caller's business (`?` sets it, `??` does not).
+pub var quiet_invalid: bool = false;
 fn invalidNumeric(field: []const u8) Value {
     read_noted = true;
+    if (quiet_invalid) return Value.missing;
     // NOTE-invalidnumdataloc (GH#78): no "at line N column M" tail — the
     // informat layer sees only the field text; the record line/column lives up
     // in io.zig's noteInvalidNum (which already prints the REAL position for

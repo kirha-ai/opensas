@@ -1075,7 +1075,10 @@ pub fn dispatch(ev: *eval.Evaluator, name: []const u8, args: []const Value) eval
         // `input("123", 8.)` used to log a num→char NOTE for the `8.` (QA tick356 F4).
         const spec = try specText(ev, args[1]); // the informat (a char spec)
         format.read_noted = false; // fresh per read, the way io.zig's readNum clears it
+        // BUG-inputqqleak (GH#137): `?`/`??` also silence readNumeric's own NOTE.
+        format.quiet_invalid = in.lvl >= 1;
         const v = readInformat(spec, s);
+        format.quiet_invalid = false;
         // GH#5 + GH#4a ISS-inputfninvalid — ONE invalid-data rule for the whole
         // family, covering BOTH classes: the informat did not LOAD (readInformat
         // has just printed the loud "was not found or could not be loaded"
@@ -1095,9 +1098,9 @@ pub fn dispatch(ev: *eval.Evaluator, name: []const u8, args: []const Value) eval
         // invalid value, io.zig's dedupe); else it is this block's
         // "Invalid argument to function INPUT." ponytail: ast.Call carries no
         // source span, so the NOTE omits SAS's "at line N column M" tail rather
-        // than freeze a 0/0 (GH#78 precedent); readNumeric's own NOTE prints
-        // from format.zig regardless of the modifiers — io.zig's noteInvalidNum
-        // gates only ITS note too, so both paths leak it alike under `?`/`??`.
+        // than freeze a 0/0 (GH#78 precedent). readNumeric's own NOTE prints
+        // from format.zig; `?`/`??` silence it through format.quiet_invalid
+        // (BUG-inputqqleak, GH#137 — it used to leak through both modifiers).
         // The invalid-data judgment applies to the field the informat actually
         // READ: the fn entry (format.readNumeric) slices to the spec width w
         // first, so `input(123, 8.)` renders the number 12-wide right-justified
@@ -6198,6 +6201,29 @@ test "GH#4a ISS-inputfninvalid: ? keeps _ERROR_=1 without the NOTE, ?? silences 
     _ = try dispatch(&e, "__inputqq", &.{ strV("abc"), strV("4.") });
     try t.expectEqual(@as(f64, 0), h.pdv.get("_error_").?.num);
     try t.expectEqual(@as(usize, 1), h.diags.count());
+
+    // BUG-inputqqleak (GH#137): the embedded-blank class is silenced too. Its
+    // NOTE comes from format.readNumeric, not from this function, and used to
+    // print under both modifiers. Real SAS 9.4M9, `s='1 2 3'`:
+    // `input(s, ? 5.)` gives no NOTE and _ERROR_=1, `input(s, ?? 5.)` gives no
+    // NOTE and _ERROR_=0; with `a='House of Commons'`, `input(a, ?? best32.)`
+    // prints nothing (the generator behind GH#137 got 15 such NOTEs).
+    format.g_test_last_note = "";
+    try h.pdv.set("_error_", .{ .num = 0 });
+    const q1 = try dispatch(&e, "__inputq", &.{ strV("1 2 3"), strV("5.") });
+    try t.expect(q1.isMissing());
+    try t.expectEqual(@as(f64, 1), h.pdv.get("_error_").?.num);
+    try t.expectEqualStrings("", format.g_test_last_note);
+    try h.pdv.set("_error_", .{ .num = 0 });
+    const q2 = try dispatch(&e, "__inputqq", &.{ strV("House of Commons"), strV("best32.") });
+    try t.expect(q2.isMissing());
+    try t.expectEqual(@as(f64, 0), h.pdv.get("_error_").?.num);
+    try t.expectEqualStrings("", format.g_test_last_note);
+    try t.expectEqual(@as(usize, 1), h.diags.count()); // still only the first 'abc' note
+    try t.expect(!format.quiet_invalid); // the gate does not outlive the read
+    // Without a modifier the NOTE still prints.
+    _ = try dispatch(&e, "input", &.{ strV("1 2 3"), strV("5.") });
+    try t.expectEqualStrings("Invalid numeric data, '1 2 3'.", format.g_test_last_note);
 
     // A width-slice BLANK read is not invalid data: `input(123, 8.)` renders
     // the number 12-wide right-justified and the 8-wide informat reads its

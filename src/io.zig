@@ -1023,7 +1023,7 @@ pub fn readList(pdv: *Pdv, items: []const ast.InputItem, lines: []const []const 
                     // see the untrimmed field (`12  ` bz4. → 1200, all-blank → 0).
                     // readNumeric trims plain w.d itself, so only BZ needs the raw seg.
                     const numf = if (eqi(informatName(item.informat orelse ""), "bz")) try cardPad(pdv.arena, seg, effLen(li, line), s, w) else std.mem.trim(u8, seg, " ");
-                    const cval = if (partial) Value.missing else readNum(item.informat, numf);
+                    const cval = if (partial) Value.missing else readNumQ(item.informat, numf, item.suppress);
                     if (!partial and cval.isMissing()) try noteInvalidNum(pdv, numf, item.suppress, li + 1, s + 1);
                     try pdv.set(item.name, cval);
                 }
@@ -1150,7 +1150,7 @@ pub fn readList(pdv: *Pdv, items: []const ast.InputItem, lines: []const []const 
                 // BZ gets the raw field (blanks→zeros, see branch comment);
                 // everything else trims leading/trailing blanks.
                 const numf = if (eqi(numnm, "bz")) try cardPad(pdv.arena, seg, effLen(li, line), s, w) else std.mem.trim(u8, seg, " ");
-                const nval = if (partial) Value.missing else readNum(item.informat, numf);
+                const nval = if (partial) Value.missing else readNumQ(item.informat, numf, item.suppress);
                 // NOTE-inputinvalidnote: the informat-nonconformance case too
                 // (`notadate!!` under mmddyy10.) — p.518's second definition.
                 if (!partial and nval.isMissing()) try noteInvalidNum(pdv, numf, item.suppress, li + 1, s + 1);
@@ -1193,7 +1193,7 @@ pub fn readList(pdv: *Pdv, items: []const ast.InputItem, lines: []const []const 
             try pdv.setAt(slot, .{ .str = val });
         } else {
             _ = try pdv.define(item.name, .num);
-            const v: Value = if (tok) |t| readNum(item.informat, t) else Value.missing;
+            const v: Value = if (tok) |t| readNumQ(item.informat, t, item.suppress) else Value.missing;
             // NOTE-inputinvalidnote (p.518): invalid numeric token → NOTE + _ERROR_
             if (tok) |t| if (v.isMissing())
                 try noteInvalidNum(pdv, t, item.suppress, li + 1, fields.index - t.len + 1);
@@ -1436,7 +1436,7 @@ fn readDelim(pdv: *Pdv, items: []const ast.InputItem, lines: []const []const u8,
                 } else {
                     _ = try pdv.define(item.name, .num);
                     const numf = if (eqi(informatName(inf), "bz")) seg else std.mem.trim(u8, seg, " ");
-                    const nv = readNum(item.informat, numf);
+                    const nv = readNumQ(item.informat, numf, item.suppress);
                     if (nv.isMissing()) try noteInvalidNum(pdv, numf, item.suppress, li + 1, s + 1);
                     try pdv.set(item.name, nv);
                 }
@@ -1464,7 +1464,7 @@ fn readDelim(pdv: *Pdv, items: []const ast.InputItem, lines: []const []const u8,
             try pdv.setAt(slot, .{ .str = val });
         } else {
             _ = try pdv.define(item.name, .num);
-            const dv = if (field.len > 0) readNum(item.informat, field) else Value.missing;
+            const dv = if (field.len > 0) readNumQ(item.informat, field, item.suppress) else Value.missing;
             if (field.len > 0 and dv.isMissing()) try noteInvalidNum(pdv, field, item.suppress, li + 1, fstart + 1);
             try pdv.set(item.name, dv);
         }
@@ -1547,6 +1547,17 @@ fn nextDelimField(a: std.mem.Allocator, line: []const u8, pos: *usize, d: []cons
 /// Convert one numeric field, honouring a `:informat.` if present. DATE reads
 /// `ddMMMyyyy`; everything else parses plainly. A `.` or unparseable text
 /// lands as missing.
+/// readNum for one INPUT item: its `?`/`??` modifier (item.suppress) also
+/// silences the invalid-data NOTE format.readNumeric prints by itself for an
+/// embedded blank (BUG-inputqqleak, GH#137). Real SAS 9.4M9, record `1 2 3`:
+/// `input x 5.;` notes, `input x ? 5.;` and `input x ?? 5.;` do not.
+/// noteInvalidNum below gates the other NOTE and _ERROR_ on the same level.
+fn readNumQ(informat: ?[]const u8, field: []const u8, suppress: u2) Value {
+    format.quiet_invalid = suppress >= 1;
+    defer format.quiet_invalid = false;
+    return readNum(informat, field);
+}
+
 fn readNum(informat: ?[]const u8, field: []const u8) Value {
     format.read_noted = false; // per-field: NOTE-inputinvalidnote dedupe (format.zig)
     const name = informatName(informat orelse "");
