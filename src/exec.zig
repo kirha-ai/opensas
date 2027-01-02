@@ -13380,6 +13380,26 @@ test "retain accumulates across iterations, survives reset" {
     try t.expectEqual(@as(f64, 6), out.row(2)[ti].num);
 }
 
+test "BUG-cardwidthsdangling: a DATA step leaves no DATALINES width cache behind" {
+    // The cache (io.card_widths) lives in the step's arena. Left set after the
+    // step, it is read by the next step whose lines land at the same address:
+    // freed memory. PR CI on Linux segfaulted in three tests of this file that
+    // way (io.effLen) while the macOS gate stayed green, so this test does not
+    // rely on a crash: it checks that nothing is left to dangle, on any OS.
+    var f = fixture();
+    defer f.deinit();
+    f.prime();
+    var x = f.exec();
+    const items = [_]ast.InputItem{.{ .name = "x", .type = .num }};
+    const lines = [_][]const u8{ "1", "2", "3" };
+    const prog = [_]ast.Stmt{ .{ .input = &items }, .{ .datalines = &lines } };
+    var out = Dataset.init(f.a(), "work.out");
+    try x.run(&prog, &out);
+    try t.expectEqual(@as(usize, 3), out.rowCount());
+    try t.expectEqual(@as(usize, 0), io.card_widths.len);
+    try t.expect(!io.card_image);
+}
+
 test "iterative DO with explicit output writes a row per pass" {
     var f = fixture();
     defer f.deinit();
