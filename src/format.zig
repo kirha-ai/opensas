@@ -23,6 +23,7 @@
 //! fill — add both when a corpus fixture pins the exact SAS output.
 
 const std = @import("std");
+const unicode_case = @import("unicode_case.zig");
 const calendar = @import("calendar.zig");
 const assert = std.debug.assert;
 const Value = @import("value.zig").Value;
@@ -1154,8 +1155,12 @@ fn parseBaseInt(field: []const u8, base: u8) Value {
 /// read of `$bogus.` is a false green. `nm` is the informat name only
 /// (see the callers' `informatName`).
 pub fn charInformat(arena: std.mem.Allocator, nm: []const u8, field: []const u8) Error![]const u8 {
-    if (eqi(nm, "upcase")) return std.ascii.allocUpperString(arena, field);
-    if (eqi(nm, "lowcase")) return std.ascii.allocLowerString(arena, field);
+    // UTF-8 aware (D-038). ponytail: SAS converts into the informat WIDTH
+    // (`input('C990'x, $upcase3.)` is `E2B1AF`, at `$upcase2.` it stays
+    // `C990`); the width is not passed here, so a mapping that grows by a byte
+    // is always given the room.
+    if (eqi(nm, "upcase")) return unicode_case.mapAlloc(arena, field, .upper);
+    if (eqi(nm, "lowcase")) return unicode_case.mapAlloc(arena, field, .lower);
     if (eqi(nm, "quote")) {
         if (field.len >= 2 and (field[0] == '"' or field[0] == '\'') and field[field.len - 1] == field[0])
             return field[1 .. field.len - 1];
@@ -1934,8 +1939,19 @@ pub var g_test_last_note: []const u8 = "";
 /// p.518 reporter doesn't print a SECOND note for the same field (SAS prints
 /// one). io.zig's readNum clears it per field read; single-threaded.
 pub var read_noted: bool = false;
+/// BUG-inputqqleak (GH#137): set by a caller whose read carries a `?` or `??`
+/// modifier, for the duration of that one read. The NOTE below is printed from
+/// here, under the caller, so without this gate it leaked through both
+/// modifiers: `input(s, ?? best32.)` on 'House of Commons' (an embedded blank)
+/// printed it, while 'abc' (no blank, the caller's own note) was silent. Real
+/// SAS 9.4M9 prints no invalid-data NOTE under `?` or `??`, for the INPUT
+/// function and for the INPUT statement (`input x ?? 5.;` on `1 2 3`).
+/// `read_noted` is still set, so the caller does not print a note of its own
+/// either; _ERROR_ stays the caller's business (`?` sets it, `??` does not).
+pub var quiet_invalid: bool = false;
 fn invalidNumeric(field: []const u8) Value {
     read_noted = true;
+    if (quiet_invalid) return Value.missing;
     // NOTE-invalidnumdataloc (GH#78): no "at line N column M" tail — the
     // informat layer sees only the field text; the record line/column lives up
     // in io.zig's noteInvalidNum (which already prints the REAL position for
@@ -2173,10 +2189,14 @@ fn applyNest(arena: std.mem.Allocator, v: Value, spec_text: []const u8, depth: u
             try q.append(arena, '"');
             return renderChar(arena, q.items, spec.w);
         }
+        // UTF-8 aware (D-038). The conversion fills the format width, whole
+        // characters only: SAS 9.4 M9 `put('C3A9C3A9'x, $upcase3.)` is `C38920`
+        // where `$3.` cuts mid-character (`C3A9C3`). Without a width the
+        // result is as long as it needs to be.
         const cased = if (eqi(spec.name, "upcase"))
-            try std.ascii.allocUpperString(arena, raw)
+            (if (spec.w == 0) try unicode_case.mapAlloc(arena, raw, .upper) else try unicode_case.mapInto(arena, raw, spec.w, .upper))
         else if (eqi(spec.name, "lowcase"))
-            try std.ascii.allocLowerString(arena, raw)
+            (if (spec.w == 0) try unicode_case.mapAlloc(arena, raw, .lower) else try unicode_case.mapInto(arena, raw, spec.w, .lower))
         else
             raw;
         // BUG-charfmtsink: an unknown `$NAME` (not a built-in `$.`/`$CHAR`/

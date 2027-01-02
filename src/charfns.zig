@@ -3,6 +3,7 @@
 //! functions.zig dispatch (QL-A). Shared helpers stay in functions.zig;
 //! `null` means "name not mine".
 const std = @import("std");
+const unicode_case = @import("unicode_case.zig");
 const eval = @import("eval.zig");
 const Value = @import("value.zig").Value;
 
@@ -455,8 +456,8 @@ pub fn dispatch(ev: *eval.Evaluator, name: []const u8, args: []const Value) eval
     }
 
     // ── string
-    if (eqi(name, "upcase")) return try mapCase(ev, name, args, std.ascii.toUpper);
-    if (eqi(name, "lowcase")) return try mapCase(ev, name, args, std.ascii.toLower);
+    if (eqi(name, "upcase") or eqi(name, "kupcase")) return try mapCase(ev, name, args, .upper);
+    if (eqi(name, "lowcase") or eqi(name, "klowcase")) return try mapCase(ev, name, args, .lower);
     if (eqi(name, "trim")) {
         if (args.len != 1) return badArity(ev, name, "1", args.len);
         const s = try toStr(ev, args[0]);
@@ -671,18 +672,8 @@ pub fn dispatch(ev: *eval.Evaluator, name: []const u8, args: []const Value) eval
         if (args.len < 1) return badArity(ev, name, "1 or 2", args.len);
         const s = try toStr(ev, args[0]);
         const delims = if (args.len >= 2) try toStr(ev, args[1]) else " \t/-(.";
-        const out = try ev.arena.alloc(u8, s.len);
-        var word_start = true;
-        for (s, 0..) |c, i| {
-            if (std.mem.indexOfScalar(u8, delims, c) != null) {
-                out[i] = c;
-                word_start = true;
-            } else {
-                out[i] = if (word_start) std.ascii.toUpper(c) else std.ascii.toLower(c);
-                word_start = false;
-            }
-        }
-        return .{ .str = out };
+        // UTF-8 aware (D-038); the SAS rules are on unicode_case.propcase.
+        return .{ .str = try unicode_case.propcase(ev.arena, s, delims) };
     }
     if (eqi(name, "kstrip")) {
         if (args.len != 1) return badArity(ev, name, "1", args.len);

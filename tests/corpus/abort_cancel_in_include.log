@@ -1,0 +1,4 @@
+in inc
+ERROR(expanded L5): Execution terminated by an ABORT CANCEL statement at line 5 column 28.
+_ERROR_=1 _N_=1
+NOTE: The SAS System stopped processing due to receiving a CANCEL request.

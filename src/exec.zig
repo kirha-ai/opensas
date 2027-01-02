@@ -32,6 +32,8 @@ const missingOf = pdv_mod.missingOf;
 const Dataset = @import("dataset.zig").Dataset;
 const eval = @import("eval.zig");
 const io = @import("io.zig");
+const transcode = @import("transcode.zig");
+const zip = @import("zip.zig"); // INFILE on a FILENAME ZIP member
 const format = @import("format.zig");
 const lex = @import("lexer.zig");
 const dsfns = @import("dsfns.zig"); // SCL dataset access, for CALL LABEL
@@ -131,6 +133,22 @@ const max_put_ptr: usize = 32767;
 /// and exits the process with this code (ABEND without n → 1). Reset per run
 /// in main.interpret (wasm runs many programs per load).
 pub var g_abort_rc: ?u8 = null;
+
+/// Set when an `abort cancel [file]` fires (FEAT-abortcancel, GH#145): main
+/// takes it after the step and ends the program, or for CANCEL FILE inside a
+/// %INCLUDE file only the rest of that file. Reset per run in main.interpret.
+pub var g_abort_cancel: ?AbortCancelKind = null;
+pub const AbortCancelKind = enum {
+    program,
+    file,
+    /// &SYSERR / &SYSCC after the step, as real SAS 9.4 M9 sets them.
+    pub fn code(self: AbortCancelKind) u32 {
+        return switch (self) {
+            .program => 5,
+            .file => 6,
+        };
+    }
+};
 
 /// A named table store, so `set foo;` can find the dataset a prior step made.
 /// The CLI (C3) owns one across a program and registers each step's output.
@@ -856,6 +874,9 @@ const LineInputState = struct {
     lines: [][]const u8 = &.{},
     cur: usize = 0,
     pos: usize = 0,
+    /// The SAS input pointer's 1-based column in the held record — what INFILE
+    /// COLUMN= reports. Not `pos + 1`: `@n` may point past the record end.
+    col: usize = 1,
     hold_iter: bool = false,
     hold_across: bool = false,
     eof: bool = false,
@@ -1146,6 +1167,11 @@ pub const Executor = struct {
 
     /// Execute one DATA step, filling `out` with its observations.
     pub fn run(self: *Executor, program: ast.Program, out: *Dataset) Error!void {
+        // BUG-cardwidthsdangling: the DATALINES width cache (io.card_widths)
+        // lives in THIS step's arena and is keyed by the address of its lines.
+        // Drop it on the way in and on the way out so it never outlives them.
+        io.resetCardBlock();
+        defer io.resetCardBlock();
         self.cur_out = out;
         self.lib.var_labels.clearRetainingCapacity(); // labels are per-step (like self.formats)
         // BUG-declaredobjnamevalue: register this step's component-object names
@@ -1313,6 +1339,7 @@ pub const Executor = struct {
         for (self.infile_specs.items) |sp| {
             if (sp.spec.end_var) |ev| _ = try self.pdv.define(ev, .num);
             if (sp.spec.length_var) |lv| _ = try self.pdv.define(lv, .num);
+            if (sp.spec.column_var) |cv| _ = try self.pdv.define(cv, .num);
         }
 
         // SAS builds the WHOLE PDV at compile time: every variable a statement
@@ -1448,6 +1475,18 @@ pub const Executor = struct {
             // FIRSTOBS=/OBS=/LINESIZE=; a second inline spec with different
             // window options is not modelled — split the windows if a program
             // ever does that.
+            // FEAT-infilecolumn: in SAS a COLUMN= variable belongs to the FILE —
+            // a later `infile u;` naming the same file keeps reading at the same
+            // pointer and keeps setting it (SAS 9.4 M9). opensas reads each
+            // INFILE statement with its own options (and its own cursor, for an
+            // external path), so the column would go stale silently: a named gap.
+            for (self.infile_specs.items, 0..) |a, i| if (a.spec.column_var != null) {
+                for (self.infile_specs.items, 0..) |b, j| {
+                    if (i == j) continue;
+                    const same = if (a.spec.inline_data) b.spec.inline_data else !b.spec.inline_data and std.mem.eql(u8, a.spec.path, b.spec.path);
+                    if (same) return failGap(self.diags, "INFILE COLUMN= on a file that another INFILE statement in the step also names is not supported", .{});
+                }
+            };
             var dl_dev: ?usize = null; // sources index of the shared datalines device
             for (self.infile_specs.items, 0..) |*sp, i| {
                 if (sp.stmt) |st| try self.src_of_stmt.put(self.arena, st, i);
@@ -1507,6 +1546,13 @@ pub const Executor = struct {
         // record's length carried into the next iteration (SAS 9.4).
         for (self.infile_specs.items) |sp| {
             if (sp.spec.length_var) |lv| try self.keepReadFlag(lv);
+            // INFILE COLUMN= : 1 until the first INPUT, then carried like
+            // LENGTH= (SAS 9.4 M9: a PUT ahead of the INPUT prints c=1 in
+            // iteration 1 and the previous iteration's column afterwards).
+            if (sp.spec.column_var) |cv| {
+                try self.pdv.set(cv, .{ .num = 1 });
+                try self.retained.append(self.arena, cv);
+            }
             if (sp.spec.end_var) |ev| try self.keepReadFlag(ev);
         }
         switch (driver) {
@@ -1774,7 +1820,24 @@ pub const Executor = struct {
         // print/log keyword destination (GAP-fileprint) writes NO file — its
         // PUT output is in `print_out` or `log`.
         if (self.ext_file) |f| if (self.io) |io_| {
-            Io.Dir.cwd().writeFile(io_, .{ .sub_path = f.path, .data = self.file_out.items }) catch |e|
+            // FILE ENCODING= (FEAT-encodingopt, GH#142): the lines PUT laid out
+            // in UTF-8 (columns, LRECL= wrapping: real SAS 9.4 M9 writes
+            // `put 'C3A9C3A9C3A9'x 'ab' @7 'Q' +1 'R';` under encoding="wlatin1"
+            // as E9 E9 E9 51 62 52) are converted as they are written. A
+            // character with no byte in the target becomes 1A and SAS warns
+            // once per step; opensas exits 1 on it, the file lost data.
+            // encoding="utf-8" writes the bytes as they are, with NO byte
+            // order mark.
+            var data: []const u8 = self.file_out.items;
+            if (f.encoding) |enc| switch (enc.enc) {
+                .utf8 => {},
+                .cp1252 => {
+                    var lossy = false;
+                    data = try transcode.utf8ToCp1252(self.arena, data, &lossy);
+                    if (lossy) try self.diags.warnStatus(0, "A character that could not be transcoded was encountered.", .{});
+                },
+            };
+            Io.Dir.cwd().writeFile(io_, .{ .sub_path = f.path, .data = data }) catch |e|
                 return self.diags.fail(error.ExecError, 0, "Cannot write to the external file {s}: {t}.", .{ f.path, e });
         };
     }
@@ -1998,6 +2061,7 @@ pub const Executor = struct {
                     try self.infile_specs.append(self.arena, .{ .stmt = s, .spec = inf });
                     if (inf.end_var) |ev| try self.drops.append(self.arena, ev); // END= var is temporary, like SET end= (FEAT-infileend)
                     if (inf.length_var) |lv| try self.drops.append(self.arena, lv); // LENGTH= var is temporary too
+                    if (inf.column_var) |cv| try self.drops.append(self.arena, cv); // COLUMN= var likewise
                 },
                 .file => |f| if (!f.print_log) {
                     self.ext_file = f;
@@ -2505,6 +2569,7 @@ pub const Executor = struct {
         for (self.infile_specs.items) |sp| {
             if (sp.spec.end_var) |e| if (eqi(e, name)) return true;
             if (sp.spec.length_var) |e| if (eqi(e, name)) return true;
+            if (sp.spec.column_var) |e| if (eqi(e, name)) return true;
         }
         for (self.extra_sets.items) |es| if (es.end_var) |e| if (eqi(e, name)) return true;
         return false;
@@ -2782,7 +2847,7 @@ pub const Executor = struct {
     /// length; a char variable its length; SUBSTR/SUBSTRN/UPCASE/LOWCASE/STRIP/
     /// TRIM/LEFT/COMPRESS/TRANSLATE/PROPCASE/REVERSE/COMPBL/SCAN take the first
     /// argument's length; `a||b` the sum; CAT/CATS/CATT/CATX/TRANWRD/REPEAT/
-    /// IFC/COALESCEC/QUOTE/VVALUE are 200; BYTE/CHAR/FIRST are 1; PUT with an
+    /// IFC/COALESCEC/QUOTE/VVALUE/DCREATE are 200; BYTE/CHAR/FIRST are 1; PUT with an
     /// explicit width is that width (`put(n,8.2)` 8, `put(id,z3.)` 3,
     /// `put(s,$5.)` 5, `put(n,date9.)` 9), without one the format's default
     /// width (format.putDefaultWidth); an array element its longest member
@@ -2802,9 +2867,9 @@ pub const Executor = struct {
                 return if (l + r <= pdv_mod.max_char_len) l + r else null;
             },
             .call => |c| {
-                inline for (.{ "substr", "substrn", "ksubstr", "ksubstrb", "upcase", "lowcase", "strip", "trim", "left", "compress", "translate", "propcase", "reverse", "compbl", "scan", "scanq" }) |f|
+                inline for (.{ "substr", "substrn", "ksubstr", "ksubstrb", "upcase", "lowcase", "kupcase", "klowcase", "strip", "trim", "left", "compress", "translate", "propcase", "reverse", "compbl", "scan", "scanq" }) |f|
                     if (eqi(c.name, f)) return if (c.args.len > 0) self.exprDescLen(&c.args[0]) else null;
-                inline for (.{ "cat", "cats", "catt", "catx", "tranwrd", "repeat", "ifc", "coalescec", "quote", "vvalue", "vvaluex" }) |f|
+                inline for (.{ "cat", "cats", "catt", "catx", "tranwrd", "repeat", "ifc", "coalescec", "quote", "vvalue", "vvaluex", "dcreate", "dread" }) |f|
                     if (eqi(c.name, f)) return 200;
                 inline for (.{ "byte", "char", "first" }) |f|
                     if (eqi(c.name, f)) return 1;
@@ -3631,11 +3696,14 @@ pub const Executor = struct {
         defer {
             io.card_image = false;
             io.pad_len = 0;
+            io.col_watch = false;
         }
         // Resume mid-record only when the line is currently held; a fresh read starts
         // at column 0 (readList tokenizes lines[cur] from the start with pos = 0).
         const continuing = self.li.hold_iter or self.li.hold_across;
         var pos: usize = if (continuing) self.li.pos else 0;
+        io.ptr_col = if (continuing) self.li.col else 1;
+        io.col_watch = if (self.infile) |inf| inf.column_var != null else false;
         // Record-boundary control (BUG-infilemissover). SAS 9.4: MISSOVER/TRUNCOVER/
         // STOPOVER "control what happens when an INPUT statement reaches the end of
         // the current record." Default FLOWOVER pulls values from the next record —
@@ -3728,6 +3796,7 @@ pub const Executor = struct {
                 if (i == patched.len or adv != null) {
                     if (seg.items.len > 0) {
                         var spos: usize = if (fresh) 0 else pos; // first segment resumes a held cursor
+                        if (fresh) io.ptr_col = 1;
                         if (mode == .stopover and rec < full.len and recordShort(full[rec], spos, seg.items, dlm)) {
                             self.diags.report(.err, 0, "INPUT statement reached past the end of a record (STOPOVER)", .{}) catch {};
                             return error.ExecError;
@@ -3754,6 +3823,7 @@ pub const Executor = struct {
                         }
                         try io.checkOldLine(self.pdv, patched, rec, r); // STAT-INPUT-001
                         rec = r;
+                        io.ptr_col = 1;
                         hi = @max(hi, rec);
                     }
                 }
@@ -3769,6 +3839,12 @@ pub const Executor = struct {
         // LRECL truncation, trailing blanks included).
         if (self.infile) |inf| if (inf.length_var) |lv| if (last < full.len)
             try self.pdv.set(lv, .{ .num = @floatFromInt(io.effLen(last, full[last])) });
+        // INFILE COLUMN= (FEAT-infilecolumn): where this INPUT left the pointer.
+        // A released record keeps its last column until the next INPUT loads
+        // a record (SAS 9.4 M9: `input a $2. @; input;` leaves c=3).
+        self.li.col = io.ptr_col;
+        if (self.infile) |inf| if (inf.column_var) |cv|
+            try self.pdv.set(cv, .{ .num = @floatFromInt(io.ptr_col) });
         // END= from the post-advance position (`last` is the shared high-water
         // value) — not the iteration-top guess, which went stale the moment
         // this INPUT consumed more than one record (BUG-infileendmultirec).
@@ -4300,6 +4376,43 @@ pub const Executor = struct {
     /// OBS=/LINESIZE= apply after (FEAT-infileobslinesize). An OPEN error is a
     /// HARD SAS error ("Physical file does not exist"), reported loud, never a
     /// silent 0-obs step (ISS-infilemissing). No Io (unit tests) → no records.
+    /// The bytes of `member` in the ZIP archive at `path`, for INFILE on a
+    /// ZIP fileref. Every failure stops the step with an ERROR; the wording is
+    /// real SAS 9.4M9's where SAS has one (its messages carry the absolute
+    /// path, these the path as the FILENAME statement gave it):
+    ///   - the archive cannot be opened: "Open failure for <path> during
+    ///     attempt to create a local file handle.";
+    ///   - the file is not a ZIP: `The file "<path>" exists and is not a zip
+    ///     file.  The output file must be a zip file.`;
+    ///   - no member named (`infile z;` without MEMBER=): "Insufficient
+    ///     authorization to access <path>.";
+    ///   - no such member — names match exactly, so `A.CSV`, `./a.csv` and
+    ///     `meta` (for `meta/`) are all missing: "Entry <m> in zip file
+    ///     <path> does not exist." and "Physical file does not exist, <m>.".
+    /// Zip64, an encrypted member, a compression method other than stored
+    /// and deflate, and a damaged archive are named gaps (rc 2): SAS reads or
+    /// rejects them in its own way, opensas never guesses at the bytes.
+    fn readZipMember(self: *Executor, path: []const u8, member: []const u8) Error![]const u8 {
+        const bytes = io.readFileRaw(self.arena, path) orelse
+            return self.diags.fail(error.ExecError, 0, "Open failure for {s} during attempt to create a local file handle.", .{path});
+        const list = zip.entries(self.arena, bytes) catch |e| switch (e) {
+            error.NotZip => return self.diags.fail(error.ExecError, 0, "The file \"{s}\" exists and is not a zip file.  The output file must be a zip file.", .{path}),
+            else => return self.zipGap(path, e),
+        };
+        if (member.len == 0)
+            return self.diags.fail(error.ExecError, 0, "Insufficient authorization to access {s}.", .{path});
+        const entry = zip.find(list, member) orelse {
+            self.diags.report(.err, 0, "Entry {s} in zip file {s} does not exist.", .{ member, path }) catch {};
+            return self.diags.fail(error.ExecError, 0, "Physical file does not exist, {s}.", .{member});
+        };
+        return zip.extract(self.arena, bytes, entry) catch |e| self.zipGap(path, e);
+    }
+
+    fn zipGap(self: *Executor, path: []const u8, err: zip.Error) Error {
+        const what = zip.describe(err) orelse return error.OutOfMemory;
+        return failGap(self.diags, "ZIP archive {s}: {s}", .{ path, what });
+    }
+
     fn readInfileLines(self: *Executor, inf: ast.Infile) Error![][]const u8 {
         var lines: [][]const u8 = &.{};
         var trunc: []bool = &.{}; // per record of `lines`: cut to LRECL=
@@ -4309,6 +4422,44 @@ pub const Executor = struct {
             // INFILE DATALINES/CARDS: the block is already in dl_lines (set
             // from the `.datalines` stmt); don't read a file.
             lines = self.dl_lines orelse &.{};
+        } else if (inf.zip_member) |member| {
+            // FILENAME … ZIP (FEAT-filenamezip, GH#139): the records of one
+            // member of the archive at inf.path. Real SAS 9.4M9, each from a
+            // member with those bytes:
+            //   - a record ends at LF and a CR before it is dropped (a CRLF
+            //     member reads `p,q`, length 3); a last record without a line
+            //     end is read; an empty member, or a directory entry
+            //     (`meta/`), has no records;
+            //   - a leading UTF-8 byte order mark is DATA here — `infile
+            //     z(bom.csv) dsd; input a :$20.;` gives a=EFBBBF6B… — unlike
+            //     a DISK file, where SAS drops it (BUG-bomkept). So no
+            //     stripUtf8Bom;
+            //   - LRECL truncates as for a file (a 40000-byte record reads
+            //     32767 by default, 40000 under lrecl=50000).
+            const lrecl = inf.lrecl orelse io.global_lrecl;
+            if (self.refs_infile and lrecl > io.default_lrecl)
+                return self.diags.fail(error.ExecError, 0, "The LRECL / LINESIZE for infile \"{s}\" exceeds the maximum allowable length for an _INFILE_ or _INFILE_= variable (32,767). The DATA STEP will not be executed.", .{inf.path});
+            //   - a converting ENCODING= on the INFILE statement
+            //     (FEAT-encodingopt) was not run against a ZIP member on SAS
+            //     (its byte order mark rule differs from a DISK file's): a
+            //     named gap, never an unconverted read. utf-8 changes nothing.
+            if (inf.encoding) |enc| if (enc.enc != .utf8)
+                return failGap(self.diags, "INFILE ENCODING=\"{s}\" on a ZIP member is not supported", .{enc.name});
+            const text = try self.readZipMember(inf.path, member);
+            var list: std.ArrayList([]const u8) = .empty;
+            var tlist: std.ArrayList(bool) = .empty;
+            var rest = text;
+            while (rest.len > 0) {
+                const nl = std.mem.indexOfScalar(u8, rest, '\n');
+                var rec = std.mem.trimEnd(u8, if (nl) |k| rest[0..k] else rest, "\r");
+                rest = if (nl) |k| rest[k + 1 ..] else "";
+                const cut = rec.len > lrecl;
+                if (cut) rec = rec[0..lrecl];
+                try list.append(self.arena, rec);
+                try tlist.append(self.arena, cut);
+            }
+            lines = list.items;
+            trunc = tlist.items;
         } else if (self.io) |io_| {
             // ponytail: lines still collect in the arena (the .lines driver and
             // io.readList's record-windowing want a slice; true pull-streaming
@@ -4329,6 +4480,13 @@ pub const Executor = struct {
                 var fr = file.reader(io_, &rbuf);
                 var list: std.ArrayList([]const u8) = .empty;
                 var tlist: std.ArrayList(bool) = .empty;
+                // BUG-bomkept (GH#146): a UTF-8 byte order mark at the start of
+                // the FILE is dropped from its first record, before LRECL=
+                // counts (real SAS 9.4M9: EF BB BF 'abcdef' under lrecl=4 reads
+                // `abcd`, length 4). A file holding only the mark is ONE empty
+                // record there (1 record read, length 0), which is what
+                // stripping the record, not the stream, gives.
+                var at_start = true;
                 // Buffer slices are transient → dupe each record into the arena.
                 // null = EOF; "\n" never yields a phantom trailing "" and a blank
                 // final record survives (no pop needed, unlike splitScalar).
@@ -4339,7 +4497,8 @@ pub const Executor = struct {
                             // fits in the buffer, keep its first LRECL bytes and
                             // skip the rest; otherwise the record cannot be held
                             // whole → loud, never silently cut short.
-                            const head = fr.interface.buffered();
+                            const head = try self.decodeInfileRecord(inf, fr.interface.buffered(), at_start);
+                            at_start = false;
                             if (lrecl > head.len) {
                                 self.diags.report(.err, 0, "INFILE record exceeds the {d} KiB line buffer, {s}", .{ rbuf.len / 1024, inf.path }) catch {};
                                 return error.ExecError;
@@ -4360,7 +4519,8 @@ pub const Executor = struct {
                             return error.ExecError;
                         },
                     } orelse break;
-                    var rec = std.mem.trimEnd(u8, ln, "\r");
+                    var rec = try self.decodeInfileRecord(inf, std.mem.trimEnd(u8, ln, "\r"), at_start);
+                    at_start = false;
                     const cut = rec.len > lrecl;
                     if (cut) rec = rec[0..lrecl];
                     try list.append(self.arena, try self.arena.dupe(u8, rec));
@@ -4473,6 +4633,31 @@ pub const Executor = struct {
         };
         self.read_trunc = trunc;
         return lines;
+    }
+
+    /// One external record as INPUT sees it (FEAT-encodingopt, GH#142): without
+    /// the file's byte order mark (`first` = the file's first record) and
+    /// converted from the INFILE ENCODING= to UTF-8. Real SAS 9.4 M9, UTF-8
+    /// session:
+    ///   - E9 E9 'abcdef' under encoding="wlatin1": LENGTH= is 10, `@1 $char3.`
+    ///     reads C3A9C3 and LRECL=3 keeps C3A9C3, so every count is in bytes of
+    ///     the CONVERTED record. The caller cuts to LRECL= after this.
+    ///   - encoding="utf-8" changes nothing at all: bytes that are not UTF-8
+    ///     reach INPUT unchanged, exactly as with no ENCODING=.
+    ///   - a UTF-8 mark is dropped under encoding="utf-8" as without ENCODING=;
+    ///     under "wlatin1" or "latin1" the file is refused (the step stops).
+    ///     SAS names its fileref at the end of that message; opensas has
+    ///     replaced the fileref with the path by now and names the file.
+    fn decodeInfileRecord(self: *Executor, inf: ast.Infile, raw: []const u8, first: bool) Error![]const u8 {
+        const enc = inf.encoding orelse return if (first) io.stripUtf8Bom(raw) else raw;
+        switch (enc.enc) {
+            .utf8 => return if (first) io.stripUtf8Bom(raw) else raw,
+            .cp1252 => {
+                if (first and std.mem.startsWith(u8, raw, io.utf8_bom))
+                    return self.diags.fail(error.ExecError, 0, "The file \"{s}\" could not be opened. A byte-order mark indicates that the data is encoded in \"utf-8\". This conflicts with the \"{s}\" encoding that was specified for the file.", .{ inf.path, enc.name });
+                return transcode.cp1252ToUtf8(self.arena, raw);
+            },
+        }
     }
 
     /// SAS 9.4's "One or more lines were truncated." NOTE, once per INFILE
@@ -4913,10 +5098,21 @@ pub const Executor = struct {
             self.li.cur += 1;
             self.li.pos = 0;
         }
+        // Every OTHER file's trailing-@ hold ends with the iteration too (SAS
+        // 9.4 M9: `infile u; input a $ @; infile b; input x $ @;` reads a new
+        // record of BOTH files each iteration) — only the current source's
+        // was released, so the first file re-read its held record.
+        for (self.sources.items, 0..) |*src, i| {
+            if (self.cur_src == i or !src.li.hold_iter) continue;
+            src.li.hold_iter = false;
+            src.li.cur += 1;
+            src.li.pos = 0;
+        }
         if (self.li.hold_across) {
             while (self.li.cur < self.li.lines.len and onlyWsFrom(self.li.lines[self.li.cur], self.li.pos)) {
                 self.li.cur += 1;
                 self.li.pos = 0;
+                self.li.col = 1;
             }
         }
         switch (d.*) {
@@ -6293,7 +6489,14 @@ pub const Executor = struct {
                 // args like the CALL routine and returns a status — handle it before the
                 // plain value assignment (Phase-F-final).
                 if (!(a.value.* == .call and try self.runCombFunc(a.target, a.value.call))) {
-                    try self.pdv.set(a.target, try self.ev.eval(a.value));
+                    const rhs = try self.ev.eval(a.value);
+                    // FEAT-dcreate: a FAILED DCREATE assigned straight to a
+                    // variable leaves that variable as it was — real SAS 9.4M9:
+                    // `f="keep"; f=dcreate("x","/no/such"); put f=;` is f=keep,
+                    // with or without a LENGTH (inside an expression the call is
+                    // blank: `lengthn(dcreate(…))` is 0). A success is never blank.
+                    if (isDirectDcreate(a.value) and rhs == .str and rhs.str.len == 0 and self.pdv.get(a.target) != null) return .normal;
+                    try self.pdv.set(a.target, rhs);
                     // GH#27 (EPIC-charfixedwidth-slice1): a BARE char-literal RHS fixes
                     // an undeclared target's width — AFTER the store, so pdv.set's
                     // define has settled the type (a numeric target stays un-stamped).
@@ -6491,9 +6694,27 @@ pub const Executor = struct {
             .plain => return .stop,
             .abend => |n| n orelse 1, // ABEND is abnormal: never exit 0
             .n => |n| n,
+            .cancel => |c| return try self.runAbortCancel(c),
         };
         g_abort_rc = rc;
         self.diags.report(.err, 0, "Execution terminated by an ABORT statement, return code {d}", .{rc}) catch {};
+        return .stop;
+    }
+
+    /// ABORT CANCEL (FEAT-abortcancel, GH#145; Statements Ref printed pp.16-18).
+    /// Log as real SAS 9.4 M9 writes it: the ERROR line naming the statement's
+    /// line and column, then every variable (`name=abc i=3 _ERROR_=1 _N_=1`),
+    /// or with NOLIST the NOTE below instead. `n` goes to &SYSINFO. The step
+    /// ends like STOP; the ERROR keeps its output from replacing an existing
+    /// data set (main's not-replaced rule), and main ends the program on
+    /// `g_abort_cancel`.
+    fn runAbortCancel(self: *Executor, c: ast.AbortCancel) Error!Flow {
+        g_abort_cancel = if (c.file) .file else .program;
+        try self.diags.report(.err, c.line, "Execution terminated by an ABORT CANCEL {s}statement at line {d} column {d}.", .{ if (c.file) "FILE " else "", c.line, c.col });
+        if (c.nolist) {
+            try self.diags.note(0, "ABORT NOLIST suppressed output of variable listing.", .{});
+        } else try self.dumpErrorObs();
+        if (c.n) |n| try self.lib.setMacroVar("sysinfo", try std.fmt.allocPrint(self.arena, "{d}", .{n}));
         return .stop;
     }
 
@@ -10637,13 +10858,13 @@ fn nameIn(list: []const []const u8, name: []const u8) bool {
 /// missing entry would mistype, as numeric missing instead of blank.
 const char_fns = [_][]const u8{
     "put",       "putc",      "substr",  "trim",     "trimn",     "left",
-    "ksubstr",   "ksubstrb",
+    "ksubstr",   "ksubstrb",  "kupcase", "klowcase",
     "right",     "strip",     "upcase",  "lowcase",  "propcase",  "compress",
     "compbl",    "cat",       "cats",    "catt",     "catx",      "catq",
     "scan",      "scanq",     "translate", "tranwrd", "transtrn", "repeat",    "reverse",
     "quote",     "dequote",   "byte",    "char",     "coalescec", "ifc",
     "choosec",   "symget",    "resolve", "vname",    "vtype",     "vformat",
-    "vinformat", "vlabel",
+    "vinformat", "vlabel",    "dcreate",   "dread",
     // `__assignc(rhs, n)` — the parser's own assignment-to-length-n-char-var
     // wrapper; its result is char by construction. Missing here, a var first
     // assigned a literal under a (late) LENGTH guessed NUMERIC in the PDV —
@@ -10651,6 +10872,15 @@ const char_fns = [_][]const u8{
     // later legitimate char format (`length nm $8; nm="Ada"; format nm $char8.;`).
     "__assignc",
 };
+
+/// `dcreate(…)` as the whole right-hand side of an assignment, bare or under
+/// the parser's `__assignc(rhs, n)` length wrapper (FEAT-dcreate; see runStmt).
+fn isDirectDcreate(e: *const ast.Expr) bool {
+    if (e.* != .call) return false;
+    if (eqi(e.call.name, "dcreate")) return true;
+    return eqi(e.call.name, "__assignc") and e.call.args.len == 2 and
+        e.call.args[0] == .call and eqi(e.call.args[0].call.name, "dcreate");
+}
 
 pub fn isCharFn(name: []const u8) bool {
     for (char_fns) |f| if (eqi(f, name)) return true;
@@ -13148,6 +13378,26 @@ test "retain accumulates across iterations, survives reset" {
     try t.expectEqual(@as(f64, 1), out.row(0)[ti].num);
     try t.expectEqual(@as(f64, 3), out.row(1)[ti].num); // retained across reset
     try t.expectEqual(@as(f64, 6), out.row(2)[ti].num);
+}
+
+test "BUG-cardwidthsdangling: a DATA step leaves no DATALINES width cache behind" {
+    // The cache (io.card_widths) lives in the step's arena. Left set after the
+    // step, it is read by the next step whose lines land at the same address:
+    // freed memory. PR CI on Linux segfaulted in three tests of this file that
+    // way (io.effLen) while the macOS gate stayed green, so this test does not
+    // rely on a crash: it checks that nothing is left to dangle, on any OS.
+    var f = fixture();
+    defer f.deinit();
+    f.prime();
+    var x = f.exec();
+    const items = [_]ast.InputItem{.{ .name = "x", .type = .num }};
+    const lines = [_][]const u8{ "1", "2", "3" };
+    const prog = [_]ast.Stmt{ .{ .input = &items }, .{ .datalines = &lines } };
+    var out = Dataset.init(f.a(), "work.out");
+    try x.run(&prog, &out);
+    try t.expectEqual(@as(usize, 3), out.rowCount());
+    try t.expectEqual(@as(usize, 0), io.card_widths.len);
+    try t.expect(!io.card_image);
 }
 
 test "iterative DO with explicit output writes a row per pass" {

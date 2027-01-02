@@ -1,0 +1,5 @@
+in_macro_before
+in step
+ERROR(expanded L14): Execution terminated by an ABORT CANCEL statement at line 14 column 5.
+NOTE: ABORT NOLIST suppressed output of variable listing.
+NOTE: The SAS System stopped processing due to receiving a CANCEL request.

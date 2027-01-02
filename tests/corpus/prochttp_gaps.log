@@ -1,0 +1,37 @@
+ERROR(expanded L11): PROC HTTP option HEADEROUT is not supported
+NOTE: The SAS System stopped processing this step because of errors.
+ERROR(expanded L2): PROC HTTP option HEADERIN is not supported
+NOTE: The SAS System stopped processing this step because of errors.
+ERROR(expanded L2): PROC HTTP option CT is not supported
+NOTE: The SAS System stopped processing this step because of errors.
+ERROR(expanded L2): PROC HTTP option WEBUSERNAME is not supported
+NOTE: The SAS System stopped processing this step because of errors.
+ERROR(expanded L2): PROC HTTP option OAUTH_BEARER is not supported
+NOTE: The SAS System stopped processing this step because of errors.
+ERROR(expanded L2): PROC HTTP option PROXYHOST is not supported
+NOTE: The SAS System stopped processing this step because of errors.
+ERROR(expanded L2): PROC HTTP option TIMEOUT is not supported
+NOTE: The SAS System stopped processing this step because of errors.
+ERROR(expanded L2): PROC HTTP option MAXREDIRECTS is not supported
+NOTE: The SAS System stopped processing this step because of errors.
+ERROR(expanded L2): PROC HTTP option NOFOLLOWLOC is not supported
+NOTE: The SAS System stopped processing this step because of errors.
+ERROR(expanded L2): PROC HTTP option CLEAR_CACHE is not supported
+NOTE: The SAS System stopped processing this step because of errors.
+ERROR(expanded L2): PROC HTTP option QUERY is not supported
+NOTE: The SAS System stopped processing this step because of errors.
+ERROR(expanded L2): PROC HTTP IN= as a fileref is not supported (IN= takes a quoted string only)
+NOTE: The SAS System stopped processing this step because of errors.
+ERROR(expanded L2): PROC HTTP IN=FORM is not supported (IN= takes a quoted string only)
+NOTE: The SAS System stopped processing this step because of errors.
+ERROR(expanded L2): PROC HTTP METHOD=PUT is not supported (GET and POST only)
+NOTE: The SAS System stopped processing this step because of errors.
+ERROR(expanded L2): PROC HTTP METHOD=DELETE is not supported (GET and POST only)
+NOTE: The SAS System stopped processing this step because of errors.
+ERROR(expanded L2): PROC HTTP statement DEBUG is not supported
+NOTE: The SAS System stopped processing this step because of errors.
+ERROR(expanded L2): PROC HTTP statement SSLPARMS is not supported
+NOTE: The SAS System stopped processing this step because of errors.
+ERROR(expanded L2): PROC HTTP HEADERS "Transfer-Encoding" is not supported (the request body is always sent with its own Content-Length)
+NOTE: The SAS System stopped processing this step because of errors.
+exists=0

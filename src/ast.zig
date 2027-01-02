@@ -17,6 +17,7 @@
 
 const std = @import("std");
 const VarType = @import("pdv.zig").VarType;
+const transcode = @import("transcode.zig");
 
 // ── Expressions ──────────────────────────────────────────────────────────
 
@@ -234,6 +235,11 @@ pub const OverflowMode = enum { flowover, missover, truncover, stopover };
 /// `infile "path" [dlm=x] [dsd] [firstobs=n] [missover|truncover|stopover|flowover] [pad];`
 /// — read an external text file, one line per DATA-step iteration, parsed by the
 /// following `input`.
+/// ENCODING= of INFILE or FILE (its own, or its FILENAME's): the encoding of
+/// the external file, and the name as written (for messages). null on the
+/// statement = the session encoding, UTF-8 (D-038).
+pub const FileEncoding = struct { enc: transcode.Encoding, name: []const u8 };
+
 pub const Infile = struct {
     path: []const u8,
     dlm: ?[]const u8 = null, // delimiter SET — each byte is an independent single-char delimiter (null → whitespace, SAS default). DLM='|;' splits on '|' AND ';' (BUG-dlmmultichar).
@@ -248,9 +254,17 @@ pub const Infile = struct {
     pad: bool = false,
     /// LENGTH=name → temp var, the length of the record INPUT last read.
     length_var: ?[]const u8 = null,
+    /// COLUMN=/COL=name → temp var, the column of the input pointer after the
+    /// last INPUT (FEAT-infilecolumn).
+    column_var: ?[]const u8 = null,
     end_var: ?[]const u8 = null, // END=name → temp var, 1 when the current read consumes the last record (FEAT-infileend)
     obs: ?usize = null, // OBS=n → last record number read (absolute, 1-based; FEAT-infileobslinesize)
     linesize: ?usize = null, // LINESIZE=/LS=n → truncate each record to n columns (FEAT-infileobslinesize)
+    /// ENCODING=: each record is converted to UTF-8 before LRECL= cuts it.
+    encoding: ?FileEncoding = null,
+    /// FILENAME … ZIP (FEAT-filenamezip): `path` is a ZIP archive and this is
+    /// the member to read ("" when neither `ref(member)` nor MEMBER= named one).
+    zip_member: ?[]const u8 = null,
 };
 
 /// `file "path" [dlm=x] [dsd];` — external text output destination for `put`.
@@ -268,6 +282,8 @@ pub const File = struct {
     notitles: bool = false,
     /// LRECL= of an external file, from FILE or its FILENAME: PUT wraps there.
     lrecl: ?usize = null,
+    /// ENCODING=: the finished lines are converted from UTF-8 when written.
+    encoding: ?FileEncoding = null,
 };
 
 /// One argument to a hash method: `key: 1` (named) or `"k"` (positional, name null).
@@ -316,7 +332,7 @@ pub const Stmt = union(enum) {
     delete, // `delete;` — drop the current obs and return to the top of the step
     null_stmt, // lone `;` — the SAS null statement, a no-op (PARSE-nullstmt)
     stop, // `stop;` — terminate the DATA step immediately
-    abort: AbortArg, // `abort [abend [n]|return n|n];` — plain ends the step w/ _ERROR_=1; the rest halt the session with an exit rc (BUG-abortreturncode)
+    abort: AbortArg, // `abort [abend [n]|return n|n|cancel [file] [n]] [nolist];` — plain ends the step w/ _ERROR_=1; ABEND/RETURN/n halt the session with an exit rc (BUG-abortreturncode); CANCEL ends the program (FEAT-abortcancel)
     continue_, // `continue;` — skip to the next iteration of the enclosing DO loop
     leave, // `leave;` — exit the enclosing DO loop
     return_, // `return;` — implicit output (or return from a LINK), then top of step
@@ -331,6 +347,17 @@ pub const AbortArg = union(enum) {
     plain, // `abort;` — end the DATA step now, _ERROR_=1 (like STOP)
     abend: ?u8, // `abort abend [n];` — halt the whole session, rc = n (default 1)
     n: u8, // `abort return n;` / `abort n;` — halt the whole session, rc = n
+    cancel: AbortCancel, // `abort cancel [file] [n] [nolist];` — cancel the submitted program (FEAT-abortcancel, GH#145)
+};
+
+/// `abort cancel [file] [n] [nolist];` (SAS 9.4 DATA Step Statements: Reference,
+/// ABORT Statement, printed pp.16-18).
+pub const AbortCancel = struct {
+    file: bool = false, // CANCEL FILE: inside a %INCLUDE file only that file is cleared
+    n: ?u32 = null, // goes to &SYSINFO, never to the exit code
+    nolist: bool = false, // no variable listing after the ERROR line
+    line: usize = 0, // of the ABORT keyword: SAS names both in the ERROR line
+    col: usize = 0,
 };
 
 /// The parser's output: the statement stream inside one DATA step. The

@@ -1,0 +1,2 @@
+rc=20006 msg=ERROR: Physical file does not exist, nosuch.csv.
+the next step runs

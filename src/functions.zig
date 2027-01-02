@@ -15,6 +15,8 @@
 //! the format engine (F1); `input(x,informat)` still ignores its informat.
 
 const std = @import("std");
+const unicode_case = @import("unicode_case.zig");
+const transcode = @import("transcode.zig");
 const calendar = @import("calendar.zig");
 const eval = @import("eval.zig");
 const pdv_mod = @import("pdv.zig");
@@ -23,6 +25,7 @@ const format = @import("format.zig");
 const prx = @import("prx.zig");
 const dsfns = @import("dsfns.zig");
 const sio = @import("io.zig");
+const extfiles = @import("extfiles.zig");
 const Value = @import("value.zig").Value;
 
 /// Pure one-f64-in/one-f64-out numeric functions: arity 1, missing propagates,
@@ -444,6 +447,17 @@ pub fn setLetVar(name: []const u8, val: []const u8) !void {
     try v.set(val);
     try g_letvars.put(a, if (lower) |l| try a.dupe(u8, l) else lname, v);
 }
+/// Remove `name` from the %let mirror, so SYMEXIST answers 0 again. PROC HTTP
+/// deletes its status variables when a request gets no response (FEAT-prochttp).
+pub fn dropLetVar(name: []const u8) void {
+    var buf: [256]u8 = undefined;
+    if (name.len == 0 or name.len > buf.len) return;
+    if (g_letvars.fetchRemove(std.ascii.lowerString(buf[0..name.len], name))) |kv| {
+        VarVal.alloc.free(kv.key);
+        var v = kv.value;
+        v.deinit();
+    }
+}
 fn letVar(name: []const u8) ?[]const u8 {
     var buf: [256]u8 = undefined;
     if (name.len == 0 or name.len > buf.len) return null;
@@ -560,10 +574,38 @@ pub fn dispatch(ev: *eval.Evaluator, name: []const u8, args: []const Value) eval
         if (args.len != 1) return badArity(ev, name, "1", args.len);
         return .{ .num = if (sio.fileExistsRaw(try toStr(ev, args[0]))) 1 else 0 };
     }
+    if (eqi(name, "dcreate")) {
+        // DCREATE(directory-name <, parent-directory>) (FEAT-dcreate, GH#140,
+        // GH#117): the new directory's full pathname, or blank when it cannot
+        // be created — an existing directory and a missing parent included,
+        // neither of which writes anything to the log (real SAS 9.4M9). The
+        // reason goes to SYSMSG(); a success clears it. Path rules and their
+        // oracle runs are on io.createDirRaw.
+        if (args.len < 1 or args.len > 2) return badArity(ev, name, "1 or 2", args.len);
+        const parent = if (args.len == 2) try toStr(ev, args[1]) else "";
+        switch (try sio.createDirRaw(ev.arena, try toStr(ev, args[0]), parent)) {
+            .created => |path| {
+                ev.fetch_message = "";
+                return .{ .str = path };
+            },
+            .failed => |message| {
+                ev.fetch_message = message;
+                return .{ .str = "" };
+            },
+        }
+    }
+    // Directory handles and FCOPY (FEAT-filenamezip, GH#139): a ZIP fileref's
+    // member list, a DISK directory's, and a record copy between filerefs.
+    // Rules and their real-SAS runs are on each function in extfiles.zig.
+    if (eqi(name, "dopen")) return extfiles.dopen(ev, args);
+    if (eqi(name, "dnum")) return extfiles.dnum(ev, args);
+    if (eqi(name, "dread")) return extfiles.dread(ev, args);
+    if (eqi(name, "dclose")) return extfiles.dclose(ev, args);
+    if (eqi(name, "fcopy")) return extfiles.fcopy(ev, args);
     if (eqi(name, "kcvt")) {
         // KCVT(text, intype, outtype <, options>) (GAP-kcvt, GH#120): see
         // kcvtEncoding's comment for which pairs opensas actually transcodes
-        // (UTF-8 <-> Latin-1). Identity — intype and outtype naming the SAME
+        // (UTF-8 <-> WLATIN1/LATIN1). Identity — intype and outtype naming the SAME
         // encoding, including a spelling neither side recognizes — is always
         // a true no-op: no bytes move, so there is nothing to get wrong.
         // Every other pair is a real SAS feature opensas does not implement:
@@ -580,12 +622,13 @@ pub fn dispatch(ev: *eval.Evaluator, name: []const u8, args: []const Value) eval
         if (from_enc == null and to_enc == null and eqi(from_raw, to_raw)) return .{ .str = text };
         if (from_enc == null or to_enc == null) {
             diag.markGap();
-            ev.diags.report(.err, 0, "KCVT(): conversion from {s} to {s} is not supported (UTF-8 and LATIN1/ISO-8859-1 only)", .{ from_raw, to_raw }) catch {};
+            ev.diags.report(.err, 0, "KCVT(): conversion from {s} to {s} is not supported (UTF-8, WLATIN1 and LATIN1 only)", .{ from_raw, to_raw }) catch {};
             return .{ .str = "" }; // BUG-scanmissingtype: KCVT is CHARACTER too
         }
+        var lossy = false; // KCVT substitutes without a message
         return .{ .str = switch (from_enc.?) {
-            .utf8 => try kcvtUtf8ToLatin1(ev.arena, text),
-            .latin1 => try kcvtLatin1ToUtf8(ev.arena, text),
+            .utf8 => try transcode.utf8ToCp1252(ev.arena, text, &lossy),
+            .cp1252 => try transcode.cp1252ToUtf8(ev.arena, text),
         } };
     }
     if (eqi(name, "pathname")) {
@@ -1032,7 +1075,10 @@ pub fn dispatch(ev: *eval.Evaluator, name: []const u8, args: []const Value) eval
         // `input("123", 8.)` used to log a num→char NOTE for the `8.` (QA tick356 F4).
         const spec = try specText(ev, args[1]); // the informat (a char spec)
         format.read_noted = false; // fresh per read, the way io.zig's readNum clears it
+        // BUG-inputqqleak (GH#137): `?`/`??` also silence readNumeric's own NOTE.
+        format.quiet_invalid = in.lvl >= 1;
         const v = readInformat(spec, s);
+        format.quiet_invalid = false;
         // GH#5 + GH#4a ISS-inputfninvalid — ONE invalid-data rule for the whole
         // family, covering BOTH classes: the informat did not LOAD (readInformat
         // has just printed the loud "was not found or could not be loaded"
@@ -1052,9 +1098,9 @@ pub fn dispatch(ev: *eval.Evaluator, name: []const u8, args: []const Value) eval
         // invalid value, io.zig's dedupe); else it is this block's
         // "Invalid argument to function INPUT." ponytail: ast.Call carries no
         // source span, so the NOTE omits SAS's "at line N column M" tail rather
-        // than freeze a 0/0 (GH#78 precedent); readNumeric's own NOTE prints
-        // from format.zig regardless of the modifiers — io.zig's noteInvalidNum
-        // gates only ITS note too, so both paths leak it alike under `?`/`??`.
+        // than freeze a 0/0 (GH#78 precedent). readNumeric's own NOTE prints
+        // from format.zig; `?`/`??` silence it through format.quiet_invalid
+        // (BUG-inputqqleak, GH#137 — it used to leak through both modifiers).
         // The invalid-data judgment applies to the field the informat actually
         // READ: the fn entry (format.readNumeric) slices to the spec width w
         // first, so `input(123, 8.)` renders the number 12-wide right-justified
@@ -1331,12 +1377,25 @@ pub fn domErrChar(ev: *eval.Evaluator, name: []const u8) Value {
     return .{ .str = "" };
 }
 
-pub fn mapCase(ev: *eval.Evaluator, name: []const u8, args: []const Value, comptime f: fn (u8) u8) eval.Error!Value {
+/// UPCASE / LOWCASE, and KUPCASE / KLOWCASE. The session encoding is UTF-8
+/// (D-038), so a non-ASCII letter changes case too.
+/// FEAT-klowcase (GH#141): in a UTF-8 session the K names are the same
+/// functions. Measured on SAS 9.4 M9: a scan of every code point
+/// U+0080..U+10FFFF finds no character where KUPCASE differs from UPCASE or
+/// KLOWCASE from LOWCASE, and the two pairs agree on the length rule (literal,
+/// declared variable, expression, assignment without LENGTH), on invalid
+/// bytes, on a blank or numeric argument and through %SYSFUNC
+/// (tests/corpus/klowcase_kupcase.sas).
+/// ponytail: SAS writes the result into a buffer as long as the ARGUMENT
+/// (trailing blanks included) and drops what does not fit; that only matters
+/// for the few mappings that grow by a byte (`ɐ` C990 → `Ɐ` E2B1AF). A value
+/// arrives here unpadded, so its length is unknown and the result is as long
+/// as it needs to be: right whenever the argument had a spare blank, and it
+/// never drops text. eval.zig `evalCall` applies the exact rule when the
+/// argument is a literal or a declared variable.
+pub fn mapCase(ev: *eval.Evaluator, name: []const u8, args: []const Value, comptime kind: unicode_case.Case) eval.Error!Value {
     if (args.len != 1) return badArity(ev, name, "1", args.len);
-    const s = try toStr(ev, args[0]);
-    const out = try ev.arena.dupe(u8, s);
-    for (out) |*c| c.* = f(c.*);
-    return .{ .str = out };
+    return .{ .str = try unicode_case.mapAlloc(ev.arena, try toStr(ev, args[0]), kind) };
 }
 
 pub fn substr(ev: *eval.Evaluator, name: []const u8, args: []const Value) eval.Error!Value {
@@ -2921,68 +2980,19 @@ pub fn htmlDecode(ev: *eval.Evaluator, s: []const u8) ![]const u8 {
     return out.items;
 }
 
-/// The two encodings KCVT actually transcodes (GAP-kcvt, GH#120). opensas has
-/// no session-encoding concept — macro.zig's &SYSCHARWIDTH comment notes it's
-/// unimplemented, and LIBNAME's INENCODING=/OUTENCODING= are a named gap for
-/// the same reason (main.zig isDocLibnameGapOpt) — the engine runs UTF-8
-/// end-to-end. KCVT agrees with that: UTF-8 and Latin-1 (ISO-8859-1) are the
-/// one pair with real demand (the reporter's accented Portuguese names) and a
-/// closed, well-defined byte mapping; nothing else is attempted.
-const KcvtEnc = enum { utf8, latin1 };
-
-fn kcvtEncoding(raw: []const u8) ?KcvtEnc {
-    if (eqi(raw, "utf-8") or eqi(raw, "utf8")) return .utf8;
-    if (eqi(raw, "latin1") or eqi(raw, "iso-8859-1") or eqi(raw, "iso8859-1")) return .latin1;
-    return null;
-}
-
-/// UTF-8 -> Latin-1: Latin-1's repertoire IS Unicode's first 256 codepoints
-/// by definition, so a decoded codepoint <= 0xFF becomes that one byte;
-/// anything higher has no Latin-1 representation and becomes the SAS
-/// substitution byte 0x1A — oracle-verified (real SAS 9.4M9, sasrun): a
-/// codepoint outside Latin-1 (CJK U+65E5 tried) converts to 0x1A with NO
-/// ERROR/NOTE, never the untranscoded multi-byte sequence. A malformed or
-/// truncated UTF-8 lead byte is passed through as its own raw byte (already
-/// <= 0xFF, so no substitution is needed) and resynced by one byte — garbage
-/// input degrades instead of trapping.
-fn kcvtUtf8ToLatin1(a: std.mem.Allocator, s: []const u8) ![]const u8 {
-    var out: std.ArrayList(u8) = .empty;
-    var i: usize = 0;
-    while (i < s.len) {
-        const b0 = s[i];
-        const seqlen = std.unicode.utf8ByteSequenceLength(b0) catch {
-            try out.append(a, b0);
-            i += 1;
-            continue;
-        };
-        if (i + seqlen > s.len) {
-            try out.append(a, b0);
-            i += 1;
-            continue;
-        }
-        const cp = std.unicode.utf8Decode(s[i .. i + seqlen]) catch {
-            try out.append(a, b0);
-            i += 1;
-            continue;
-        };
-        try out.append(a, if (cp <= 0xFF) @intCast(cp) else 0x1A);
-        i += seqlen;
-    }
-    return out.items;
-}
-
-/// Latin-1 -> UTF-8: every Latin-1 byte IS a Unicode codepoint 0-255 by
-/// definition (oracle-verified: byte 0xE3 -> UTF-8 C3 A3, i.e. U+00E3), so
-/// this direction never fails — utf8Encode always succeeds for a codepoint
-/// this small.
-fn kcvtLatin1ToUtf8(a: std.mem.Allocator, s: []const u8) ![]const u8 {
-    var out: std.ArrayList(u8) = .empty;
-    var buf: [4]u8 = undefined;
-    for (s) |b| {
-        const n = std.unicode.utf8Encode(@as(u21, b), &buf) catch unreachable; // b <= 255, always representable
-        try out.appendSlice(a, buf[0..n]);
-    }
-    return out.items;
+/// The encodings KCVT transcodes (GAP-kcvt, GH#120): UTF-8, the session
+/// encoding (D-038), and the one table SAS uses for both WLATIN1 and LATIN1.
+/// Names and tables live in transcode.zig, shared with ENCODING= on INFILE,
+/// FILE and FILENAME. Real SAS 9.4M9: KCVT('80'x,'latin1','utf-8') is E282AC
+/// (LATIN1 is Windows-1252 there, not ISO-8859-1), a character with no byte
+/// in the target becomes 1A with no ERROR/NOTE (U+65E5 tried), and so does a
+/// group of bytes that is not UTF-8 (KCVT('61E97A'x,'utf-8','wlatin1') is
+/// 611A7A). Nothing else is attempted.
+fn kcvtEncoding(raw: []const u8) ?transcode.Encoding {
+    return switch (transcode.lookup(raw)) {
+        .enc => |e| e,
+        .gap, .invalid => null,
+    };
 }
 
 /// Net present value at time 0 for cash flows c0,c1,…,cn (missing→0), rate `r`
@@ -6192,6 +6202,29 @@ test "GH#4a ISS-inputfninvalid: ? keeps _ERROR_=1 without the NOTE, ?? silences 
     try t.expectEqual(@as(f64, 0), h.pdv.get("_error_").?.num);
     try t.expectEqual(@as(usize, 1), h.diags.count());
 
+    // BUG-inputqqleak (GH#137): the embedded-blank class is silenced too. Its
+    // NOTE comes from format.readNumeric, not from this function, and used to
+    // print under both modifiers. Real SAS 9.4M9, `s='1 2 3'`:
+    // `input(s, ? 5.)` gives no NOTE and _ERROR_=1, `input(s, ?? 5.)` gives no
+    // NOTE and _ERROR_=0; with `a='House of Commons'`, `input(a, ?? best32.)`
+    // prints nothing (the generator behind GH#137 got 15 such NOTEs).
+    format.g_test_last_note = "";
+    try h.pdv.set("_error_", .{ .num = 0 });
+    const q1 = try dispatch(&e, "__inputq", &.{ strV("1 2 3"), strV("5.") });
+    try t.expect(q1.isMissing());
+    try t.expectEqual(@as(f64, 1), h.pdv.get("_error_").?.num);
+    try t.expectEqualStrings("", format.g_test_last_note);
+    try h.pdv.set("_error_", .{ .num = 0 });
+    const q2 = try dispatch(&e, "__inputqq", &.{ strV("House of Commons"), strV("best32.") });
+    try t.expect(q2.isMissing());
+    try t.expectEqual(@as(f64, 0), h.pdv.get("_error_").?.num);
+    try t.expectEqualStrings("", format.g_test_last_note);
+    try t.expectEqual(@as(usize, 1), h.diags.count()); // still only the first 'abc' note
+    try t.expect(!format.quiet_invalid); // the gate does not outlive the read
+    // Without a modifier the NOTE still prints.
+    _ = try dispatch(&e, "input", &.{ strV("1 2 3"), strV("5.") });
+    try t.expectEqualStrings("Invalid numeric data, '1 2 3'.", format.g_test_last_note);
+
     // A width-slice BLANK read is not invalid data: `input(123, 8.)` renders
     // the number 12-wide right-justified and the 8-wide informat reads its
     // blank LEFT edge — a legitimate silent missing (QA tick356 F4's exact
@@ -6895,6 +6928,24 @@ test "round to a decimal unit is clean; BESTw. keeps decimals (PROG-vs)" {
     try t.expectEqualStrings("36.2", std.mem.trim(u8, (try dispatch(&e, "put", &.{ numV(36.2), strV("best8.") })).str, " "));
     try t.expectEqualStrings("1234.5", std.mem.trim(u8, (try dispatch(&e, "put", &.{ numV(1234.5), strV("best8.") })).str, " "));
     try t.expectEqualStrings("36", std.mem.trim(u8, (try dispatch(&e, "put", &.{ numV(36), strV("best8.") })).str, " "));
+}
+
+test "FEAT-klowcase (GH#141): KUPCASE/KLOWCASE are UPCASE/LOWCASE, UTF-8 aware" {
+    var h = harness();
+    defer h.deinit();
+    h.prime();
+    var e = h.ev();
+    // SAS 9.4 M9: klowcase("ABC") is abc; klowcase('C389434F4C4520C39C4E'x) is
+    // C3A9636F6C6520C3BC6E; kupcase('C39FC3BFC2B5'x) is C39FC5B8CE9C.
+    try t.expectEqualStrings("abc", (try dispatch(&e, "klowcase", &.{strV("ABC")})).str);
+    try t.expectEqualStrings("\xC3\xA9cole \xC3\xBCn", (try dispatch(&e, "KLowcase", &.{strV("\xC3\x89COLE \xC3\x9CN")})).str);
+    try t.expectEqualStrings("\xC3\x9F\xC5\xB8\xCE\x9C", (try dispatch(&e, "kupcase", &.{strV("\xC3\x9F\xC3\xBF\xC2\xB5")})).str);
+    // a numeric argument is converted with BEST12. (SAS: kupcase(12) is ten
+    // blanks and `12`)
+    try t.expectEqualStrings("          12", (try dispatch(&e, "kupcase", &.{numV(12)})).str);
+    // SAS: ERROR 71-185 not enough / 72-185 too many arguments
+    try t.expectError(error.ExecError, dispatch(&e, "kupcase", &.{}));
+    try t.expectError(error.ExecError, dispatch(&e, "klowcase", &.{ strV("a"), strV("b") }));
 }
 
 test "string: upcase/lowcase/trim/strip/left/length/substr/index" {
@@ -8459,6 +8510,63 @@ test "GAP-fileexist (GH#119): FILEEXIST probes the OS path directly, never a fil
     try t.expectError(error.ExecError, dispatch(&e, "fileexist", &.{}));
 }
 
+test "FEAT-dcreate (GH#140, GH#117): DCREATE makes one directory and returns its full path, blank on failure" {
+    var h = harness();
+    defer h.deinit();
+    h.prime();
+    var e = h.ev();
+
+    const io_ = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const root = try tmp.dir.realPathFileAlloc(io_, ".", e.arena);
+    const p = struct {
+        fn join(a: std.mem.Allocator, parts: []const []const u8) []const u8 {
+            return std.fs.path.join(a, parts) catch unreachable;
+        }
+    }.join;
+
+    // Each outcome below is a real SAS 9.4M9 run (sasrun, Linux) of the same
+    // call shape; the SYSMSG texts are its verbatim wording.
+    // success: parent/name, and the directory exists
+    const made = (try dispatch(&e, "dcreate", &.{ strV("newdir"), strV(root) })).str;
+    try t.expectEqualStrings(p(e.arena, &.{ root, "newdir" }), made);
+    try t.expect(sio.fileExistsRaw(made));
+    try t.expectEqualStrings("", e.fetch_message);
+    // it exists now: blank, no log line, SYSMSG says so as a WARNING
+    const errs = e.diags.list.items.len;
+    try t.expectEqualStrings("", (try dispatch(&e, "dcreate", &.{ strV("newdir"), strV(root) })).str);
+    try t.expectEqualStrings(try std.fmt.allocPrint(e.arena, "WARNING: {s} already exists in filesystem.", .{made}), e.fetch_message);
+    // missing parent: blank, nothing created, SYSMSG names the PARENT
+    const deeper = p(e.arena, &.{ root, "nosuch", "deeper" });
+    try t.expectEqualStrings("", (try dispatch(&e, "dcreate", &.{ strV("x"), strV(deeper) })).str);
+    try t.expectEqualStrings(try std.fmt.allocPrint(e.arena, "ERROR: Physical file does not exist, {s}.", .{deeper}), e.fetch_message);
+    try t.expect(!sio.fileExistsRaw(p(e.arena, &.{ root, "nosuch" })));
+    // a missing level inside the NAME names the full path instead
+    try t.expectEqualStrings("", (try dispatch(&e, "dcreate", &.{ strV("a/b"), strV(root) })).str);
+    try t.expect(std.mem.startsWith(u8, e.fetch_message, "ERROR: Physical file does not exist, "));
+    // an existing FILE of that name is an ERROR, a file as parent "not a directory"
+    const file = p(e.arena, &.{ root, "afile.txt" });
+    try t.expect(sio.writeFileRaw(file, "x\n"));
+    try t.expectEqualStrings("", (try dispatch(&e, "dcreate", &.{ strV("afile.txt"), strV(root) })).str);
+    try t.expectEqualStrings(try std.fmt.allocPrint(e.arena, "ERROR: {s} already exists in filesystem.", .{file}), e.fetch_message);
+    try t.expectEqualStrings("", (try dispatch(&e, "dcreate", &.{ strV("q"), strV(file) })).str);
+    try t.expectEqualStrings(try std.fmt.allocPrint(e.arena, "ERROR: A component of {s} is not a directory.", .{file}), e.fetch_message);
+    // none of the failures logged anything
+    try t.expectEqual(errs, e.diags.list.items.len);
+    // the parent is normalized lexically (`gone/..` works though `gone` does
+    // not exist; trailing separators and blanks drop), a success clears SYSMSG
+    const odd = try std.fmt.allocPrint(e.arena, "{s}/gone/..//  ", .{root});
+    try t.expectEqualStrings(p(e.arena, &.{ root, "second" }), (try dispatch(&e, "dcreate", &.{ strV("second  "), strV(odd) })).str);
+    try t.expectEqualStrings("", e.fetch_message);
+    // a leading blank is part of the name; `d/sub` works once `d` exists
+    try t.expectEqualStrings(p(e.arena, &.{ root, "  lead" }), (try dispatch(&e, "dcreate", &.{ strV("  lead"), strV(root) })).str);
+    try t.expectEqualStrings(p(e.arena, &.{ root, "newdir/sub" }), (try dispatch(&e, "dcreate", &.{ strV("newdir/sub"), strV(root) })).str);
+    // arity: ERROR 71-185 / 72-185 in SAS
+    try t.expectError(error.ExecError, dispatch(&e, "dcreate", &.{}));
+    try t.expectError(error.ExecError, dispatch(&e, "dcreate", &.{ strV("a"), strV(root), strV("c") }));
+}
+
 test "GAP-kcvt (GH#120): KCVT transcodes UTF-8 <-> Latin-1 for real, never a same-bytes shortcut" {
     var h = harness();
     defer h.deinit();
@@ -8493,6 +8601,18 @@ test "GAP-kcvt (GH#120): KCVT transcodes UTF-8 <-> Latin-1 for real, never a sam
     // multi-byte sequence.
     const got3 = try dispatch(&e, "kcvt", &.{ strV("\xE6\x97\xA5"), strV("utf-8"), strV("latin1") });
     try t.expectEqualStrings("\x1A", got3.str);
+
+    // FEAT-encodingopt: SAS's LATIN1 is Windows-1252 in 80..9F, and bytes
+    // that are not UTF-8 are substituted, not passed through. Real SAS 9.4M9:
+    // kcvt('80'x,'latin1','utf-8') E282AC; kcvt('E282AC'x,'utf-8','latin1') 80;
+    // kcvt('C280'x,'utf-8','latin1') 1A; kcvt('819D'x,'latin1','utf-8')
+    // C281C29D; kcvt('61E97A'x,'utf-8','wlatin1') 611A7A.
+    try t.expectEqualStrings("\xE2\x82\xAC", (try dispatch(&e, "kcvt", &.{ strV("\x80"), strV("latin1"), strV("utf-8") })).str);
+    try t.expectEqualStrings("\x80", (try dispatch(&e, "kcvt", &.{ strV("\xE2\x82\xAC"), strV("utf-8"), strV("latin1") })).str);
+    try t.expectEqualStrings("\xE2\x82\xAC", (try dispatch(&e, "kcvt", &.{ strV("\x80"), strV("wlatin1"), strV("utf-8") })).str);
+    try t.expectEqualStrings("\x1A", (try dispatch(&e, "kcvt", &.{ strV("\xC2\x80"), strV("utf-8"), strV("latin1") })).str);
+    try t.expectEqualStrings("\xC2\x81\xC2\x9D", (try dispatch(&e, "kcvt", &.{ strV("\x81\x9D"), strV("latin1"), strV("utf-8") })).str);
+    try t.expectEqualStrings("a\x1Az", (try dispatch(&e, "kcvt", &.{ strV("a\xE9z"), strV("utf-8"), strV("wlatin1") })).str);
 
     // Any pair opensas does not implement fails LOUD — markGap + a message
     // naming both sides — never a silent pass-through.

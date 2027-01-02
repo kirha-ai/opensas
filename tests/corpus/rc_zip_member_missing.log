@@ -1,0 +1,2 @@
+ERROR: Entry nosuch.csv in zip file tests/corpus/includes/zip_main.zip does not exist.
+ERROR: Physical file does not exist, nosuch.csv.

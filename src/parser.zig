@@ -23,6 +23,7 @@ const lex = @import("lexer.zig");
 const pe = @import("parser_expr.zig");
 const sql = @import("sql.zig"); // reuse desugarPredicates so the WHERE stmt matches where= (GAP-wherestmtops)
 const format = @import("format.zig"); // constant-fold a numeric-literal PUT item (GAP-putnumliteral)
+const transcode = @import("transcode.zig");
 const pdv = @import("pdv.zig"); // max_char_len — the declared-length cap (BUG-lengthcapnostore)
 const Value = @import("value.zig").Value;
 
@@ -275,10 +276,24 @@ fn startsWithI(text: []const u8, prefix: []const u8) bool {
 /// loudUnsup's shape). ONLY for guards matching a SPECIFIC valid construct
 /// (a named modifier/keyword) — a catch-all that also swallows typos stays a
 /// plain user-error `fail` (see audit-exitcodecontract.md §5).
+/// A bare integer after an INPUT variable: a column number, not an informat.
+fn isColumnNumber(text: []const u8) bool {
+    if (text.len == 0) return false;
+    for (text) |ch| if (!std.ascii.isDigit(ch)) return false;
+    return true;
+}
+
 fn failGap(diags: *diag.Diagnostics, line: usize, comptime fmt: []const u8, args: anytype) Error {
     diag.markGap();
     return diags.fail(error.ParseError, line, fmt, args);
 }
+
+/// The INFILE option main.zig's fileref resolution inserts for a ZIP fileref
+/// (FEAT-filenamezip): `infile "archive.zip" __zipmember="name" …`. It is not
+/// SAS syntax; the parser stores it as ast.Infile.zip_member.
+/// ponytail: a program that spells this option itself gets the same reader —
+/// harmless (it names an archive and a member), so it is not policed.
+pub const zip_member_option = "__zipmember";
 
 pub const Parser = struct {
     p: pe.Parser, // the expression parser IS the shared cursor
@@ -577,9 +592,12 @@ pub const Parser = struct {
         return self.parseAssign();
     }
 
-    /// `abort [abend [n] | return [n] | n];` (BUG-abortreturncode, Language Reference: Concepts p.485-486).
+    /// `abort [abend [n] | return [n] | cancel [file] [n] | n] [nolist];`
+    /// (BUG-abortreturncode, Language Reference: Concepts p.485-486; CANCEL and
+    /// NOLIST: FEAT-abortcancel, Statements Ref printed pp.16-18).
     /// Plain `abort;` ends the DATA step with _ERROR_=1 (like STOP); ABEND /
-    /// RETURN [n] / bare n terminate the WHOLE session with a process exit code.
+    /// RETURN [n] / bare n terminate the WHOLE session with a process exit code;
+    /// CANCEL ends the program at this step (exec.runAbort).
     /// `abort return;` (no n) is LEGAL — the syntax makes n optional (Statements
     /// Ref printed p.16, marker "=== pdf 27 ===") and the doc's own z/OS example
     /// runs `if errcode=16 then abort return;` (printed p.19, marker "=== pdf 30
@@ -589,34 +607,72 @@ pub const Parser = struct {
     /// NON-number after RETURN) is a hard parse ERROR — a silently-misparsed
     /// ABORT is a clinical fail-fast that never fires.
     fn parseAbort(self: *Parser) Error!ast.Stmt {
-        _ = self.p.advance(); // abort
-        if (self.p.check(.semicolon)) {
+        const kw = self.p.advance(); // abort
+        const arg = try self.abortArg(kw);
+        _ = try self.p.expect(.semicolon, "';' after abort");
+        return .{ .abort = arg };
+    }
+
+    /// Everything between ABORT and its `;`. NOLIST is taken by every form and
+    /// "must be the last option" (Statements Ref printed p.18): real SAS 9.4 M9
+    /// rejects `abort cancel nolist 5;` (ERROR 79-322), and so does the `;`
+    /// the caller expects next.
+    fn abortArg(self: *Parser, kw: Token) Error!ast.AbortArg {
+        if (self.atKw("cancel")) {
+            // FEAT-abortcancel (GH#145): `CANCEL <FILE> <n> <NOLIST>`.
             _ = self.p.advance();
-            return .{ .abort = .plain };
+            var c: ast.AbortCancel = .{ .line = kw.line, .col = kw.col };
+            if (self.atKw("file")) {
+                _ = self.p.advance();
+                c.file = true;
+            }
+            if (self.p.check(.number)) {
+                // n goes to &SYSINFO, not to the exit code, so it is not held
+                // to ABEND/RETURN's 0-255.
+                const text = self.p.advance().text;
+                c.n = std.fmt.parseInt(u32, text, 10) catch
+                    return self.p.diags.fail(error.ParseError, kw.line, "ABORT CANCEL value must be a non-negative integer, got '{s}'", .{text});
+            }
+            c.nolist = self.abortNolist();
+            if (!self.p.check(.semicolon))
+                return self.p.diags.fail(error.ParseError, self.p.peek().line, "unsupported ABORT CANCEL argument (want CANCEL [FILE] [n] [NOLIST])", .{});
+            return .{ .cancel = c };
         }
+        // ponytail: the other forms print no variable listing here (real SAS
+        // does, after its ERROR line), so their NOLIST has nothing to suppress
+        // and is accepted as it stands.
+        if (self.abortNolist()) return .plain;
+        if (self.p.check(.semicolon)) return .plain;
         if (self.atKw("abend")) {
             _ = self.p.advance();
             const n = try self.abortCode();
-            _ = try self.p.expect(.semicolon, "';' after abort abend");
-            return .{ .abort = .{ .abend = n } };
+            _ = self.abortNolist();
+            return .{ .abend = n };
         }
         if (self.atKw("return")) {
             _ = self.p.advance();
             const n = try self.abortCode() orelse blk: {
-                // No n: legal ONLY at `;` (default rc 1, see the doc comment).
-                // A stray word here is the typo it always was — abortCode's
-                // null cannot tell the two apart, the semicolon check does.
-                if (!self.p.check(.semicolon))
+                // No n: legal ONLY at `;` or NOLIST (default rc 1, see the doc
+                // comment). A stray word here is the typo it always was —
+                // abortCode's null cannot tell the two apart, this check does.
+                if (!self.abortNolist() and !self.p.check(.semicolon))
                     return self.p.diags.fail(error.ParseError, self.p.peek().line, "ABORT RETURN requires a return code", .{});
                 break :blk 1;
             };
-            _ = try self.p.expect(.semicolon, "';' after abort return");
-            return .{ .abort = .{ .n = n } };
+            _ = self.abortNolist();
+            return .{ .n = n };
         }
         const n = try self.abortCode() orelse
-            return self.p.diags.fail(error.ParseError, self.p.peek().line, "unsupported ABORT argument (want ABEND [n] | RETURN n | n)", .{});
-        _ = try self.p.expect(.semicolon, "';' after abort");
-        return .{ .abort = .{ .n = n } };
+            return self.p.diags.fail(error.ParseError, self.p.peek().line, "unsupported ABORT argument (want ABEND [n] | RETURN [n] | CANCEL [FILE] [n] | n, then NOLIST)", .{});
+        _ = self.abortNolist();
+        return .{ .n = n };
+    }
+
+    /// Consume a NOLIST option if it is next.
+    fn abortNolist(self: *Parser) bool {
+        if (!self.atKw("nolist")) return false;
+        _ = self.p.advance();
+        return true;
     }
 
     /// The optional integer return code of an ABORT: null at `;`, a loud parse
@@ -808,6 +864,19 @@ pub const Parser = struct {
                 _ = self.p.advance();
                 _ = try self.p.expect(.eq, "'=' after INFILE LENGTH");
                 inf.length_var = (try self.p.expect(.name, "a variable name after LENGTH=")).text;
+            } else if (self.atKw("column") or self.atKw("col")) {
+                // COLUMN=variable (alias COL=, FEAT-infilecolumn): the current
+                // column of the input pointer (Statements Ref printed p.127).
+                _ = self.p.advance();
+                _ = try self.p.expect(.eq, "'=' after INFILE COLUMN");
+                inf.column_var = (try self.p.expect(.name, "a variable name after COLUMN=")).text;
+            } else if (self.atKw(zip_member_option)) {
+                // Internal (FEAT-filenamezip): main.zig's fileref resolution
+                // names the ZIP member this INFILE reads; `inf.path` is the
+                // archive. Not SAS syntax.
+                _ = self.p.advance();
+                _ = try self.p.expect(.eq, "'=' after the internal ZIP member option");
+                inf.zip_member = (try self.p.expect(.string, "a ZIP member name")).text;
             } else if (self.atKw("flowover")) {
                 _ = self.p.advance();
                 inf.overflow = .flowover;
@@ -868,6 +937,9 @@ pub const Parser = struct {
                 // Instream records are 80-column card images either way.
                 inf.pad = self.atKw("pad");
                 _ = self.p.advance();
+            } else if (self.atKw("encoding")) {
+                if (inf.inline_data) return self.p.diags.fail(error.ParseError, self.p.peek().line, "Invalid context (INFILE CARDS) for option name ENCODING.", .{});
+                inf.encoding = try self.parseEncodingOpt("INFILE");
             } else if (self.atKw("dlmstr")) {
                 // GAP-ebnfholes-tick356: DLMSTR= (printed p.128) is a DOCUMENTED
                 // INFILE option opensas has not implemented → gap rc 2 (D-009),
@@ -884,6 +956,29 @@ pub const Parser = struct {
         if (inf.dsd and inf.dlm == null) inf.dlm = ","; // DSD → comma by default
         _ = try self.p.expect(.semicolon, "';' after infile");
         return .{ .infile = inf };
+    }
+
+    /// `ENCODING=value` of INFILE and FILE (FEAT-encodingopt, GH#142): the
+    /// encoding of the external file. The value is a quoted string or a bare
+    /// word (`encoding=wlatin1`, `encoding=1252`); the names and what SAS 9.4 M9
+    /// does with each are in transcode.zig. On real SAS a second ENCODING= on
+    /// the statement replaces the first, which is also how the statement's
+    /// option overrides its FILENAME's (main.zig resolveFilerefs puts that one
+    /// first). A name SAS accepts and opensas does not convert is a gap (rc 2);
+    /// a name SAS rejects gets SAS's own message (rc 1). `encoding=utf-8`
+    /// without quotes is one of those on real SAS: the value ends at the `-`.
+    fn parseEncodingOpt(self: *Parser, comptime stmt: []const u8) Error!ast.FileEncoding {
+        const kw = self.p.advance();
+        _ = try self.p.expect(.eq, "'=' after " ++ stmt ++ " ENCODING");
+        const v = self.p.peek();
+        if (v.tag != .string and v.tag != .name and v.tag != .number)
+            return self.p.diags.fail(error.ParseError, kw.line, "Invalid value for the ENCODING option.", .{});
+        _ = self.p.advance();
+        switch (transcode.lookup(v.text)) {
+            .enc => |e| return .{ .enc = e, .name = v.text },
+            .gap => return failGap(self.p.diags, v.line, stmt ++ " ENCODING=\"{s}\" is not supported (UTF-8, WLATIN1 and LATIN1 only)", .{v.text}),
+            .invalid => return self.p.diags.fail(error.ParseError, v.line, "Invalid value for the ENCODING option.", .{}),
+        }
     }
 
     /// `file "path" [DLM=|DELIMITER= "x"] [DSD];` — external text output for
@@ -920,6 +1015,10 @@ pub const Parser = struct {
                 const v = std.fmt.parseInt(usize, n.text, 10) catch 0;
                 if (v == 0) return self.p.diags.fail(error.ParseError, n.line, "FILE LRECL= expects a positive integer", .{});
                 f.lrecl = v;
+            } else if (self.atKw("encoding")) {
+                // SAS 9.4: "ERROR 18-123: Invalid context (FILE LOG) for option name ENCODING."
+                if (f.print_log) return self.p.diags.fail(error.ParseError, self.p.peek().line, "Invalid context (FILE {s}) for option name ENCODING.", .{try std.ascii.allocUpperString(self.p.arena, f.path)});
+                f.encoding = try self.parseEncodingOpt("FILE");
             } else {
                 // House rule: an unrecognized FILE option must FAIL LOUD, never a
                 // silent no-op — a swallowed DLM=/DSD silently misformats the
@@ -1804,6 +1903,13 @@ pub const Parser = struct {
                 // a `$` item is not valid SAS → stays the user's rc 1.
                 if (!is_char and self.p.check(.number) and self.p.peek().text.len > 1 and self.p.peek().text[0] == '.')
                     return failGap(self.p.diags, self.p.peek().line, "input: the column-input .decimals parameter (input x 1-5 .2;) is not supported", .{});
+            } else if (self.p.check(.number) and isColumnNumber(self.p.peek().text) and self.peekNext().tag != .dot) {
+                // column input of ONE column, `var n` (SAS 9.4 M9: `input e $ 2;`
+                // on `abcdef` reads `b`, pointer 3). A width informat always
+                // carries its period (`$2.` lexes as the number `2.`), so a bare
+                // integer is a column — it used to read as the informat `2.`.
+                const c = self.p.advance().text;
+                informat = try std.fmt.allocPrint(self.p.arena, "@{s}-{s}", .{ c, c });
             } else {
                 // a formatted informat right after the variable (`d date9.`, `x 5.`).
                 informat = try self.tryFormatSpec();
@@ -4319,6 +4425,11 @@ test "infile: record-boundary options parse; an unknown option fails loud (BUG-i
     try testing.expectEqual(@as(?usize, 5), q[0].infile.lrecl);
     try testing.expect(q[0].infile.pad and !q[1].infile.pad);
     try testing.expectEqualStrings("len", q[0].infile.length_var.?);
+    // COLUMN= and its alias COL= (FEAT-infilecolumn) name the pointer variable.
+    const qc = try prog(a, &diags, "infile \"/tmp/x.dat\" column=c;\ninfile \"/tmp/x.dat\" col=k dsd;");
+    try testing.expectEqualStrings("c", qc[0].infile.column_var.?);
+    try testing.expectEqualStrings("k", qc[1].infile.column_var.?);
+    try testing.expectError(error.ParseError, prog(a, &diags, "infile \"/tmp/x.dat\" column;"));
     try testing.expectError(error.ParseError, prog(a, &diags, "infile datalines lrecl=4;"));
     try testing.expectError(error.ParseError, prog(a, &diags, "infile \"/tmp/x.dat\" lrecl=0;"));
     try testing.expectError(error.ParseError, prog(a, &diags, "infile \"/tmp/x.dat\" length=;"));
@@ -4488,6 +4599,30 @@ test "abort variants parse distinctly; junk fails LOUD (BUG-abortreturncode)" {
     var d4 = diag.Diagnostics.init(a);
     try testing.expectError(error.ParseError, prog(a, &d4, "abort return 300;"));
     try testing.expect(d4.hasErrors());
+
+    // FEAT-abortcancel (GH#145): `ABORT <ABEND | CANCEL <FILE> | RETURN> <n>
+    // <NOLIST>;` (Statements Ref printed p.16). CANCEL's n is the &SYSINFO
+    // value, so it is not held to 0-255; line/col are the ABORT keyword's.
+    var d5 = diag.Diagnostics.init(a);
+    const c = try prog(a, &d5, "abort cancel;\n  abort cancel 7;\nabort cancel file;\nabort cancel file 300 nolist;\nabort cancel nolist;\nabort nolist;\nabort abend nolist;\nabort return 4 nolist;\nabort return nolist;\nabort 6 nolist;");
+    try testing.expect(!d5.hasErrors());
+    try testing.expectEqual(ast.AbortCancel{ .line = 1, .col = 1 }, c[0].abort.cancel);
+    try testing.expectEqual(ast.AbortCancel{ .n = 7, .line = 2, .col = 3 }, c[1].abort.cancel);
+    try testing.expectEqual(ast.AbortCancel{ .file = true, .line = 3, .col = 1 }, c[2].abort.cancel);
+    try testing.expectEqual(ast.AbortCancel{ .file = true, .n = 300, .nolist = true, .line = 4, .col = 1 }, c[3].abort.cancel);
+    try testing.expectEqual(ast.AbortCancel{ .nolist = true, .line = 5, .col = 1 }, c[4].abort.cancel);
+    try testing.expect(c[5].abort == .plain);
+    try testing.expectEqual(@as(?u8, null), c[6].abort.abend);
+    try testing.expectEqual(@as(u8, 4), c[7].abort.n);
+    try testing.expectEqual(@as(u8, 1), c[8].abort.n);
+    try testing.expectEqual(@as(u8, 6), c[9].abort.n);
+    // NOLIST "must be the last option" (printed p.18): real SAS 9.4 M9 answers
+    // `abort cancel nolist 5;` with ERROR 79-322. FILE belongs to CANCEL only.
+    for ([_][]const u8{ "abort cancel nolist 5;", "abort cancel 5 file;", "abort cancel banana;", "abort nolist cancel;", "abort return file;", "abort cancel -1;" }) |bad| {
+        var db = diag.Diagnostics.init(a);
+        try testing.expectError(error.ParseError, prog(a, &db, bad));
+        try testing.expect(db.hasErrors());
+    }
 }
 
 test "do over of a non-array name fails LOUD via captured reporter (FEAT-doover, D-002)" {
@@ -4889,6 +5024,13 @@ test "column & formatted INPUT: ranges, informats, / pointer (G-input)" {
     const in = p[0].input;
     try testing.expectEqual(@as(usize, 6), in.len);
     try testing.expectEqualStrings("@1-3", in[0].informat.?); // column range
+    // one column, `var n`: a bare integer is a column number, `n.` an informat
+    const one = (try prog(a, &diags, "input e $ 2 x 7 y 3. z $4.;"))[0].input;
+    try testing.expectEqualStrings("@2-2", one[0].informat.?);
+    try testing.expectEqualStrings("@7-7", one[1].informat.?);
+    try testing.expectEqualStrings("3.", one[2].informat.?);
+    try testing.expectEqualStrings("4.", one[3].informat.?); // `$` is the item's type
+    try testing.expect(one[0].type == .char and one[3].type == .char);
     try testing.expect(in[1].type == .char);
     try testing.expectEqualStrings("@4-11", in[1].informat.?); // char column range
     try testing.expectEqualStrings("date9.", in[2].informat.?); // formatted informat

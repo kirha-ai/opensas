@@ -1,0 +1,1 @@
+ERROR: INFILE COLUMN= on a file that another INFILE statement in the step also names is not supported

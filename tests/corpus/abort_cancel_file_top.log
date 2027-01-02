@@ -1,0 +1,4 @@
+before
+ERROR(expanded L12): Execution terminated by an ABORT CANCEL FILE statement at line 12 column 3.
+_ERROR_=1 _N_=1
+NOTE: The SAS System stopped processing due to receiving a CANCEL request.

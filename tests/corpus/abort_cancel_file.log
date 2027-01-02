@@ -1,0 +1,8 @@
+before_include
+in_inc_macro_before
+ERROR(expanded L5): Execution terminated by an ABORT CANCEL FILE statement at line 5 column 52.
+i=2 _ERROR_=1 _N_=1
+WARNING: Data set WORK.KEEPF was not replaced because this step was stopped
+NOTE: The SAS System stopped processing due to receiving a CANCEL request.
+after_include syserr=6 syscc=6 sysinfo=9
+end syserr=0 syscc=6 sysinfo=0

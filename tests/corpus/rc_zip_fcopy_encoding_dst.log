@@ -1,0 +1,1 @@
+ERROR: FCOPY through a fileref declared with a converting ENCODING= is not supported (the records are not converted)

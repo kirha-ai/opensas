@@ -1,0 +1,2 @@
+ERROR: fileref g is a ZIP fileref: only INFILE, DOPEN/DNUM/DREAD/DCLOSE and FCOPY read it
+ERROR: %include: cannot open file "g"

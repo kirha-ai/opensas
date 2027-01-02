@@ -366,7 +366,7 @@ fn sqlOperandLen(cx: *LenCtx, toks_in: []const Token) ?usize {
         .runtime => if (cat_family) return 200,
     };
     if (eqi(fname, "tranwrd")) return 200;
-    if (isOneOf(fname, &.{ "substr", "substrn", "upcase", "lowcase", "strip", "trim", "trimn", "left", "right", "compress", "translate", "propcase", "reverse", "compbl", "scan", "scanq" }))
+    if (isOneOf(fname, &.{ "substr", "substrn", "upcase", "lowcase", "kupcase", "klowcase", "strip", "trim", "trimn", "left", "right", "compress", "translate", "propcase", "reverse", "compbl", "scan", "scanq" }))
         return sqlExprLen(cx, args[0..first_end]);
     if (eqi(fname, "coalesce")) {
         var best: usize = 0;
@@ -435,7 +435,7 @@ fn sqlConstness(cx: *LenCtx, args: []const Token) enum { constant, runtime, unkn
         if (tkKw(tk, "case") or tkKw(tk, "calculated") or tkKw(tk, "select")) return .runtime;
         if (i + 1 < args.len and args[i + 1].tag == .lparen) {
             if (isOneOf(tk.text, &.{ "coalesce", "tranwrd", "trimn", "substrn", "symget", "rand" })) return .runtime;
-            if (!isOneOf(tk.text, &sql_folded) and !isOneOf(tk.text, &.{ "cat", "cats", "catt", "catx", "ifc", "quote", "upcase", "lowcase", "translate", "propcase", "reverse", "left", "right", "put", "input" })) unknown = true;
+            if (!isOneOf(tk.text, &sql_folded) and !isOneOf(tk.text, &.{ "cat", "cats", "catt", "catx", "ifc", "quote", "upcase", "lowcase", "kupcase", "klowcase", "translate", "propcase", "reverse", "left", "right", "put", "input" })) unknown = true;
             continue;
         }
         if (resolveCol(cx.ds, tk.text) != null) return .runtime;

@@ -118,6 +118,8 @@ const signatures = [_]Sig{
     .{ .name = "filename", .args = "C" },              .{ .name = "fexist", .args = "C" },
     .{ .name = "fileexist", .args = "C" },             .{ .name = "pathname", .args = "C", .ret = 'C' },
     .{ .name = "dopen", .args = "C" },                 .{ .name = "fopen", .args = "CCNC" },
+    .{ .name = "dnum", .args = "N" },                  .{ .name = "dread", .args = "N", .ret = 'C' },
+    .{ .name = "dclose", .args = "N" },                .{ .name = "fcopy", .args = "C" },
     .{ .name = "mopen", .args = "NCCNC" },             .{ .name = "fdelete", .args = "C" },
     .{ .name = "rename", .args = "C" },                .{ .name = "dcreate", .args = "C", .ret = 'C' },
     .{ .name = "dsname", .args = "C", .ret = 'C' },    .{ .name = "fput", .args = "NC" },

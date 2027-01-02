@@ -1,0 +1,58 @@
+A: member list of a ZIP fileref
+fid=1 n=12
+i=1 member="z_last.txt"
+i=2 member="a.csv"
+i=3 member="meta/"
+i=4 member="meta/b.txt"
+i=5 member="deep/er/c.csv"
+i=6 member="my file.txt"
+i=7 member="empty.txt"
+i=8 member="bom.csv"
+i=9 member="crlf.csv"
+i=10 member="nonl.txt"
+i=11 member="Upper.CSV"
+i=12 member="metadata.txt"
+rc=0
+B: DREAD positions
+x0=  e0=1
+xm=  em=1
+x6=  e6=1
+xn=  en=0
+x15=a.csv x24=meta/ x26=meta/ x124= 
+l=200
+C: ids
+f1=1 f2=2 n2=12
+rc=0 na=. ea=1 ra=  eb=1 rc2=70021
+b3=70021 b5=70021 b6=70021 ec=0
+keep= 
+lowest free id: f3=1
+D: a step's handle closes with the step
+opened fid=1
+D: a step's handle closes with the step
+n=. f=1 rc=0
+E: DOPEN failures and name forms
+unassigned f=0 m=ERROR: No logical assign for filename UNDEFD.
+no archive f=0 m=ERROR: Logical name is not available.
+not a zip f=0
+m1=ERROR: The file "tests/corpus/includes/zip_notzip.
+m2=zip" exists and is not a zip file.  The output file must be a zip file.
+f1=1 f2=2 f3=0
+MEMBER= fileref f=1 n=12
+empty archive f=1 n=0
+_ERROR_=0
+F: %SYSFUNC
+d=1 n=12 rc=0
+[z_last.txt][a.csv][meta/][meta/b.txt][deep/er/c.csv][my file.txt][empty.txt][bom.csv][crlf.csv][nonl.txt][Upper.CSV][metadata.txt]
+F: %SYSFUNC
+step id while macro id 1 is open: f=1 n=0
+F: %SYSFUNC
+macro handle 1 after the step: n=12 rc=0 again=70021
+G: a DISK directory
+f=1 n=4
+i=1 m=Mm.txt
+i=2 m=aa.txt
+i=3 m=sub
+i=4 m=zz.txt
+rc=0
+no such directory f=0 m=ERROR: Physical file does not exist, tests/corpus/includes/zip_dir/no_such_dir.
+a plain file f=0 m=ERROR: A component of tests/corpus/includes/zip_dir/aa.txt is not a directory.

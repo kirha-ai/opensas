@@ -23,12 +23,14 @@
 //!     subset. No `&&` indirection, autocall, or string-aware keyword scanning.
 
 const std = @import("std");
+const unicode_case = @import("unicode_case.zig");
 const diag = @import("diag.zig");
 const lex = @import("lexer.zig"); // bindVars re-resolves &vars inside string tokens
 const functions = @import("functions.zig"); // %sysfunc routes to the DATA-step table
 const eval = @import("eval.zig");
 const sas_io = @import("io.zig"); // %PUT wraps at the LINESIZE option
 const format = @import("format.zig"); // %sysfunc output-format apply + error suppression
+const extfiles = @import("extfiles.zig"); // %sysfunc directory handles are macro-scoped
 const sysfunc_args = @import("sysfunc_args.zig"); // %sysfunc argument types and expression evaluation
 const Pdv = @import("pdv.zig").Pdv;
 const Value = @import("value.zig").Value;
@@ -369,6 +371,12 @@ const State = struct {
     /// scan: every statement after %ABORT is dropped from the expanded text and
     /// thus never lexed/executed (NOTE-macroloudlabels).
     aborting: bool = false,
+    /// How many %INCLUDE files are being read (handleInclude). An executed
+    /// ABORT CANCEL FILE clears only the innermost one (FEAT-abortcancel).
+    include_depth: usize = 0,
+    /// ABORT CANCEL FILE ran inside a %INCLUDE file: `returning`/`aborting`
+    /// unwind the scan to that file's handleInclude, which clears all three.
+    cancel_file: bool = false,
     /// How many macro invocations are currently on the stack. Unlike call_depth
     /// (bumped by EVERY process() re-entry — nested %if branches, arg/%let text),
     /// this counts only handleCall bodies, so `%return` can tell whether it is
@@ -525,7 +533,9 @@ const State = struct {
     fileref_fn: ?*const fn ([]const u8) ?[]const u8 = null,
     fileref_bind_fn: ?*const fn ([]const u8, []const u8) void = null,
     fileref_temp_fn: ?*const fn ([]const u8) void = null, // read-time FILENAME TEMP
+    fileref_zip_fn: ?*const fn ([]const u8, []const u8, ?[]const u8) void = null, // read-time FILENAME ZIP (name, archive, MEMBER=)
     fileref_clear_fn: ?*const fn ([]const u8) void = null, // read-time FILENAME CLEAR
+    fileref_encoding_fn: ?*const fn ([]const u8, []const u8) void = null, // read-time FILENAME ENCODING=
 
     /// Open the local symbol table for an invocation of macro `owner`.
     fn pushScope(st: *State, owner: []const u8) Error!void {
@@ -786,6 +796,9 @@ fn seedAutomatics(st: *State) Error!void {
     try st.setVar("sysmacroname", "");
     try st.setVar("sysparm", functions.sysparm_text); // GAP-sysparm-opt: the shared session value (reads are live — getVar)
     try st.setVar("sysver", "9.4"); // language compatibility, not runtime identity
+    // D-038: the session encoding is UTF-8. SAS 9.4 M9 (UTF-8 session) prints
+    // the value in lower case; %let refuses it (read-only, see handleLet).
+    try st.setVar("sysencoding", "utf-8");
     // STAT-COMMON-001: report the actual OpenSAS build, never a SAS build ID.
     // Reuse the CLI's -Dversion / git describe / dev metadata on every target.
     try st.setVar("sysvlong4", "opensas " ++ @import("build_options").version);
@@ -866,6 +879,26 @@ pub const Session = struct {
         try self.st.setVar(name, val);
     }
 
+    /// Delete a variable a PROCEDURE owns, from the symbol table and from the
+    /// SYMGET/SYMEXIST mirror: afterwards `&name` is an unresolved reference
+    /// and `%symexist(name)` is 0. PROC HTTP does this to its status variables
+    /// when a request gets no response (FEAT-prochttp; SAS 9.4 M9 behaviour).
+    /// Not %SYMDEL: that statement refuses the automatic `sys*` names.
+    pub fn dropVar(self: *Session, name: []const u8) void {
+        var buf: [256]u8 = undefined;
+        if (name.len == 0 or name.len > buf.len) return;
+        if (self.st.vars.fetchRemove(std.ascii.lowerString(buf[0..name.len], name))) |kv| {
+            var v = kv.value;
+            v.deinit();
+        }
+        functions.dropLetVar(name);
+    }
+
+    /// The current value of a macro variable, or null when it does not exist.
+    pub fn varValue(self: *Session, name: []const u8) ?[]const u8 {
+        return self.st.getVar(name);
+    }
+
     /// A DATA or PROC step just ran: &SYSERR takes the step's own code (0
     /// clean, 4 a warning, 1012 a failed DATA step or PROC SQL, 3000 another
     /// failed PROC — SAS 9.4) and &SYSCC rises to it, never lower, until a
@@ -873,6 +906,26 @@ pub const Session = struct {
     pub fn stepEnded(self: *Session, code: u32) Error!void {
         try self.st.setVar("syserr", try std.fmt.allocPrint(self.st.a, "{d}", .{code}));
         if (code > 0) try raiseSyscc(&self.st, code);
+    }
+
+    /// An executed ABORT CANCEL ended the program (FEAT-abortcancel, GH#145):
+    /// nothing after the cancelled step is read. The %ABORT halt flags do it:
+    /// every scan loop bails and no macro boundary clears them.
+    pub fn cancelProgram(self: *Session) void {
+        self.st.returning = true;
+        self.st.aborting = true;
+    }
+
+    /// An executed ABORT CANCEL FILE. Inside a %INCLUDE file it clears the
+    /// rest of that file only — "all open macros are closed and execution
+    /// resumes at the next source line" (Statements Ref printed p.18) — and
+    /// this returns true. Outside any %INCLUDE it returns false and the caller
+    /// ends the program (real SAS 9.4 M9: the same as ABORT CANCEL).
+    pub fn cancelFile(self: *Session) bool {
+        if (self.st.include_depth == 0) return false;
+        self.st.cancel_file = true;
+        self.cancelProgram();
+        return true;
     }
 
     /// BUG-sqlintomacrotiming: a later part of a PROC SQL step that was split
@@ -919,12 +972,19 @@ pub const Session = struct {
         self.st.fileref_bind_fn = cb;
     }
 
+    pub fn setFilerefZipBinder(self: *Session, cb: ?*const fn ([]const u8, []const u8, ?[]const u8) void) void {
+        self.st.fileref_zip_fn = cb;
+    }
     pub fn setFilerefTempBinder(self: *Session, cb: ?*const fn ([]const u8) void) void {
         self.st.fileref_temp_fn = cb;
     }
 
     pub fn setFilerefClearer(self: *Session, cb: ?*const fn ([]const u8) void) void {
         self.st.fileref_clear_fn = cb;
+    }
+
+    pub fn setFilerefEncodingBinder(self: *Session, cb: ?*const fn ([]const u8, []const u8) void) void {
+        self.st.fileref_encoding_fn = cb;
     }
 
     pub fn expand(self: *Session, src: []const u8) Error![]const u8 {
@@ -2474,6 +2534,32 @@ fn applyFilenameStmt(st: *State, stmt: []const u8) Error!void {
             if (st.fileref_clear_fn) |clear| clear(name);
             return;
         }
+        if (eqi(device, "zip")) {
+            // ZIP (FEAT-filenamezip): bind the archive and its MEMBER= now, so
+            // a %SYSFUNC(DOPEN()) / %SYSFUNC(FCOPY()) later in the same read
+            // sees the fileref. Options other than MEMBER= are the statement
+            // handler's to validate.
+            const bindZip = st.fileref_zip_fn orelse return;
+            p = skipOptsSpace(stmt, p);
+            if (p >= stmt.len or (stmt[p] != '\'' and stmt[p] != '"')) return;
+            const archive = try parseSasautosSpec(st.a, stmt, &p);
+            if (archive.bare or archive.text.len == 0) return;
+            var member: ?[]const u8 = null;
+            while (true) {
+                p = skipOptsSpace(stmt, p);
+                if (p >= stmt.len or !isNameStart(stmt[p])) break;
+                const opt = parseBareWord(stmt, &p);
+                p = skipOptsSpace(stmt, p);
+                if (p >= stmt.len or stmt[p] != '=') continue; // a flag option
+                p = skipOptsSpace(stmt, p + 1);
+                if (p < stmt.len and (stmt[p] == '\'' or stmt[p] == '"')) {
+                    const v = try parseSasautosSpec(st.a, stmt, &p);
+                    if (eqi(opt, "member")) member = try st.a.dupe(u8, v.text);
+                } else while (p < stmt.len and stmt[p] != ' ' and stmt[p] != ';') p += 1;
+            }
+            bindZip(try st.a.dupe(u8, name), try st.a.dupe(u8, archive.text), member);
+            return;
+        }
         if (!eqi(device, "disk")) return;
         p = skipOptsSpace(stmt, p);
     }
@@ -2481,6 +2567,20 @@ fn applyFilenameStmt(st: *State, stmt: []const u8) Error!void {
     const spec = try parseSasautosSpec(st.a, stmt, &p);
     if (spec.bare or spec.text.len == 0) return;
     bind(try st.a.dupe(u8, name), try st.a.dupe(u8, spec.text));
+    // ENCODING= is bound now too (FEAT-encodingopt): a `%include REF;` read
+    // before this statement executes must already see that the fileref names
+    // a file opensas would have to convert, or it would run it unconverted.
+    const bindEnc = st.fileref_encoding_fn orelse return;
+    while (true) {
+        p = skipOptsSpace(stmt, p);
+        const opt = parseBareWord(stmt, &p);
+        if (opt.len == 0) return;
+        p = skipOptsSpace(stmt, p);
+        if (p >= stmt.len or stmt[p] != '=') continue;
+        p = skipOptsSpace(stmt, p + 1);
+        const val = try parseSasautosSpec(st.a, stmt, &p);
+        if (eqi(opt, "encoding")) bindEnc(name, try st.a.dupe(u8, val.text));
+    }
 }
 
 /// Read-time LIBNAME apply for LIBREF() (GH#67 ISS-libref): `libname REF
@@ -2940,7 +3040,23 @@ fn handleInclude(st: *State, src: []const u8, from: usize, out: *std.ArrayList(u
         if (st.fileref_fn) |resolve| path = resolve(path) orelse path;
     }
     if (readFileText(st.a, path)) |text| {
+        st.include_depth += 1;
+        defer st.include_depth -= 1;
         try process(st, text, out); // splice + expand the included source in place
+        if (st.cancel_file) {
+            // FEAT-abortcancel: ABORT CANCEL FILE ran in this file. Its rest was
+            // dropped (macros it had open are closed); the statements after the
+            // %INCLUDE run (Statements Ref printed p.17: "Other submitted source
+            // statements are executed after the autoexec file or %INCLUDE
+            // file"; real SAS 9.4 M9 ran the steps after it). So the ABORT's
+            // ERROR stays in the log and in the exit code, but does not skip
+            // the later steps as another step error would (D-024).
+            st.cancel_file = false;
+            st.returning = false;
+            st.aborting = false;
+            st.goto_target = null;
+            st.diags.spendStepErrors();
+        }
     } else {
         // Missing %include is a hard ERROR in SAS 9.4 (F5): silently continuing on
         // a NOTE drops code the program expected to run → silent-wrong downstream.
@@ -2955,9 +3071,13 @@ fn handleInclude(st: *State, src: []const u8, from: usize, out: *std.ArrayList(u
 /// single-threaded blocking Io via the portable std.Io.Dir API — CWD-relative and
 /// cross-platform (posix.openat's AT.FDCWD is absent on Windows: BUILD-windows).
 /// Returns null on any open/read error so the caller can degrade to a NOTE.
+/// A leading UTF-8 byte order mark is dropped (BUG-bomkept, GH#146): real SAS
+/// 9.4M9 runs a %INCLUDE file (by fileref and by path) and an autocall member
+/// that start with EF BB BF as if the mark were absent.
 fn readFileText(a: std.mem.Allocator, path: []const u8) ?[]const u8 {
     const io = std.Io.Threaded.global_single_threaded.io();
-    return std.Io.Dir.cwd().readFileAlloc(io, path, a, .limited(1 << 31)) catch null;
+    const text = std.Io.Dir.cwd().readFileAlloc(io, path, a, .limited(1 << 31)) catch return null;
+    return sas_io.stripUtf8Bom(text);
 }
 
 /// `%let name = value ;` — value is macro-expanded then blank-trimmed.
@@ -3134,8 +3254,9 @@ fn handleLet(st: *State, src: []const u8, from: usize) Error!usize {
     // the same SavedVar scope %local uses, so popScope discards it at %mend.
     // &SYSERR belongs to the step driver: SAS 9.4 refuses the assignment and
     // keeps the value.
-    if (eqi(name, "syserr")) {
-        try st.diags.macroErr(0, "Attempt to assign a value to a read-only symbolic variable (SYSERR).", .{});
+    // &SYSENCODING is the session encoding (D-038): the same refusal, same text.
+    if (eqi(name, "syserr") or eqi(name, "sysencoding")) {
+        try st.diags.macroErr(0, "Attempt to assign a value to a read-only symbolic variable ({s}).", .{try upperDup(st.a, name)});
         return if (k < src.len) k + 1 else k;
     }
     if (st.scopes.items.len > 0 and st.findLocal(name) == null and st.getVar(name) == null)
@@ -3843,9 +3964,13 @@ fn computeMacroFn(a: std.mem.Allocator, kind: MacroFn, args: []const []const u8)
     const s = macroArg(args, 0);
     switch (kind) {
         .upcase, .lowcase => {
-            const o = try a.alloc(u8, s.len);
-            for (s, 0..) |c, i| o[i] = if (kind == .upcase) std.ascii.toUpper(c) else std.ascii.toLower(c);
-            return o;
+            // UTF-8 aware (D-038): SAS 9.4 M9 `%upcase` of `C3A961` is `C38941`,
+            // and a mapping that grows by a byte leaves the text as it was
+            // (`%upcase` of `C990` stays `C990`) — the same rule as UPCASE.
+            return if (kind == .upcase)
+                unicode_case.mapInto(a, s, s.len, .upper)
+            else
+                unicode_case.mapInto(a, s, s.len, .lower);
         },
         .left => return std.mem.trimStart(u8, s, " "),
         .trim => return std.mem.trimEnd(u8, s, " "),
@@ -4525,6 +4650,35 @@ fn handleSysfunc(st: *State, src: []const u8, from: usize, out: *std.ArrayList(u
             return pa.end;
         }
     }
+    // FEAT-dcreate: DCREATE is the one %SYSFUNC function here with an effect
+    // OUTSIDE the session, and main.interpret expands the whole program once
+    // up front (silent, discarded — to discover LIBNAMEs) before the real run.
+    // Creating the directory there made the real call find it already present
+    // and return blank. The setup pass (not a Session: plain_put is off) only
+    // names the directory, so a `libname x "%sysfunc(dcreate(d))";` it scans
+    // still sees a path.
+    // ponytail: it assumes success. A call that will fail (blank in the real
+    // run) names a path in the setup scan only, which preloads nothing from a
+    // directory that is absent or not a library — the executed LIBNAME rebinds.
+    if (!st.plain_put and eqi(fname, "dcreate") and fargs.items.len >= 1 and fargs.items.len <= 2) {
+        if (try sas_io.dirCreateTarget(st.a, fargs.items[0], macroArg(fargs.items, 1))) |target|
+            try out.appendSlice(st.a, target.full);
+        return pa.end;
+    }
+    // FEAT-filenamezip: the directory-handle functions and FCOPY. The setup
+    // pass has no filerefs (FILENAME is applied in the real run only) and must
+    // not open a handle or write a file, so there they yield their "nothing
+    // open / nothing done" results: a `%do i=1 %to %sysfunc(dnum(&d))` loop
+    // runs zero times and nothing is logged. In the real run the handle is
+    // macro-scoped — it stays open across steps until its DCLOSE (real SAS).
+    inline for (.{ .{ "dopen", "0" }, .{ "dnum", "0" }, .{ "dread", "" }, .{ "dclose", "0" }, .{ "fcopy", "0" } }) |inert| {
+        if (!st.plain_put and eqi(fname, inert[0])) {
+            try out.appendSlice(st.a, inert[1]);
+            return pa.end;
+        }
+    }
+    extfiles.in_macro = true;
+    defer extfiles.in_macro = false;
     var result = try computeSysfunc(st.a, fname, fargs.items, st.diags);
     if (fmt.len > 0) {
         const put_fn: []const u8 = if (fmt[0] == '$') "putc" else "putn";
@@ -4802,6 +4956,14 @@ fn computeSysfunc(a: std.mem.Allocator, fname: []const u8, args: []const []const
     const s = macroArg(args, 0);
     if (eqi(fname, "upcase")) return computeMacroFn(a, .upcase, args);
     if (eqi(fname, "lowcase")) return computeMacroFn(a, .lowcase, args);
+    // FEAT-klowcase (GH#141): KUPCASE/KLOWCASE are UPCASE/LOWCASE under
+    // another name, with the same buffer rule (SAS 9.4 M9:
+    // `%sysfunc(kupcase(..))` of `C990` stays `C990`). Any other argument
+    // count goes on to the function table, which reports it.
+    // ponytail: SAS takes `%sysfunc(kupcase(a,b))` as the one argument `a,b`
+    // and gives `A,B`; here that is an ERROR.
+    if (args.len == 1 and eqi(fname, "kupcase")) return computeMacroFn(a, .upcase, args);
+    if (args.len == 1 and eqi(fname, "klowcase")) return computeMacroFn(a, .lowcase, args);
     if (eqi(fname, "substr")) return computeMacroFn(a, .substr, args);
     if (eqi(fname, "index")) return computeMacroFn(a, .index, args);
     if (eqi(fname, "scan")) return if (args.len >= 4)
@@ -6292,6 +6454,91 @@ test "BUG-macrosinglequote: %LET stores & inside single quotes unresolved" {
     const outp = try expand(arena.allocator(), "%let q='%let';[&q]", &diags);
     try std.testing.expectEqualStrings("['%let']", outp);
     try std.testing.expect(!diags.hasErrors());
+}
+
+test "FEAT-dcreate: %sysfunc(dcreate()) creates the directory in the real run only, never in the setup expansion" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const io_ = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const root = try tmp.dir.realPathFileAlloc(io_, ".", a);
+    const want = try std.fs.path.join(a, &.{ root, "made" });
+    const src = try std.fmt.allocPrint(a, "[%sysfunc(dcreate(made, {s}))]", .{root});
+    const boxed = try std.fmt.allocPrint(a, "[{s}]", .{want});
+
+    // main.interpret expands the program once before running it. That pass
+    // must name the directory (a LIBNAME it scans needs the path) and create
+    // nothing — else the real call finds it present and returns blank.
+    var d1 = diag.Diagnostics.init(a);
+    try std.testing.expectEqualStrings(boxed, try expand(a, src, &d1));
+    try std.testing.expect(!sas_io.fileExistsRaw(want));
+
+    // The real run (a Session) creates it and yields the pathname; a second
+    // call yields nothing — real SAS 9.4M9: `%put [%sysfunc(dcreate(m1,&w))];`
+    // twice prints the pathname, then `[]`, with no ERROR either time.
+    var d2 = diag.Diagnostics.init(a);
+    var session = Session.init(a, &d2);
+    try std.testing.expectEqualStrings(boxed, try session.expand(src));
+    try std.testing.expect(sas_io.fileExistsRaw(want));
+    try std.testing.expectEqualStrings("[]", try session.expand(src));
+    try std.testing.expect(!d2.hasErrors());
+}
+
+test "FEAT-filenamezip: %sysfunc directory handles and FCOPY do nothing in the setup expansion; a Session binds FILENAME ZIP at read time and keeps its handles across steps" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const Refs = struct {
+        var name: []const u8 = "";
+        var path: []const u8 = "";
+        var member: ?[]const u8 = null;
+        fn bind(n: []const u8, p: []const u8, m: ?[]const u8) void {
+            name = n;
+            path = p;
+            member = m;
+        }
+        fn info(n: []const u8) ?extfiles.FilerefInfo {
+            if (name.len == 0 or !eqi(n, name)) return null;
+            return .{ .path = path, .zip = true, .member = member };
+        }
+        fn noPath(_: []const u8, _: []const u8) void {}
+    };
+    Refs.name = "";
+    extfiles.reset();
+    extfiles.fileref_info_fn = Refs.info;
+    defer {
+        extfiles.fileref_info_fn = null;
+        extfiles.reset();
+    }
+    const stmt = "filename zr zip \"tests/corpus/includes/zip_main.zip\" lrecl=100 member=\"a.csv\";";
+    const calls = "[%sysfunc(dopen(zr))][%sysfunc(dnum(1))][%sysfunc(dread(1,2))][%sysfunc(dclose(1))][%sysfunc(dclose(1))]";
+
+    // The setup pass (main.interpret's first, discarded expansion) binds no
+    // fileref, opens no handle and logs nothing: every call is its inert value.
+    var d1 = diag.Diagnostics.init(a);
+    try std.testing.expectEqualStrings(stmt ++ "[0][0][][0][0][0]", try expand(a, stmt ++ calls ++ "[%sysfunc(fcopy(zr,nowhere))]", &d1));
+    try std.testing.expectEqual(@as(usize, 0), d1.list.items.len);
+    try std.testing.expectEqualStrings("", Refs.name);
+
+    // The real run: the FILENAME ZIP statement is bound when it is READ, with
+    // its MEMBER=, so the %SYSFUNC calls after it see the fileref. Real SAS
+    // 9.4M9 on this archive: d=1 n=12, member 2 is a.csv, rc=0, then 70021.
+    var d2 = diag.Diagnostics.init(a);
+    var session = Session.init(a, &d2);
+    session.setFilerefBinder(Refs.noPath);
+    session.setFilerefZipBinder(Refs.bind);
+    _ = try session.expand(stmt);
+    try std.testing.expectEqualStrings("zr", Refs.name);
+    try std.testing.expectEqualStrings("tests/corpus/includes/zip_main.zip", Refs.path);
+    try std.testing.expectEqualStrings("a.csv", Refs.member.?);
+    try std.testing.expectEqualStrings("[1][12][a.csv][0][70021]", try session.expand(calls));
+    // a %SYSFUNC handle outlives a DATA step's end
+    try std.testing.expectEqualStrings("[1]", try session.expand("[%sysfunc(dopen(zr))]"));
+    extfiles.closeStepHandles();
+    try std.testing.expectEqualStrings("[12][0]", try session.expand("[%sysfunc(dnum(1))][%sysfunc(dclose(1))]"));
+    try std.testing.expect(!d2.hasErrors());
 }
 
 test "BUG-macrosinglequote: single quotes mask & and % in every macro context" {
@@ -8348,6 +8595,23 @@ test "BUG-macropctmask: %-escaped specials fold to literals inside quoting fns" 
     const out = try expand(a, "%let x=%str(a%%b%%c);%let y=&x;[&y]", &diags);
     try std.testing.expectEqualStrings("[a%b%c]", out);
     try std.testing.expectEqualStrings("", try diags.render());
+}
+
+test "FEAT-sessionutf8: &SYSENCODING is utf-8 and read-only; %UPCASE/%LOWCASE fold UTF-8" {
+    // SAS 9.4 M9 (UTF-8 session): `%put enc=&sysencoding;` → `enc=utf-8`;
+    // `%let sysencoding=latin1;` → the ERROR below, value kept (D-038).
+    try expectExpand("[&sysencoding]", "[utf-8]");
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var diags = diag.Diagnostics.init(a);
+    const out = try expand(a, "%let SysEncoding=latin1;[&sysencoding]", &diags);
+    try std.testing.expectEqualStrings("[utf-8]", out);
+    try std.testing.expect(std.mem.indexOf(u8, try diags.render(), "Attempt to assign a value to a read-only symbolic variable (SYSENCODING).") != null);
+    // é a → É A and back; ɐ (C990) would grow by a byte and stays.
+    try expectExpand("%upcase(\xC3\xA9a)%qupcase(\xC3\xA9a)", "\xC3\x89A\xC3\x89A");
+    try expectExpand("%lowcase(\xC3\x89A)%qlowcase(\xC3\x89A)", "\xC3\xA9a\xC3\xA9a");
+    try expectExpand("%upcase(\xC9\x90)", "\xC9\x90");
 }
 
 test "GAP-macroautovars: automatic macro variables are seeded" {

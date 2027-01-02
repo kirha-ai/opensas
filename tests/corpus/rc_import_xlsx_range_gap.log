@@ -1,0 +1,4 @@
+UNSUPPORTED: PROC IMPORT: RANGE "myname" (a named range) is not supported — give the cell area, "Sheet$A1:C9"
+UNSUPPORTED: PROC IMPORT: RANGE "Table 1$A4:B3x" is not supported — a cell area is "Sheet$A1:C9" with plain cell references (the end may be 0 = the last used row and column)
+UNSUPPORTED: PROC IMPORT XLSX: a numeric cell (3.5) as a column name is not supported unless it is a whole number
+UNSUPPORTED: PROC IMPORT XLSX: numeric cell 0.30000000000000004 in the character column m is not supported — SAS re-renders the number and opensas only carries a plain decimal of at most 15 digits

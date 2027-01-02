@@ -21,6 +21,7 @@
 //! consumer, not a plugin registry.
 
 const std = @import("std");
+const unicode_case = @import("unicode_case.zig");
 const ast = @import("ast.zig");
 const diag = @import("diag.zig");
 const pdv_mod = @import("pdv.zig");
@@ -420,6 +421,41 @@ pub const Evaluator = struct {
         // `of _numeric_ / _all_ / _character_` — the parser leaves the special
         // list name; expand it here to the current PDV's matching variables (the
         // runtime list can't be known at parse time). Skip automatic/helper vars.
+        // FEAT-sessionutf8 (D-038): UPCASE/LOWCASE write into a buffer as long
+        // as the ARGUMENT and keep only the whole characters that fit — it
+        // matters for the few mappings that grow by a byte (unicode_case.mapInto
+        // has the SAS 9.4 M9 runs). That length is known here for a literal
+        // (its own bytes) and for a declared char variable (its width; the
+        // value is stored unpadded, so the trailing blanks are the room). Any
+        // other argument, and all-ASCII text, takes the ordinary path below.
+        // FEAT-klowcase (GH#141): KUPCASE/KLOWCASE are the same functions
+        // under another name (see charfns.zig `mapCase`).
+        if (c.args.len == 1 and (c.args[0] == .str or c.args[0] == .variable)) {
+            const eqi = std.ascii.eqlIgnoreCase;
+            const up = eqi(c.name, "upcase") or eqi(c.name, "kupcase");
+            if (up or eqi(c.name, "lowcase") or eqi(c.name, "klowcase")) blk: {
+                const width: usize = switch (c.args[0]) {
+                    .str => |lit| lit.len,
+                    .variable => |nm| w: {
+                        const vr = self.pdv.vars.items[self.pdv.indexOf(nm) orelse break :blk];
+                        if (vr.type != .char or vr.len == 0) break :blk;
+                        break :w vr.len;
+                    },
+                    else => unreachable,
+                };
+                const v = try self.eval(&c.args[0]);
+                if (v != .str) break :blk;
+                const ascii = for (v.str) |b| {
+                    if (b >= 0x80) break false;
+                } else true;
+                if (ascii) break :blk;
+                const n = @max(width, v.str.len);
+                const out = if (up) try unicode_case.mapInto(self.arena, v.str, n, .upper) else try unicode_case.mapInto(self.arena, v.str, n, .lower);
+                // A variable's value is unpadded everywhere else; a literal
+                // keeps its own length, as it did before.
+                return .{ .str = if (c.args[0] == .variable) std.mem.trimEnd(u8, out, " ") else out };
+            }
+        }
         var argv: std.ArrayList(Value) = .empty;
         // BUG-prxmatchpad (GH#28): the SUBJECT of a PRX function — prxmatch(rx,
         // subject), prxchange(rx, times, subject), prxposn(rx, n, source) — is a

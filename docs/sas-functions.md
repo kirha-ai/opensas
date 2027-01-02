@@ -6,7 +6,7 @@ tracker: `[x]` = implemented in opensas with a fixture; `[ ]` = TODO.
 When a dev implements a function they read ONLY that function's Dictionary page
 for exact semantics, add a corpus fixture, and tick it here.
 
-**Coverage: 471/472 feasible (99.8%) — 144 marked [~] N/A (Git/SOAP/MODULE/file-I/O/memory/OS); 616 total documented**
+**Coverage: 472/472 feasible (100%) — 144 marked [~] N/A (Git/SOAP/MODULE/file-I/O/memory/OS); 616 total documented**
 
 Truly out-of-scope for a CSV/in-memory interpreter (memory PEEK/POKE, external
 DB/file engines, Git, GTL-only) may be marked `[~]` N/A with a one-line reason;
@@ -17,9 +17,16 @@ they don't block 100% of the *feasible* set.
 > **Reading one function's spec (avoid context rot):** do NOT open the whole
 > manual. Find the function's page in the reference and read ONLY it.
 
-> **Both unblock levers LANDED (Phase-F-final, bfa2039) — zero `[ ]` remained at
-> that point. One has since been reopened: DCREATE, moved out of N/A because our
-> own code cites its absence as the reason for a D-002 carve-out (FEAT-dcreate).**
+> **Both unblock levers LANDED (Phase-F-final, bfa2039) — zero `[ ]` remain.
+> DCREATE was moved out of N/A and implemented (FEAT-dcreate): it is the
+> portable way for a program to create a directory, since `X` is inert (D-022).
+> DOPEN, DNUM, DREAD, DCLOSE and FCOPY were moved out of N/A and implemented
+> (FEAT-filenamezip, GH#139) for ZIP and DISK filerefs: the read side of the
+> FILENAME ZIP access method needs them. Their rules and the real-SAS runs
+> behind them are in `src/extfiles.zig`. Not modelled: SAS reports "ERROR: At
+> least one file associated with fileref X is still in use." when a fileref is
+> cleared while a DOPEN id on it is open (or was left open by a DATA step that
+> has ended) and then refuses to reassign the name; opensas clears quietly.**
 > - **CALL routines (lever 1):** DONE. Mutation dispatch lives in `exec.runCall`
 >   (out-arg write-back incl. array elements); RNG stream state (Lehmer +
 >   MT19937 via CALL STREAMINIT) lives in evaluator state; PRX routines dispatch
@@ -186,8 +193,8 @@ they don't block 100% of the *feasible* set.
 - [x] DATEPART
 - [x] DATETIME
 - [x] DAY
-- [~] DCLOSE   (N/A: external directory I/O)
-- [ ] DCREATE   (FEAT-dcreate — its absence forces the D-002 carve-out at main.zig:1028/9346)
+- [x] DCLOSE   (0, or 70021 for an id that is not open)
+- [x] DCREATE
 - [x] DEPDB
 - [x] DEPDBSL
 - [x] DEPSL
@@ -202,12 +209,12 @@ they don't block 100% of the *feasible* set.
 - [~] DINFO   (N/A: external directory I/O)
 - [x] DIVIDE
 - [~] DLGCDIR   (N/A: OS/engine external)
-- [~] DNUM   (N/A: external directory I/O)
-- [~] DOPEN   (N/A: external directory I/O)
+- [x] DNUM   (the member count of a DOPEN id)
+- [x] DOPEN   (a ZIP fileref: the archive's members in archive order; a DISK directory fileref: its members, sorted by byte value where SAS uses file-system order. DATA-step ids close with the step, %SYSFUNC ids are a separate set. Gap: Zip64 archives)
 - [~] DOPTNAME   (N/A: external directory I/O)
 - [~] DOPTNUM   (N/A: external directory I/O)
 - [~] DOSUBL   (N/A: submits SAS code — engine)
-- [~] DREAD   (N/A: external directory I/O)
+- [x] DREAD   (the n-th member name; a fractional n rounds up)
 - [x] DROPNOTE
 - [x] DSNAME
 - [~] DSNCATLGD   (N/A: OS/engine external)
@@ -224,7 +231,7 @@ they don't block 100% of the *feasible* set.
 - [~] FAPPEND   (N/A: external file I/O)
 - [~] FCLOSE   (N/A: external file I/O)
 - [~] FCOL   (N/A: external file I/O)
-- [~] FCOPY   (N/A: external file I/O)
+- [x] FCOPY   (record copy: a ZIP member or a DISK file to a DISK/TEMP fileref, LRECL truncation with rc -7440230. Gaps: a ZIP target; RECFM=N byte copy; Zip64, encrypted and non-deflate members)
 - [~] FDELETE   (N/A: external file I/O)
 - [x] FETCH
 - [x] FETCHOBS
@@ -383,7 +390,9 @@ they don't block 100% of the *feasible* set.
 - [~] JSONPP   (N/A: file-I/O (input/output files/filerefs), not in-memory)
 - [x] JULDATE
 - [x] JULDATE7
-- [x] KCVT   (UTF-8 <-> Latin-1/ISO-8859-1 + identity; other pairs are a named gap — GAP-kcvt)
+- [x] KCVT   (UTF-8 <-> WLATIN1/LATIN1, both Windows-1252 on SAS 9.4 M9, + identity; other pairs are a named gap — GAP-kcvt, tables in src/transcode.zig)
+- [x] KLOWCASE   (same function as LOWCASE in a UTF-8 session, D-038; fixture klowcase_kupcase)
+- [x] KUPCASE   (same function as UPCASE in a UTF-8 session, D-038; fixture klowcase_kupcase)
 - [x] KURTOSIS
 - [x] LAG
 - [x] LARGEST
@@ -412,7 +421,7 @@ they don't block 100% of the *feasible* set.
 - [x] LOGISTIC
 - [x] LOGPDF
 - [x] LOGSDF
-- [x] LOWCASE
+- [x] LOWCASE   (UTF-8 aware, D-038: non-ASCII letters change case as in a SAS 9.4 UTF-8 session; fixtures session_utf8_case, session_utf8_case_table)
 - [x] LPERM
 - [x] LPNORM
 - [x] MAD
@@ -487,7 +496,7 @@ they don't block 100% of the *feasible* set.
 - [x] PROBNEGB
 - [x] PROBNORM
 - [x] PROBT
-- [x] PROPCASE
+- [x] PROPCASE   (UTF-8 aware, D-038: non-ASCII letters change case as in a SAS 9.4 UTF-8 session; fixtures session_utf8_case, session_utf8_case_table)
 - [x] PRXCHANGE
 - [x] PRXMATCH
 - [x] PRXPAREN
@@ -595,7 +604,7 @@ they don't block 100% of the *feasible* set.
 - [x] TZONES2U
 - [x] TZONEU2S
 - [x] UNIFORM
-- [x] UPCASE
+- [x] UPCASE   (UTF-8 aware, D-038: non-ASCII letters change case as in a SAS 9.4 UTF-8 session; fixtures session_utf8_case, session_utf8_case_table)
 - [x] URLDECODE
 - [x] URLENCODE
 - [x] USS

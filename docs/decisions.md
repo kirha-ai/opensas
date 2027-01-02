@@ -69,6 +69,18 @@ header or function comment), with its guard and its check.
   with its return code, including 0 (`abort return 3` exits 3). It has no effect
   if its step is skipped: default SYNTAXCHECK can skip it after an earlier step
   error; NOSYNTAXCHECK can make it reachable (D-024).
+  ABORT CANCEL (user ruling, 2026-12-31, GH#145): an executed ABORT CANCEL ends
+  the run with exit code 1. It is not an override: the ABORT writes an ERROR
+  and the normal classification applies (a gap reported before it still
+  gives 2). Its `n` goes to `&SYSINFO`, never to the exit code. Nothing after
+  the step runs — no step, global statement or macro statement, under
+  SYNTAXCHECK and NOSYNTAXCHECK alike (Statements reference, ABORT, batch
+  mode: "terminates the entire SAS program"). CANCEL FILE inside a %INCLUDE
+  file drops only the rest of that file: the statements after the %INCLUDE
+  run, steps included (same reference: "Other submitted source statements are
+  executed after the ... %INCLUDE file"), and the exit code is still 1.
+  Outside a %INCLUDE file it is CANCEL. Like the other forms it has no effect
+  if its step is skipped. Check: tests/corpus/abort_cancel*.sas.
   Check: `diag.exitCode` and `main.processExitCode` tests.
 - D-010 The board carries OPEN work only; after a task passes the authoritative
   gate, clear its ID from dependent tasks (unblocking any whose last dependency
@@ -562,3 +574,62 @@ header or function comment), with its guard and its check.
   (stdout). A corpus fixture's `<name>.txt` is checked
   against stdout (absent means stdout must be empty) and `<name>.log` against
   stderr (absent means stderr is not checked).
+
+- D-038 **THE SESSION ENCODING IS UTF-8** (user ruling, 2026-12-31; GH#147)
+  [files: src/unicode_case.zig, src/transcode.zig, src/eval.zig, src/functions.zig,
+  src/charfns.zig, src/format.zig, src/macro.zig] opensas used to pass bytes through without
+  saying which encoding it took them to be. They are UTF-8, as in a SAS 9.4
+  session started with `ENCODING=UTF-8`. What follows:
+  `&SYSENCODING` is `utf-8` and read-only. UPCASE, LOWCASE, PROPCASE,
+  `$UPCASE.` (format and informat), `%UPCASE`, `%LOWCASE` and their Q forms
+  change the case of non-ASCII letters; the mappings are the ones SAS 9.4 M9
+  applies, measured over every code point, and live with their length rules
+  in `src/unicode_case.zig`, the one place for case mapping of VALUES.
+  `ENCODING="utf-8"` on INFILE, FILE or FILENAME is a pass-through and any
+  other value converts to or from UTF-8 (FEAT-encodingopt). The names and
+  byte tables are in `src/transcode.zig`, the one place for transcoding,
+  shared with KCVT: on SAS 9.4 M9 LATIN1 is the same table as WLATIN1
+  (Windows-1252, 80 is the euro sign), not ISO-8859-1; do not "fix" it. SAS NAMES
+  (variables, data sets, formats, macros) are not affected: they stay ASCII
+  case-insensitive through `std.ascii`. The case-insensitive modifier `i` of
+  FIND, FINDW, FINDC, COUNT, COUNTC, COUNTW, COMPARE, COMPRESS, SCAN, VERIFY,
+  COMPLEV, COMPGED and of a PRX pattern folds ASCII letters only in a SAS
+  UTF-8 session, so those stay on `std.ascii` too; do not "fix" them. A byte
+  that is not valid UTF-8 passes through unchanged (SAS replaces it with
+  U+FFFD or drops it). A function that counts or cuts by character is checked
+  against SAS one at a time before it changes.
+  Check: tests/corpus/session_utf8_case.sas and session_utf8_case_table.sas
+  (expected output from SAS 9.4 M9); unicode_case.zig tests "FEAT-sessionutf8".
+
+- D-039 **PROC HTTP: THE NETWORK IS ON BY DEFAULT; `--no-network` TURNS IT OFF
+  AND ONLY THE COMMAND LINE CAN** (user ruling, 2026-12-31, GH#138)
+  [files: src/main.zig, src/http.zig, src/wasm.zig]
+  1. Network access is ON by default, as in SAS 9.4: PROC HTTP runs with no
+     extra option.
+  2. `opensas --no-network <file.sas>` turns it off. It is a command-line
+     option, set by whoever starts opensas (`main.g_no_network`, written in
+     `main` and nowhere else). A SAS program cannot turn network access back
+     on: no OPTIONS statement, macro or function may change it. Same shape as
+     the SAS `-LOCKDOWN` start-up option, under which "the HTTP procedure does
+     not execute" (Procedures Guide, HTTP Procedure, Restrictions).
+  3. With `--no-network`, PROC HTTP is an ERROR that names the option and the
+     run ends with exit code 1, not 2: the feature exists and was switched off
+     for this run, so it is not an opensas gap (D-009).
+  4. With the network on there is NO limit on the address: any host, `http`
+     and `https`, redirects followed. **`--no-network` is the setting for
+     running a program that is not trusted.** A program that is run with the
+     network on can send whatever it can read to any server.
+  5. The first version supports only `URL=`, `METHOD=` GET and POST, `OUT=`
+     fileref, `IN=` quoted string, the HEADERS statement, and
+     SYS_PROCHTTP_STATUS_CODE / SYS_PROCHTTP_STATUS_PHRASE. Every other PROC
+     HTTP option or statement SAS documents is a NAMED gap (ERROR naming it,
+     exit code 2): list `http_gap_options` in main.zig. Do not make one of them
+     inert, not even the cache options that would be no-ops here.
+  Fixed with it, and not to be loosened: the response is received whole before
+  OUT= is written (a failed or cut-off download is an ERROR and leaves no
+  partial file); the log gets one NOTE per request with method, URL, status
+  and bytes, and never a header value or the request body; a credential header
+  (Authorization, Cookie) is not sent on when a redirect leaves the host; the
+  wasm build has no sockets, so PROC HTTP is an ERROR there (exit code 2).
+  Check: main.zig tests "FEAT-prochttp …" (a server on 127.0.0.1; no test uses
+  the internet) and corpus fixtures `prochttp_*`.

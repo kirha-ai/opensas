@@ -1,0 +1,10 @@
+NOTE: Invalid numeric data, '1 2 3'.
+scalar ?? x1=. _ERROR_=0
+in missing() m=1 _ERROR_=0
+array elem ?? x3=. _ERROR_=0
+cond true _ERROR_=0
+single ? x4=. _ERROR_=1
+w.d ?? x5=. _ERROR_=0
+no modifier x6=. _ERROR_=1
+stmt ? x=. _ERROR_=1
+stmt ?? x=. _ERROR_=0

@@ -1,0 +1,1 @@
+ERROR: FCOPY into a ZIP fileref is not supported (the ZIP access method is read-only)

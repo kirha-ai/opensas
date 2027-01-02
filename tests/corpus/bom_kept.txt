@@ -1,0 +1,62 @@
+A: INFILE by fileref, DSD list input
+_N_=1 h=6B202020
+_N_=2 h=61202020
+_N_=3 h=EFBBBF7A
+B: INFILE by path, column input, LENGTH=, _INFILE_
+_N_=1 h=6B2C6E l=3 il=3
+_N_=2 h=612C31 l=3 il=3
+_N_=3 h=EFBBBF l=6 il=6
+C: LRECL=4 counts after the mark
+_N_=1 il=4 h=61626364
+_N_=2 il=4 h=6768696A
+D: FIRSTOBS=2
+_N_=1 h=612C31
+_N_=2 h=EFBBBF
+E: a file holding only the mark is one empty record
+_N_=1 il=0
+F: no mark, unchanged
+_N_=1 h=6B202020
+_N_=2 h=61202020
+G: PROC IMPORT CSV
+                          The CONTENTS Procedure
+
+Data Set Name  i1
+Observations   2
+Variables      2
+
+k n
+G: PROC IMPORT CSV
+_N_=1 h=61202020 n=1
+_N_=2 h=EFBBBF7A n=2
+H: PROC IMPORT CSV GETNAMES=NO DATAROW=1
+_N_=1 h=6B202020 VAR2=n
+_N_=2 h=61202020 VAR2=1
+_N_=3 h=EFBBBF7A VAR2=2
+I: PROC IMPORT TAB
+                          The CONTENTS Procedure
+
+Data Set Name  i3
+Observations   1
+Variables      2
+
+k n
+J: PROC IMPORT DLM
+                          The CONTENTS Procedure
+
+Data Set Name  i4
+Observations   1
+Variables      2
+
+k n
+K: PROC IMPORT CSV, no mark, unchanged
+                          The CONTENTS Procedure
+
+Data Set Name  i5
+Observations   1
+Variables      2
+
+k n
+L: %INCLUDE by fileref and by path
+included step ran
+L: %INCLUDE by fileref and by path
+included step ran

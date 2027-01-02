@@ -143,6 +143,9 @@ filename_stmt  = "FILENAME" fileref [ device ] [ quoted_path ]
                  name=value options (GAP-filenameopt): LRECL= honored — the
                  record length a FILE wraps at and an INFILE truncates to
                  (BUG-infilelrecl, fixture infile_lrecl), also on FILENAME TEMP;
+                 ENCODING= honored — the file's encoding for every INFILE and
+                 FILE through the fileref, whose own ENCODING= wins
+                 (FEAT-encodingopt, fixture infile_encoding);
                  TERMSTR=CRLF|CR|LF|NL / RECFM=V accepted inert — the reader
                  splits on \n and trims \r, observing none of them;
                  RECFM=<fixed-length> and any unknown option FAIL
@@ -437,6 +440,13 @@ infile_option  = "DLM" "=" value | "DELIMITER" "=" value | "DSD"   (* opensas: h
                | "LENGTH" "=" name                              (* opensas: honored — temp
                  var, the length of the record INPUT last read; retained, 0 before
                  the first INPUT (BUG-infilelrecl, fixture infile_lrecl) *)
+               | "COLUMN" "=" name | "COL" "=" name            (* opensas: honored — temp
+                 var, the column of the input pointer after the last INPUT; 1
+                 before the first INPUT, retained (FEAT-infilecolumn, fixture
+                 infile_column). Named gaps, rc 2 (fixture rc_infile_column_gaps):
+                 with list input of a record holding a tab, a date informat read
+                 starting on a blank, a DSD field with text after its closing
+                 quote, or a second INFILE naming the same file *)
                | "DLMSTR" "=" value                             (* documented but NOT
                  implemented (printed p.128) — NAMED gap, rc 2
                  (GAP-ebnfholes-tick356, fixture rc_infile_dlmstr). NOT marked *)
@@ -447,8 +457,16 @@ infile_option  = "DLM" "=" value | "DELIMITER" "=" value | "DSD"   (* opensas: h
                  p.130) but NOT implemented — named gaps, rc 2 (GAP-infileoptrc /
                  GAP-infileeov, fixtures rc_infile_eof, rc_infile_eov).
                  NOT marked *)
+               | "ENCODING" "=" value                           (* opensas: honored —
+                 UTF-8 (the session encoding, D-038) is a pass-through; WLATIN1
+                 and LATIN1 and their aliases (both Windows-1252 on SAS 9.4 M9)
+                 convert each record to UTF-8 before LRECL= counts; any other
+                 name SAS accepts is a NAMED gap, rc 2; a name SAS rejects is
+                 rc 1 (FEAT-encodingopt, fixtures infile_encoding,
+                 infile_encoding_bom_conflict, rc_infile_encoding_gap,
+                 rc_infile_encoding_invalid; names in src/transcode.zig) *)
                | "EXPANDTABS" | "NOEXPANDTABS" | "RECFM" "=" value
-               | "FILEVAR" "=" name | "LENGTH" "=" name | "ENCODING" "=" value
+               | "FILEVAR" "=" name | "LENGTH" "=" name
                  (* documented INFILE options (Statements: INFILE; the
                    GAP-inputlow-tick287 F11 batch) that CORRECTLY fail loud by
                    name — but today via the rc-1 unknown-option catch-all below,
@@ -516,6 +534,12 @@ file_option    = "DLM" "=" value | "DELIMITER" "=" value | "DSD"   (* opensas: h
                | "LRECL" "=" number                              (* opensas: external
                  files only — the line length PUT wraps at (default OPTIONS LRECL=, 32767; also
                  taken from FILENAME LRECL=) (put_linesize) *)
+               | "ENCODING" "=" value                            (* opensas: external
+                 files only — the UTF-8 lines are converted as they are written
+                 (WLATIN1/LATIN1; UTF-8 writes them as they are, no byte order
+                 mark); a character the target cannot hold is written 1A with a
+                 WARNING, rc 1 (FEAT-encodingopt, fixtures infile_encoding,
+                 file_encoding_lossy) *)
                | "MOD" | "PRINT" | "FOOTNOTES" | "NOFOOTNOTES"     (* documented FILE
                  options (Statements: FILE — MOD appends to an existing file,
                  PRINT routes print-formatted output, FOOTNOTES|NOFOOTNOTES
@@ -534,14 +558,21 @@ output_stmt    = "OUTPUT" { dataset } ";" ;                        (* opensas *)
 return_stmt    = "RETURN" ";" ;                                   (* opensas *)
 delete_stmt    = "DELETE" ";" ;                                    (* opensas *)
 stop_stmt      = "STOP" ";" ;                                      (* opensas *)
-abort_stmt     = "ABORT" [ "ABEND" | "RETURN" ] [ number ] ";" ;   (* opensas: every arm
+abort_stmt     = "ABORT" [ "ABEND" | "CANCEL" [ "FILE" ] | "RETURN" ] [ number ] [ "NOLIST" ] ";" ;   (* opensas: every arm
                    honored, incl. the optional-rc-after-RETURN arm — `abort return;`
                    (no n) is legal SAS (Statements Ref printed p.16, marker "=== pdf
                    27 ==="; the doc's own z/OS example runs it bare, printed p.19)
                    and takes the no-n error-condition default rc 1, ABEND-no-n's
                    exec-side default (GAP-ebnfholes-tick356, fixture
                    abort_return_norc). A NON-number after RETURN stays a loud typo.
-                   NOLIST / CANCEL are outside this grammar body and still fail loud. *)
+                   CANCEL [FILE] [n] [NOLIST] (FEAT-abortcancel, GH#145; Statements
+                   Ref printed pp.16-18; fixtures abort_cancel*): an executed one
+                   writes the ERROR line with its line and column and the variable
+                   listing (NOLIST: a NOTE instead), puts n in &SYSINFO and ends
+                   the program, exit code 1 (D-009); CANCEL FILE inside a %INCLUDE
+                   file drops only the rest of that file. NOLIST is taken on
+                   every form and must be last; ABORT / ABEND / RETURN print no
+                   variable listing here, so theirs has nothing to suppress. *)
                  (* terminates processing like STOP — abort; (ctl_abort), abort
                    return 3; (abort_rc) and abort abend; all end the run; the rc
                    IS the process exit code (probes: abend 4 → exit 4, return 3

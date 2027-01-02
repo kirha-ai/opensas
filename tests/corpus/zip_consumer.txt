@@ -1,0 +1,15 @@
+members
+Obs   member
+
+  1   metadata.txt
+  2   readings.csv
+read from readings.csv
+Obs   a        b
+
+  1   north   10
+  2   south   20
+  3   east    30
+read from readings.csv
+a=north h=6E6F727468 b=10
+a=south h=736F757468 b=20
+a=east h=6561737420 b=30

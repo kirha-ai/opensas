@@ -24,6 +24,7 @@ const std = @import("std");
 const Io = std.Io;
 const sas = @import("sas");
 const build_options = @import("build_options"); // build.zig: `-Dversion=` / git describe / "dev" (GH#10)
+const http = @import("http.zig"); // PROC HTTP transport (FEAT-prochttp); its sockets are not compiled for wasm
 
 const Token = sas.lexer.Token;
 const max_file: Io.Limit = .limited(1 << 31);
@@ -49,6 +50,10 @@ pub fn main(init: std.process.Init) !void {
             if (ai + 1 >= args.len or args[ai + 1].len == 0) usageExit("--graphics-dir requires a directory", "");
             ai += 1;
             graphics_dir = args[ai];
+        } else if (std.mem.eql(u8, args[ai], "--no-network")) {
+            // D-039: the ONE place this is ever set. Whoever starts opensas
+            // decides; nothing a SAS program can write turns it back off.
+            g_no_network = true;
         } else if (std.mem.eql(u8, args[ai], "--version") or std.mem.eql(u8, args[ai], "-V")) {
             // GH#10 ISS-versionflag: SHORT-CIRCUIT before the input file is even
             // opened — `sas --version anything.sas` still prints, and the old
@@ -105,7 +110,7 @@ pub fn main(init: std.process.Init) !void {
 
 /// A command line opensas cannot act on: say why, show the usage, exit 1.
 fn usageExit(why: []const u8, what: []const u8) noreturn {
-    std.debug.print("opensas: {s}{s}\nusage: opensas [--sasautos <dir>] [--graphics-dir <dir>] <file.sas>\n", .{ why, what });
+    std.debug.print("opensas: {s}{s}\nusage: opensas [--sasautos <dir>] [--graphics-dir <dir>] [--no-network] <file.sas>\n", .{ why, what });
     std.process.exit(1);
 }
 
@@ -224,6 +229,7 @@ pub fn interpret(a: std.mem.Allocator, out: *std.ArrayList(u8), diags: *sas.diag
     // format flags above came to leak there.
     g_failed = false;
     sas.exec.g_abort_rc = null; // clear any prior run's ABORT (BUG-abortreturncode)
+    sas.exec.g_abort_cancel = null; // …and its ABORT CANCEL (FEAT-abortcancel)
     temporary_filenames = .empty;
     read_time_temps = .empty;
     temp_alloc = a;
@@ -288,13 +294,22 @@ pub fn interpret(a: std.mem.Allocator, out: *std.ArrayList(u8), diags: *sas.diag
     // output) is run afterwards. CALL SYMPUT vars feed back into the session so
     // later macro code (%put/%if/%do &n) sees them.
     var session = sas.macro.Session.init(a, diags);
-    session.setFilerefResolver(findFileref);
+    session.setFilerefResolver(findFilerefUnconverted);
     session.setFilerefBinder(registerFilerefReadTime);
     session.setFilerefTempBinder(registerTemporaryFilenameReadTime);
+    session.setFilerefZipBinder(registerZipFilerefReadTime);
     session.setFilerefClearer(clearFileref);
+    session.setFilerefEncodingBinder(registerFilerefEncodingReadTime);
     // PATHNAME() resolves filerefs through the same registry (BUG-pathnamefileref).
-    sas.functions.fileref_path_fn = findFileref;
+    sas.functions.fileref_path_fn = findFilerefAnyDevice;
     defer sas.functions.fileref_path_fn = null;
+    // DOPEN/DNUM/DREAD/DCLOSE/FCOPY (FEAT-filenamezip) need the device too.
+    sas.extfiles.reset(); // no directory handle survives into a new run
+    sas.extfiles.fileref_info_fn = filerefInfo;
+    defer {
+        sas.extfiles.fileref_info_fn = null;
+        sas.extfiles.reset();
+    }
     // GH#13 GAP-callexecutemacro: publish the run's Session to the macro layer
     // so exec.zig's CALL EXECUTE can macro-process its argument at CALL TIME
     // (Macro Language: Reference printed p.123 — macro elements execute
@@ -403,6 +418,9 @@ fn pendingYearcutoff(toks: []const Token) ?i64 {
 /// back into the macro session.
 fn runExpanded(ctx: *StepCtx, text: []const u8) sas.diag.Error!void {
     const a = ctx.a;
+    // ENDSAS or an executed ABORT CANCEL ended the program: the text left
+    // over after the step that did it (a chunk's remainder) never runs.
+    if (ctx.ended) return;
     var sql_cont = ctx.session.takeSqlContinuation(); // BUG-sqlintomacrotiming
     var toks = sas.lexer.tokenize(a, text, ctx.diags) catch |e| {
         // The step never ran, but it failed: &SYSERR/&SYSCC take its code.
@@ -450,24 +468,24 @@ fn runExpanded(ctx: *StepCtx, text: []const u8) sas.diag.Error!void {
     toks = try coalesceLibrefs(a, toks, ctx.librefs.items);
     // Built-in samples must never shadow an explicitly assigned SASHELP libref.
     if(findLibref(ctx.librefs.items,"sashelp")==null) try sas.sashelp.loadReferenced(a,ctx.lib,toks);
-    if (try sas.anova.continuation(.{ .resolve_fileref = &findFileref, .arena = a, .lib = ctx.lib, .diags = ctx.diags, .capture = &ods_capture, .listing = &ods_listing, .graphics = native_graphics_session, .listing_titles = ctx.globals }, ctx.out, toks)) return;
+    if (try sas.anova.continuation(.{ .resolve_fileref = &findFilerefUnconverted, .arena = a, .lib = ctx.lib, .diags = ctx.diags, .capture = &ods_capture, .listing = &ods_listing, .graphics = native_graphics_session, .listing_titles = ctx.globals }, ctx.out, toks)) return;
     // STAT-PLAN-004: an open PROC PLAN takes the leading PLAN statements.
-    if (try sas.plan.continuation(.{ .resolve_fileref = &findFileref, .arena = a, .lib = ctx.lib, .diags = ctx.diags, .capture = &ods_capture, .listing = &ods_listing, .graphics = native_graphics_session, .listing_titles = ctx.globals }, ctx.out, toks)) |n| {
+    if (try sas.plan.continuation(.{ .resolve_fileref = &findFilerefUnconverted, .arena = a, .lib = ctx.lib, .diags = ctx.diags, .capture = &ods_capture, .listing = &ods_listing, .graphics = native_graphics_session, .listing_titles = ctx.globals }, ctx.out, toks)) |n| {
         if (n >= toks.len or toks[n].tag == .eof) return;
         toks = toks[n..];
     }
     try sas.catmod.applyTitles(a, ctx.globals, ctx.diags, toks);
-    if (try sas.catmod.continuation(.{ .resolve_fileref = &findFileref, .arena = a, .lib = ctx.lib, .diags = ctx.diags, .capture = &ods_capture, .listing = &ods_listing, .graphics = native_graphics_session, .listing_titles = ctx.globals }, ctx.out, toks)) return;
+    if (try sas.catmod.continuation(.{ .resolve_fileref = &findFilerefUnconverted, .arena = a, .lib = ctx.lib, .diags = ctx.diags, .capture = &ods_capture, .listing = &ods_listing, .graphics = native_graphics_session, .listing_titles = ctx.globals }, ctx.out, toks)) return;
     if (ctx.glm_session) |*session| {
         if (toks.len > 0 and toks[0].tag == .name and sas.glm.continuationKeyword(toks[0].text)) {
-            const pcx: sas.proc.ProcCtx = .{ .resolve_fileref = &findFileref, .arena = a, .lib = ctx.lib, .diags = ctx.diags, .capture = &ods_capture, .listing = &ods_listing, .graphics = native_graphics_session };
+            const pcx: sas.proc.ProcCtx = .{ .resolve_fileref = &findFilerefUnconverted, .arena = a, .lib = ctx.lib, .diags = ctx.diags, .capture = &ods_capture, .listing = &ods_listing, .graphics = native_graphics_session };
             if (!try session.continuation(pcx, toks)) ctx.glm_session = null;
             return;
         }
     }
     if (ctx.reg_session) |*session| {
         if (sas.reg.continuationStart(toks)) {
-            const pcx: sas.proc.ProcCtx = .{ .resolve_fileref = &findFileref, .arena = a, .lib = ctx.lib, .diags = ctx.diags, .capture = &ods_capture, .listing = &ods_listing, .graphics = native_graphics_session };
+            const pcx: sas.proc.ProcCtx = .{ .resolve_fileref = &findFilerefUnconverted, .arena = a, .lib = ctx.lib, .diags = ctx.diags, .capture = &ods_capture, .listing = &ods_listing, .graphics = native_graphics_session };
             var discard: std.ArrayList(u8) = .empty;
             // STAT-ODSSEL-001: REG does not route its objects; see runProc.
             const named = ods_listing.open and ods_listing.named() and !ods_listing.onlyGraphs();
@@ -573,8 +591,9 @@ fn runExpanded(ctx: *StepCtx, text: []const u8) sas.diag.Error!void {
             // step's own macro text was reset by macro.zig's process().
             try ctx.lib.setMacroVar("sysinfo", "0");
             const step_mark = ctx.diags.count();
+            var cancel_code: ?u32 = null; // ABORT CANCEL ran in this step
             defer {
-                const code = stepCode(ctx.diags, step_mark, toks[seg.start..seg.end]);
+                const code = cancel_code orelse stepCode(ctx.diags, step_mark, toks[seg.start..seg.end]);
                 (if (sql_part) ctx.session.stepContinued(code) else ctx.session.stepEnded(code)) catch {};
             }
             const bound_toks = try sas.macro.bindStepVars(a, toks[seg.start..seg.end], &ctx.lib.macro_vars, ctx.diags);
@@ -605,6 +624,10 @@ fn runExpanded(ctx: *StepCtx, text: []const u8) sas.diag.Error!void {
             defer sas.sql.global_stmt = saved_sql_global;
             if (step_toks.len > 1 and eqi(step_toks[0].text, "proc") and eqi(step_toks[1].text, "copy")) {
                 try runProcCopy(ctx, step_toks);
+            } else if (step_toks.len > 1 and eqi(step_toks[0].text, "proc") and eqi(step_toks[1].text, "http")) {
+                // Here, not in runProc: it deletes and sets macro variables in
+                // the live session and needs the run's Io (FEAT-prochttp).
+                try runProcHttp(ctx, step_toks);
             } else try runStep(a, ctx.out, ctx.lib, ctx.diags, step_toks, ctx.globals, ctx.io, ctx.librefs.items, &ctx.reg_session, &ctx.glm_session);
             // NOTE parity (GH#3 ISS-steperrhalt): real SAS ends the FAILING step
             // ITSELF with the same NOTE the later skipped steps get (Language
@@ -612,6 +635,25 @@ fn runExpanded(ctx: *StepCtx, text: []const u8) sas.diag.Error!void {
             // print it only for the SKIPPED ones. Reaching this branch proves no
             // step error was live at entry (the gate skips otherwise;
             // NOSYNTAXCHECK spent them), so a NOTE here is THIS step's own.
+            if (sas.exec.g_abort_cancel) |kind| {
+                // FEAT-abortcancel (GH#145): an executed ABORT CANCEL. Batch
+                // mode "terminates the entire SAS program" (Statements Ref
+                // printed p.17): no later step, global statement, macro
+                // statement or CALL EXECUTE text runs, under SYNTAXCHECK and
+                // NOSYNTAXCHECK alike. CANCEL FILE inside a %INCLUDE file
+                // drops only the rest of that file (Session.cancelFile).
+                // The NOTE is real SAS 9.4 M9's, in both cases; &SYSERR and
+                // &SYSCC take 5 (CANCEL) or 6 (CANCEL FILE) there.
+                sas.exec.g_abort_cancel = null;
+                cancel_code = kind.code();
+                ctx.lib.execute_queue.clearRetainingCapacity();
+                try ctx.diags.note(0, "The SAS System stopped processing due to receiving a CANCEL request.", .{});
+                if (kind == .program or !ctx.session.cancelFile()) {
+                    ctx.session.cancelProgram();
+                    ctx.ended = true;
+                }
+                break;
+            }
             if (ctx.diags.hasStepErrors()) try ctx.diags.note(0, step_halt_note, .{});
         }
     }
@@ -1061,12 +1103,18 @@ fn syncInvalidRef(ctx: *StepCtx, lr: Libref) !void {
     // BUG-libnamexmkdir: an inert `X` statement ran earlier (D-022 — we parse
     // OS commands but never execute them), so a directory that "should" exist
     // by now may be one the program asked us to create and we declined. We
-    // cannot tell that apart from a typo, and `dcreate()` is unsupported, so
-    // refusing here would leave a program NO way to make a directory at all.
-    // Stand down for the rest of the run and let the write path create it, as
-    // it did before GH#118 — the X statement's own NOTE already told the user
-    // the command did not run. The check still fires for the common case: a
-    // program with no X statement in it.
+    // cannot tell that apart from a typo, and refusing here would turn that
+    // legal X statement into the reason every later write fails — the outcome
+    // D-022(b) rules out ("a NOTE, never an ERROR"; D-014). Stand down for the
+    // rest of the run and let the write path create it, as it did before
+    // GH#118 — the X statement's own NOTE already told the user the command
+    // did not run. The check still fires for the common case: a program with
+    // no X statement in it.
+    // (This once also cited a missing DCREATE as leaving a program no way to
+    // make a directory. DCREATE exists now — FEAT-dcreate — and so does
+    // `options dlcreatedir`, so that is no longer a reason; whether the
+    // stand-down should go with it is an open question for the human, not
+    // settled here: the argument above does not depend on DCREATE.)
     if (ctx.diags.os_command_declined) return;
     const iov = ctx.io orelse return; // pure in-memory runs: no disk, nothing to check
     if (Io.Dir.cwd().access(iov, lr.dir, .{})) |_| return else |_| {}
@@ -1078,6 +1126,277 @@ fn syncInvalidRef(ctx: *StepCtx, lr: Libref) !void {
     }
     try ctx.diags.note(0, "Library {s} does not exist.", .{up});
     try ctx.invalid_refs.append(ctx.a, lr.name);
+}
+
+// ── PROC HTTP (FEAT-prochttp, GH#138, D-039) ────────────────────────────────
+
+/// `--no-network` (D-039). Set by `main` from the command line and by nothing
+/// else: no OPTIONS statement, macro or function writes it, so a SAS program
+/// cannot turn network access back on. It belongs to the process, not to the
+/// program, and `interpret` deliberately does NOT reset it.
+pub var g_no_network: bool = false;
+
+/// PROC HTTP statement options SAS 9.4 accepts and opensas does not implement
+/// (D-039 ruling 5: each is a NAMED gap, rc 2). The list is the union of the
+/// Procedures Guide syntax ("PROC HTTP Statement", Summary of Optional
+/// Arguments, printed pp.1280-1282) and the option list real SAS prints in its
+/// own syntax error (Example 12, printed p.1313: "expecting one of the
+/// following: ;, AUTH_ANY, …, WEBUSERNAME" — that is where NOFOLLOW,
+/// PROXY_AUTH_NONE and VERBOSE come from). Anything outside both lists is a
+/// typo: a user error, rc 1.
+const http_gap_options = [_][]const u8{
+    "auth_any",            "auth_basic",       "auth_negotiate",       "auth_none",
+    "auth_ntlm",           "clear_cache",      "clear_conn_cache",     "clear_cookies",
+    "ct",                  "expect_100_continue", "followloc",         "headerin",
+    "headerout",           "headerout_overwrite", "http_tokenauth",    "maxredirects",
+    "no_conn_cache",       "no_cookies",       "nofollow",             "nofollowloc",
+    "oauth_bearer",        "password",         "proxy_auth_basic",     "proxy_auth_negotiate",
+    "proxy_auth_none",     "proxy_auth_ntlm",  "proxyhost",            "proxypassword",
+    "proxyport",           "proxyusername",    "query",                "timeout",
+    "username",            "verbose",          "webauthdomain",        "webpassword",
+    "webusername",
+};
+
+/// A PROC HTTP gap: valid SAS 9.4 that this version does not do (rc 2, D-009).
+fn httpGap(d: *sas.diag.Diagnostics, line: usize, comptime fmt: []const u8, args: anytype) error{OutOfMemory}!void {
+    sas.diag.markGap();
+    try d.report(.err, line, fmt, args);
+}
+
+/// The status variables "are reset on each invocation of PROC HTTP" and "do
+/// not store values for host connection errors or for PROC HTTP syntax errors"
+/// (Procedures Guide, PROC HTTP Response Status Macro Variables). On SAS 9.4
+/// M9 that reset is a DELETE: after a host that does not resolve, a refused
+/// connection or a missing URL=, `%symexist(SYS_PROCHTTP_STATUS_CODE)` is 0
+/// although earlier requests in the session had set it (GH#138 and the
+/// 2026-12-31 runs).
+fn dropHttpStatus(ctx: *StepCtx) void {
+    for ([_][]const u8{ "sys_prochttp_status_code", "sys_prochttp_status_phrase" }) |name| {
+        _ = ctx.lib.macro_vars.remove(name); // the runtime (SYMGET) store; keys are lower case
+        ctx.session.dropVar(name); // the macro symbol table and its SYMGET mirror
+    }
+}
+
+/// PROC HTTP, first version (D-039): `url=`, `method=` GET|POST, `out=<fileref>`,
+/// `in='<string>'`, the HEADERS statement, SYS_PROCHTTP_STATUS_CODE and
+/// SYS_PROCHTTP_STATUS_PHRASE. Everything else SAS documents is a named gap.
+///
+/// The response is received WHOLE before OUT= is touched (http.zig), so a
+/// failed or cut-off download never leaves a file a later INFILE would read as
+/// complete. What SAS itself does with OUT= on a failure was checked on 9.4 M9:
+/// after a refused connection or an unresolved host, a fileref that already
+/// held data still held it, untouched.
+fn runProcHttp(ctx: *StepCtx, toks: []const Token) sas.diag.Error!void {
+    const a = ctx.a;
+    const d = ctx.diags;
+    dropHttpStatus(ctx);
+
+    var url_text: ?[]const u8 = null;
+    var method: ?http.Method = null;
+    var out_ref: ?Token = null;
+    var body: ?[]const u8 = null;
+    var headers: std.ArrayList(http.Header) = .empty;
+
+    // ── the PROC HTTP statement ──
+    var i: usize = 2;
+    while (i < toks.len and toks[i].tag != .semicolon and toks[i].tag != .eof) {
+        const t = toks[i];
+        if (t.tag != .name) return d.report(.err, t.line, "PROC HTTP: expected an option name, found \"{s}\"", .{t.text});
+        const value: ?Token = if (i + 2 < toks.len and toks[i + 1].tag == .eq and toks[i + 2].tag != .semicolon) toks[i + 2] else null;
+        const takes_value = eqi(t.text, "url") or eqi(t.text, "method") or eqi(t.text, "out") or eqi(t.text, "in");
+        if (takes_value and value == null) return d.report(.err, t.line, "PROC HTTP option {s}= requires a value", .{try std.ascii.allocUpperString(a, t.text)});
+        if (eqi(t.text, "url")) {
+            if (value.?.tag != .string) return d.report(.err, t.line, "PROC HTTP URL= takes a quoted string", .{});
+            url_text = std.mem.trim(u8, value.?.text, " \t");
+        } else if (eqi(t.text, "method")) {
+            // Quoted or not, any case (Procedures Guide METHOD=<">http-method<">;
+            // the quotation marks are optional from 9.4M6).
+            const v = value.?;
+            if (v.tag != .string and v.tag != .name) return d.report(.err, t.line, "PROC HTTP METHOD= takes a method name", .{});
+            const m = std.mem.trim(u8, v.text, " \t");
+            if (eqi(m, "get")) {
+                method = .GET;
+            } else if (eqi(m, "post")) {
+                method = .POST;
+            } else {
+                // "the method is open-ended" (Procedures Guide METHOD=): any
+                // other word is valid SAS, so it is a gap, never a typo.
+                return httpGap(d, t.line, "PROC HTTP METHOD={s} is not supported (GET and POST only)", .{try std.ascii.allocUpperString(a, m)});
+            }
+        } else if (eqi(t.text, "out")) {
+            if (value.?.tag != .name) return d.report(.err, t.line, "PROC HTTP OUT= takes a fileref", .{});
+            out_ref = value.?;
+        } else if (eqi(t.text, "in")) {
+            const v = value.?;
+            if (v.tag == .string) {
+                body = v.text;
+            } else if (v.tag == .name and (eqi(v.text, "form") or eqi(v.text, "multi"))) {
+                return httpGap(d, t.line, "PROC HTTP IN={s} is not supported (IN= takes a quoted string only)", .{try std.ascii.allocUpperString(a, v.text)});
+            } else if (v.tag == .name) {
+                return httpGap(d, t.line, "PROC HTTP IN= as a fileref is not supported (IN= takes a quoted string only)", .{});
+            } else return d.report(.err, t.line, "PROC HTTP IN= takes a quoted string", .{});
+        } else {
+            for (http_gap_options) |g| if (eqi(t.text, g))
+                return httpGap(d, t.line, "PROC HTTP option {s} is not supported", .{try std.ascii.allocUpperString(a, t.text)});
+            // SAS: ERROR 22-322 Syntax error … ERROR 202-322: The option or
+            // parameter is not recognized (Procedures Guide Example 12).
+            return d.report(.err, t.line, "PROC HTTP option {s} is not recognized", .{try std.ascii.allocUpperString(a, t.text)});
+        }
+        i += 3;
+    }
+
+    // ── its statements: HEADERS (repeatable — two HEADERS statements both
+    // reached the echo service on SAS 9.4 M9), then RUN ──
+    while (i < toks.len and toks[i].tag != .eof) {
+        if (toks[i].tag == .semicolon) {
+            i += 1;
+            continue;
+        }
+        const t = toks[i];
+        if (t.tag == .name and (eqi(t.text, "run") or eqi(t.text, "quit"))) break;
+        if (t.tag == .name and (eqi(t.text, "debug") or eqi(t.text, "sslparms")))
+            return httpGap(d, t.line, "PROC HTTP statement {s} is not supported", .{try std.ascii.allocUpperString(a, t.text)});
+        if (t.tag != .name or !eqi(t.text, "headers"))
+            return d.report(.err, t.line, "Statement is not valid or it is used out of proper order: {s} (PROC HTTP)", .{t.text});
+        i += 1;
+        while (i < toks.len and toks[i].tag != .semicolon and toks[i].tag != .eof) {
+            // HEADERS "HeaderName"="HeaderValue" <…>;
+            if (i + 2 >= toks.len or toks[i].tag != .string or toks[i + 1].tag != .eq or toks[i + 2].tag != .string)
+                return d.report(.err, toks[i].line, "PROC HTTP HEADERS takes \"name\"=\"value\" pairs", .{});
+            const name = toks[i].text;
+            const val = toks[i + 2].text;
+            // "Do not specify a colon (:) in the header name" (Procedures Guide,
+            // HEADERS). A blank or control character in the name, or a line
+            // break in the value, would let one header smuggle in another.
+            // The message names the header, never its value.
+            var bad = name.len == 0;
+            for (name) |c| if (c <= ' ' or c == ':' or c >= 0x7f) {
+                bad = true;
+            };
+            if (bad) return d.report(.err, toks[i].line, "PROC HTTP HEADERS: \"{s}\" is not a valid header name", .{name});
+            if (std.mem.indexOfAny(u8, val, "\r\n") != null) return d.report(.err, toks[i].line, "PROC HTTP HEADERS: the value of \"{s}\" contains a line break", .{name});
+            // The framing headers are computed from the body here. SAS lets a
+            // program send its own (Procedures Guide "Using HEADERS= to Send
+            // Chunked Data"), so this is valid SAS we do not do: a gap.
+            if (eqi(name, "transfer-encoding") or eqi(name, "content-length"))
+                return httpGap(d, toks[i].line, "PROC HTTP HEADERS \"{s}\" is not supported (the request body is always sent with its own Content-Length)", .{name});
+            try headers.append(a, .{ .name = name, .value = val });
+            i += 3;
+        }
+    }
+
+    // ── what the statement must have ──
+    const raw_url = url_text orelse "";
+    if (raw_url.len == 0) {
+        // SAS 9.4 M9, for `proc http method="get" out=f; run;` and for
+        // `proc http url=""; run;` alike: these two lines, &SYSERR 3000, the
+        // status variables gone.
+        try d.report(.err, toks[0].line, "Must specify a URL.", .{});
+        return d.report(.err, 0, "URL is empty.", .{});
+    }
+    // A URL is sent as written ("assumed to be URL encoded", Procedures Guide
+    // URL=). ponytail: a blank or control character in it would break the
+    // request line, so it is refused rather than encoded on a guess (what SAS
+    // sends for one was not run).
+    for (raw_url) |c| if (c <= ' ' or c == 0x7f)
+        return d.report(.err, toks[0].line, "PROC HTTP: the URL contains a blank or control character; it must be URL-encoded", .{});
+    // "you do not have to specify the protocol": `httpbin.org` means
+    // `http://httpbin.org` (Procedures Guide URL= Tip; a scheme-less URL
+    // answered on SAS 9.4 M9).
+    const url = if (std.mem.indexOf(u8, raw_url, "://") != null) raw_url else try std.fmt.allocPrint(a, "http://{s}", .{raw_url});
+    if (std.Uri.parse(url)) |uri| {
+        // `user:password@host` is Basic authentication by another spelling —
+        // authentication is a named gap — and the URL goes to the log.
+        if (uri.user != null or uri.password != null)
+            return httpGap(d, toks[0].line, "PROC HTTP: a user name or password in the URL (authentication) is not supported", .{});
+    } else |_| {} // the transport reports a URL it cannot parse
+    // PROCHTTP_PROXY "sets a default proxy server for PROC HTTP requests"
+    // (Procedures Guide, Macro Variables for Setting Global Values). Proxies
+    // are a gap; going out directly instead would be a silent wrong route.
+    if (ctx.session.varValue("prochttp_proxy") orelse ctx.lib.macroVar("prochttp_proxy")) |proxy|
+        if (std.mem.trim(u8, proxy, " ").len > 0)
+            return httpGap(d, toks[0].line, "PROC HTTP: the PROCHTTP_PROXY macro variable (a proxy server) is not supported", .{});
+    // OUT= through a fileref declared with a converting ENCODING=
+    // (FEAT-encodingopt): the body would be written as it arrived, not in the
+    // encoding the fileref names. What SAS writes there was not run, so it is
+    // a named gap, refused BEFORE anything is sent.
+    if (out_ref) |ref| if (filerefConvertingEncoding(ref.text)) |e|
+        return httpGap(d, ref.line, "PROC HTTP: OUT= through a fileref declared with ENCODING=\"{s}\" is not supported (the response body is not converted)", .{e});
+    // OUT= through a ZIP fileref (FEAT-filenamezip): real SAS would write the
+    // body into the archive; opensas has no ZIP writer. A named gap, refused
+    // BEFORE anything is sent — not the "No logical assign" below, which
+    // `findFileref` (blind to ZIP filerefs) would otherwise give.
+    if (out_ref) |ref| if (filerefIsZip(ref.text))
+        return httpGap(d, ref.line, "PROC HTTP: OUT= through a ZIP fileref is not supported (the ZIP access method is read-only)", .{});
+    const out_path: ?[]const u8 = if (out_ref) |ref| findFileref(ref.text) orelse {
+        // SAS 9.4 M9 words it so (twice), then sends the request anyway and
+        // reports `NOTE: 200 OK` with &SYSERR 0 — a response nobody can read.
+        // ponytail: here the ERROR stops the step BEFORE anything is sent.
+        return d.report(.err, ref.line, "No logical assign for filename {s}.", .{try std.ascii.allocUpperString(a, ref.text)});
+    } else null;
+    // Default method: GET, or POST when IN= is given (Procedures Guide METHOD=
+    // Default; `in='a=1&b=2'` with no METHOD= arrived as a POST on SAS 9.4 M9).
+    const verb: http.Method = method orelse if (body != null) .POST else .GET;
+
+    // ── may this run reach the network at all? ──
+    if (comptime !http.supported)
+        return httpGap(d, toks[0].line, "PROC HTTP is not available in this build of opensas: it has no network sockets", .{});
+    if (g_no_network) {
+        // D-039 ruling 3: the feature exists and was switched off for this
+        // run, so this is rc 1, not an opensas gap. Same shape as SAS under
+        // -LOCKDOWN, where "the HTTP procedure does not execute".
+        return d.report(.err, toks[0].line, "PROC HTTP did not run: network access is turned off for this run (--no-network).", .{});
+    }
+
+    const io = ctx.io orelse std.Io.Threaded.global_single_threaded.io();
+    const outcome = try http.perform(a, io, .{ .method = verb, .url = url, .headers = headers.items, .body = body });
+    const response = switch (outcome) {
+        .response => |r| r,
+        .failure => |f| {
+            switch (f.kind) {
+                .no_sockets => try httpGap(d, 0, "PROC HTTP is not available in this build of opensas: it has no network sockets", .{}),
+                // SAS 9.4 M9 (GH#138): this line, &SYSERR 3000.
+                .resolve => try d.report(.err, 0, "Host name resolution failed", .{}),
+                .refused => {
+                    // SAS 9.4 M9, a GET to a closed port on its own host: these three lines.
+                    try d.report(.err, 0, "Error connecting to {s}:{d}. (The connection was refused.)", .{ f.host, f.port });
+                    try d.report(.err, 0, "Unable to establish connection to {s}.", .{f.host});
+                    try d.report(.err, 0, "Unable to connect to Web server.", .{});
+                },
+                .bad_scheme => {
+                    // SAS 9.4 M9, `proc http url="ftp://…"; run;`: these two lines.
+                    try d.report(.err, 0, "The specified URI scheme is not supported.", .{});
+                    try d.report(.err, 0, "URL is empty.", .{});
+                },
+                // The rest is our own wording: these failures were not provoked on SAS.
+                .bad_url => try d.report(.err, 0, "PROC HTTP: the URL {s} is not valid ({s})", .{ url, f.cause }),
+                .connect => try d.report(.err, 0, "PROC HTTP: cannot connect to {s}:{d} ({s})", .{ f.host, f.port, f.cause }),
+                .tls => try d.report(.err, 0, "PROC HTTP: no secure (TLS) connection to {s}:{d} could be made ({s})", .{ f.host, f.port, f.cause }),
+                .redirects => try d.report(.err, 0, "PROC HTTP: the request was redirected more than 5 times", .{}),
+                .truncated => try d.report(.err, 0, "PROC HTTP: the response was cut off before it was complete ({s}); nothing was written to OUT=", .{f.cause}),
+                .protocol => try d.report(.err, 0, "PROC HTTP: the request failed ({s})", .{f.cause}),
+            }
+            return;
+        },
+    };
+
+    // The whole body is here: only now is OUT= written. A 404 body is written
+    // too — SAS 9.4 M9 replaced the fileref's old contents with the 121-byte
+    // "not found" text — and an empty body leaves an empty file (the 302 a
+    // POST got: "0 records were read").
+    if (out_path) |path| {
+        Io.Dir.cwd().writeFile(io, .{ .sub_path = path, .data = response.body }) catch |e| {
+            // Never leave half a file behind for a later INFILE.
+            Io.Dir.cwd().deleteFile(io, path) catch {};
+            return d.report(.err, 0, "PROC HTTP: cannot write the response to fileref {s} ({s}): {t}", .{ try std.ascii.allocUpperString(a, out_ref.?.text), path, e });
+        };
+    }
+    const phrase = http.sasPhrase(response.status);
+    try d.note(0, "{d} {s}", .{ response.status, phrase }); // SAS's own line: `NOTE: 200 OK`
+    // Ours (GH#138): method, URL, status, bytes. Never a header value or the body.
+    try d.note(0, "PROC HTTP {t} {s}: status {d}, {d} bytes received.", .{ verb, url, response.status, response.body.len });
+    try ctx.lib.setMacroVar("sys_prochttp_status_code", try std.fmt.allocPrint(a, "{d}", .{response.status}));
+    try ctx.lib.setMacroVar("sys_prochttp_status_phrase", phrase);
 }
 
 /// `proc copy in=LIB out=LIB [memtype=data]; select m1 m2 …; run;` — the SDTM
@@ -2609,6 +2928,7 @@ fn handleGlobal(a: std.mem.Allocator, g: *Globals, diags: *sas.diag.Diagnostics,
                 sas.diag.markGap();
                 return diags.fail(error.ParseError, toks[1].line, "FILENAME concatenation (a parenthesised list of files) is not supported", .{});
             }
+            if (device) |d| if (eqi(d, "zip")) return filenameZip(diags, toks, j);
             if (j < toks.len and toks[j].tag == .string) {
                 if (device) |d| if (!eqi(d, "disk")) {
                     // GAP-gapsexitingone §5d SPLIT: a DOCUMENTED device keyword
@@ -2636,7 +2956,8 @@ fn handleGlobal(a: std.mem.Allocator, g: *Globals, diags: *sas.diag.Diagnostics,
                 //   RECFM=V — INERT: variable-length records are the only record
                 //     form the reader has. RECFM=<fixed-length F/N…> would need
                 //     a padded-record reader → LOUD, never a silent line-split.
-                //   anything else (ENCODING=, a typo, …) → LOUD, naming it.
+                //   ENCODING=<name> — the file's encoding (applyFilenameOptions).
+                //   anything else (a typo, …) → LOUD, naming it.
                 try applyFilenameOptions(diags, toks, j + 1);
             }
         }
@@ -2662,7 +2983,12 @@ fn handleGlobal(a: std.mem.Allocator, g: *Globals, diags: *sas.diag.Diagnostics,
 // Session-wide, like the global OBS=/MISSING= state: paths are token slices
 // (program-lifetime), so no allocation. ponytail: fixed 64 slots — a program
 // declaring more filerefs errors loud rather than silently dropping one.
-const Fileref = struct { name: []const u8, path: []const u8, lrecl: ?[]const u8 = null };
+/// `zip`: a FILENAME … ZIP fileref (FEAT-filenamezip) — `path` is the archive
+/// and `member` its MEMBER= option. Such a fileref is read through INFILE
+/// (resolveFilerefs) and the directory/FCOPY functions (filerefInfo) only:
+/// `findFileref`, the path lookup every other consumer uses, does not see it,
+/// so no reader can take the archive's bytes for a text file.
+const Fileref = struct { name: []const u8, path: []const u8, lrecl: ?[]const u8 = null, encoding: ?[]const u8 = null, zip: bool = false, member: ?[]const u8 = null };
 const max_filerefs = 64;
 var filerefs: [max_filerefs]Fileref = undefined;
 var fileref_count: usize = 0;
@@ -2670,8 +2996,7 @@ var fileref_count: usize = 0;
 fn registerFileref(diags: *sas.diag.Diagnostics, line: usize, name: []const u8, path: []const u8) sas.diag.Error!void {
     for (filerefs[0..fileref_count]) |*f| if (eqi(f.name, name)) { // re-declaration re-binds
         if (!std.mem.eql(u8, f.path, path)) releaseTemporaryFilename(f.path);
-        f.path = path;
-        f.lrecl = null;
+        f.* = .{ .name = f.name, .path = path }; // LRECL=, ENCODING=, ZIP and MEMBER= all reset
         return;
     };
     if (fileref_count == max_filerefs) {
@@ -2766,9 +3091,95 @@ fn registerTemporaryFilename(a: std.mem.Allocator, d: *sas.diag.Diagnostics, lin
     try registerFileref(d, line, name, path);
 }
 
+/// The file a DISK or TEMP fileref names. A ZIP fileref is NOT a file path
+/// (see `Fileref`), so it reads as unassigned here.
 fn findFileref(name: []const u8) ?[]const u8 {
+    for (filerefs[0..fileref_count]) |f| if (eqi(f.name, name)) return if (f.zip) null else f.path;
+    return null;
+}
+
+/// The ZIP half of `findFilerefUnconverted`, the lookup handed to every
+/// consumer that reads or writes a fileref AS A FILE (%INCLUDE, SASAUTOS,
+/// PROC IMPORT/EXPORT DATAFILE=/OUTFILE=, a CODE FILE=, PROC HTTP OUT=, …). Real SAS can route those through a ZIP fileref; opensas reads a
+/// ZIP member through INFILE and FCOPY only, so the use is a named gap — said
+/// here, once, because the consumers only see "no such fileref" and would go
+/// on to their own, misleading, file-not-found message.
+fn filerefAsPath(name: []const u8) ?[]const u8 {
+    for (filerefs[0..fileref_count]) |f| if (eqi(f.name, name) and f.zip) {
+        sas.diag.markGap();
+        failLoud("fileref {s} is a ZIP fileref: only INFILE, DOPEN/DNUM/DREAD/DCLOSE and FCOPY read it", .{f.name});
+        return null;
+    };
+    return findFileref(name);
+}
+
+fn filerefIsZip(name: []const u8) bool {
+    for (filerefs[0..fileref_count]) |f| if (eqi(f.name, name)) return f.zip;
+    return false;
+}
+
+/// PATHNAME()'s lookup: any fileref, a ZIP one included — real SAS 9.4M9
+/// returns the archive's path for it, with or without MEMBER=.
+fn findFilerefAnyDevice(name: []const u8) ?[]const u8 {
     for (filerefs[0..fileref_count]) |f| if (eqi(f.name, name)) return f.path;
     return null;
+}
+
+/// `findFileref` for a reader or writer that does NOT convert: %INCLUDE and
+/// autocall (macro.zig) and the procedures (PROC IMPORT/EXPORT/PRINTTO ...).
+/// Only INFILE and FILE apply a FILENAME ENCODING= (FEAT-encodingopt), so a
+/// fileref declared with an encoding other than UTF-8 would hand these the
+/// file's bytes unconverted: wrong characters with no message. Loud instead,
+/// a gap (rc 2). PATHNAME() keeps the plain lookup, a path has no encoding.
+fn findFilerefUnconverted(name: []const u8) ?[]const u8 {
+    if (filerefConvertingEncoding(name)) |e|
+        failLoud("fileref {s} was declared with ENCODING=\"{s}\"; only the INFILE and FILE statements convert, a %INCLUDE or a procedure through this fileref is not supported", .{ name, e });
+    return filerefAsPath(name); // a ZIP fileref is a named gap there
+}
+
+/// The ENCODING= of fileref `name` when it is one that needs converting
+/// (anything but UTF-8), else null.
+fn filerefConvertingEncoding(name: []const u8) ?[]const u8 {
+    for (filerefs[0..fileref_count]) |f| if (eqi(f.name, name)) {
+        const e = f.encoding orelse return null;
+        return switch (sas.transcode.lookup(e)) {
+            .enc => |enc| if (enc != .utf8) e else null,
+            .gap, .invalid => null, // the FILENAME statement itself reports these
+        };
+    };
+    return null;
+}
+
+/// The directory-handle functions' and FCOPY's lookup (extfiles.zig).
+fn filerefInfo(name: []const u8) ?sas.extfiles.FilerefInfo {
+    for (filerefs[0..fileref_count]) |f| if (eqi(f.name, name)) return .{
+        .path = f.path,
+        .zip = f.zip,
+        .member = f.member,
+        .lrecl = if (f.lrecl) |n| std.fmt.parseInt(usize, n, 10) catch null else null,
+        .converting = filerefConvertingEncoding(name) != null,
+    };
+    return null;
+}
+
+/// Read-time FILENAME ENCODING= (macro.zig applyFilenameStmt), for a
+/// `%include REF;` read before the statement executes. Silent: the
+/// statement's execution validates the value and reports.
+fn registerFilerefEncodingReadTime(name: []const u8, value: []const u8) void {
+    for (filerefs[0..fileref_count]) |*f| if (eqi(f.name, name)) {
+        f.encoding = value;
+    };
+}
+
+/// Read-time FILENAME ZIP (macro.zig applyFilenameStmt): bind the archive and
+/// its MEMBER= now, so %SYSFUNC(DOPEN()/FCOPY()) later in the same read see
+/// the fileref. The statement's execution validates the options and rebinds.
+fn registerZipFilerefReadTime(name: []const u8, path: []const u8, member: ?[]const u8) void {
+    registerFilerefReadTime(name, path);
+    for (filerefs[0..fileref_count]) |*f| if (eqi(f.name, name)) {
+        f.zip = true;
+        f.member = member;
+    };
 }
 
 fn registerFilerefReadTime(name: []const u8, path: []const u8) void {
@@ -2776,8 +3187,11 @@ fn registerFilerefReadTime(name: []const u8, path: []const u8) void {
         if (!std.mem.eql(u8, f.path, path)) {
             releaseTemporaryFilename(f.path);
             f.lrecl = null;
+            f.encoding = null;
         }
         f.path = path;
+        f.zip = false;
+        f.member = null;
         return;
     };
     if (fileref_count == max_filerefs) return; // handleGlobal reports the real error later
@@ -2972,6 +3386,62 @@ fn isMarginOption(name: []const u8) bool {
     return false;
 }
 
+/// `filename REF zip "archive" <MEMBER="name"> <LRECL=n>;` (FEAT-filenamezip,
+/// GH#139) — the READ side of the ZIP access method; toks[j] follows the
+/// device word. The statement only binds: real SAS 9.4M9 accepts it for an
+/// archive that does not exist, and the first USE reports that.
+/// Options, each from a real SAS run of `filename zo zip "…" <option>;`:
+///   MEMBER="name"   the member INFILE REF; and FCOPY read. Matched exactly
+///                   (case, no `./`), trailing blanks included.
+///   LRECL=n         as on a DISK fileref: INFILE truncates there (`lrecl=2`
+///                   reads `x,` from `x,y`), FCOPY cuts and warns.
+///   RECFM=V         the only record form the reader has: inert.
+///   RECFM=<other>, TERMSTR=, ENCODING=, COMPRESSION=, DEBUG, GZIP, FILEEXT
+///                   SAS accepts them; opensas does not implement them →
+///                   a named gap (rc 2), the fileref is NOT assigned.
+///   anything else   SAS: "ERROR 23-2: Invalid option name X." (COMPRESS=,
+///                   BLOCKSIZE= and a typo alike) → user error (rc 1).
+/// Writing through the fileref is refused where it is used (FILE, FCOPY).
+fn filenameZip(diags: *sas.diag.Diagnostics, toks: []const Token, j: usize) sas.diag.Error!void {
+    const line = toks[1].line;
+    if (j >= toks.len or toks[j].tag != .string)
+        return diags.fail(error.ParseError, line, "FILENAME ZIP requires the quoted path of the ZIP file", .{});
+    var member: ?[]const u8 = null;
+    var lrecl: ?[]const u8 = null;
+    var k = j + 1;
+    while (k < toks.len and toks[k].tag != .semicolon and toks[k].tag != .eof) {
+        const t = toks[k];
+        if (t.tag != .name) return diags.fail(error.ParseError, t.line, "unexpected token {s} in the FILENAME statement", .{t.text});
+        const has_value = k + 2 < toks.len and toks[k + 1].tag == .eq;
+        if (eqi(t.text, "member") and has_value and toks[k + 2].tag == .string) {
+            member = toks[k + 2].text;
+        } else if (eqi(t.text, "lrecl") and has_value and toks[k + 2].tag == .number and
+            (std.fmt.parseInt(usize, toks[k + 2].text, 10) catch 0) > 0)
+        {
+            lrecl = toks[k + 2].text;
+        } else if (eqi(t.text, "recfm") and has_value and toks[k + 2].tag == .name and eqi(toks[k + 2].text, "v")) {
+            // inert
+        } else if (eqi(t.text, "member") or eqi(t.text, "lrecl")) {
+            return diags.fail(error.ParseError, t.line, "Invalid value for the {s}= FILENAME ZIP option.", .{t.text});
+        } else {
+            inline for (.{ "recfm", "termstr", "encoding", "compression", "debug", "gzip", "fileext" }) |documented| {
+                if (eqi(t.text, documented)) {
+                    sas.diag.markGap();
+                    return diags.fail(error.ParseError, t.line, "FILENAME ZIP option {s} is not supported (MEMBER= and LRECL= only)", .{t.text});
+                }
+            }
+            return diags.fail(error.ParseError, t.line, "Invalid option name {s}.", .{t.text});
+        }
+        k += if (has_value) 3 else 1;
+    }
+    try registerFileref(diags, line, toks[1].text, toks[j].text);
+    for (filerefs[0..fileref_count]) |*f| if (eqi(f.name, toks[1].text)) {
+        f.zip = true;
+        f.member = member;
+        f.lrecl = lrecl;
+    };
+}
+
 /// The trailing `name=value` options of a FILENAME statement (DISK or TEMP),
 /// from toks[k0] on, for the fileref toks[1] (already registered). Reports
 /// an unsupported or garbage option and returns.
@@ -2985,6 +3455,31 @@ fn applyFilenameOptions(diags: *sas.diag.Diagnostics, toks: []const Token, k0: u
                 for (filerefs[0..fileref_count]) |*f| if (eqi(f.name, toks[1].text)) {
                     f.lrecl = v.text;
                 };
+                k += 3;
+            } else if (eqi(t.text, "encoding")) {
+                // ENCODING= (FEAT-encodingopt, GH#142): the encoding of the
+                // file, for every INFILE and FILE through this fileref
+                // (resolveFilerefs hands it to both; their own ENCODING= wins).
+                // Names: transcode.zig. Real SAS 9.4 M9 on a name it does not
+                // know: "ERROR: Error in the FILENAME statement." / "ERROR
+                // 24-2: Invalid value for the encoding option.", and the
+                // fileref is NOT assigned ("No logical assign for filename").
+                const known = v.tag == .string or v.tag == .name or v.tag == .number;
+                switch (if (known) sas.transcode.lookup(v.text) else .invalid) {
+                    .enc => for (filerefs[0..fileref_count]) |*f| if (eqi(f.name, toks[1].text)) {
+                        f.encoding = v.text;
+                    },
+                    .gap => {
+                        sas.diag.markGap();
+                        try diags.report(.err, t.line, "FILENAME ENCODING=\"{s}\" is not supported (UTF-8, WLATIN1 and LATIN1 only)", .{v.text});
+                        return;
+                    },
+                    .invalid => {
+                        clearFileref(toks[1].text);
+                        try diags.report(.err, t.line, "Error in the FILENAME statement. Invalid value for the encoding option.", .{});
+                        return;
+                    },
+                }
                 k += 3;
             } else if (eqi(t.text, "termstr") and v.tag == .name and
                 (eqi(v.text, "crlf") or eqi(v.text, "cr") or eqi(v.text, "lf") or eqi(v.text, "nl")))
@@ -3022,7 +3517,16 @@ fn applyFilenameOptions(diags: *sas.diag.Diagnostics, toks: []const Token, k0: u
 /// only takes a .string — resolving here as a token patch keeps the parser
 /// untouched). No registered filerefs (the common case) or no match → the
 /// original slice, no copy.
-fn resolveFilerefs(a: std.mem.Allocator, body: []const Token) ![]const Token {
+///
+/// A ZIP fileref (FEAT-filenamezip) becomes the archive's path plus the
+/// parser's internal `__zipmember="name"` INFILE option: `infile REF(member)`
+/// names the member in parentheses — which wins over the fileref's MEMBER=
+/// (real SAS 9.4M9: `filename zm zip "…" member="a.csv"; infile
+/// zm(z_last.txt);` reads z_last.txt) — and a bare `infile REF;` uses MEMBER=.
+/// The member text is taken as written: quoted (`z("my file.txt")`) or bare
+/// (`z(meta/b.txt)`, and `z(my file.txt)` — blanks are kept, as in SAS).
+/// `file REF` on a ZIP fileref is a named gap: there is no ZIP writer.
+fn resolveFilerefs(a: std.mem.Allocator, diags: *sas.diag.Diagnostics, body: []const Token) ![]const Token {
     if (fileref_count == 0) return body;
     var patched: std.ArrayList(Token) = .empty;
     var done: usize = 0; // body tokens already copied into `patched`
@@ -3033,8 +3537,58 @@ fn resolveFilerefs(a: std.mem.Allocator, body: []const Token) ![]const Token {
             if (eqi(f.name, body[i + 1].text)) break f;
         } else continue;
         const line = body[i + 1].line;
+        var next = i + 2; // first body token not consumed by the reference
+        var zip_member: ?[]const u8 = null;
+        if (ref.zip) {
+            if (eqi(t.text, "file")) {
+                sas.diag.markGap();
+                return diags.fail(error.ParseError, line, "FILE {s}: writing a ZIP file is not supported (the ZIP access method is read-only)", .{body[i + 1].text});
+            }
+            zip_member = ref.member orelse ""; // "" → the step reports SAS's error
+            if (next < body.len and body[next].tag == .lparen) {
+                var close = next + 1;
+                while (close < body.len and body[close].tag != .rparen and body[close].tag != .semicolon) close += 1;
+                if (close >= body.len or body[close].tag != .rparen or close == next + 1)
+                    return diags.fail(error.ParseError, line, "INFILE {s}(…): expected a member name in parentheses", .{body[i + 1].text});
+                const inner = body[next + 1 .. close];
+                if (inner.len == 1 and inner[0].tag == .string) {
+                    zip_member = inner[0].text;
+                } else {
+                    // Bare member text: the SOURCE span from the first token
+                    // to the last, located by their columns (punctuation
+                    // tokens carry no text, so the tokens cannot simply be
+                    // re-joined). It must start with a name and end with a
+                    // name or one of `/ . -`, on one line; anything else is
+                    // to be quoted, which SAS accepts too.
+                    const first = inner[0];
+                    const last = inner[inner.len - 1];
+                    const last_len: usize = switch (last.tag) {
+                        .name => last.text.len,
+                        .slash, .dot, .minus => 1,
+                        else => 0,
+                    };
+                    var span: []const u8 = "";
+                    if (first.tag == .name and last_len != 0 and first.line == last.line and
+                        first.col != 0 and last.col >= first.col)
+                    {
+                        span = first.text.ptr[0 .. last.col + last_len - first.col];
+                        // The span must be what the tokens say it is.
+                        if (std.mem.indexOfAny(u8, span, ");\n") != null or
+                            (last.tag == .name and !std.mem.endsWith(u8, span, last.text))) span = "";
+                    }
+                    if (span.len == 0) return diags.fail(error.ParseError, line, "INFILE {s}(…): write the member name in quotes, as in {s}(\"name\")", .{ body[i + 1].text, body[i + 1].text });
+                    zip_member = span;
+                }
+                next = close + 1;
+            }
+        }
         try patched.appendSlice(a, body[done .. i + 1]);
         try patched.append(a, .{ .tag = .string, .text = ref.path, .line = line });
+        if (zip_member) |m| try patched.appendSlice(a, &.{
+            .{ .tag = .name, .text = sas.parser.zip_member_option, .line = line },
+            .{ .tag = .eq, .text = "=", .line = line },
+            .{ .tag = .string, .text = m, .line = line },
+        });
         // The FILENAME LRECL= rides along as a FILE/INFILE option, ahead of
         // the statement's own options so an explicit LRECL= there wins.
         if (ref.lrecl) |n| try patched.appendSlice(a, &.{
@@ -3042,7 +3596,16 @@ fn resolveFilerefs(a: std.mem.Allocator, body: []const Token) ![]const Token {
             .{ .tag = .eq, .text = "=", .line = line },
             .{ .tag = .number, .text = n, .line = line },
         });
-        done = i + 2;
+        // So does the FILENAME ENCODING=. Real SAS 9.4 M9: a fileref declared
+        // encoding="wlatin1" over a file with a UTF-8 mark is refused by
+        // `infile ref;` and read by `infile ref encoding="utf-8";`, and
+        // `file ref encoding="utf-8";` writes UTF-8: the statement's wins.
+        if (ref.encoding) |e| try patched.appendSlice(a, &.{
+            .{ .tag = .name, .text = "encoding", .line = line },
+            .{ .tag = .eq, .text = "=", .line = line },
+            .{ .tag = .string, .text = e, .line = line },
+        });
+        done = next;
     }
     if (done == 0) return body;
     try patched.appendSlice(a, body[done..]);
@@ -3203,7 +3766,7 @@ fn runData(a: std.mem.Allocator, out: *std.ArrayList(u8), lib: *sas.exec.Library
             return diags.fail(error.ParseError, t.line, "The LIST statement is not supported (it echoes the current input record to the log)", .{});
         }
     }
-    const body = try resolveFilerefs(a, body_in); // GAP-filenameref
+    const body = try resolveFilerefs(a, diags, body_in); // GAP-filenameref
     var p = sas.parser.Parser.init(a, try withEof(a, body), diags);
     const program = try p.parseProgram();
 
@@ -3211,6 +3774,9 @@ fn runData(a: std.mem.Allocator, out: *std.ArrayList(u8), lib: *sas.exec.Library
     var ev: sas.eval.Evaluator = .{ .arena = a, .pdv = &pdv, .diags = diags, .call_fn = &sas.functions.dispatch };
     var ex = sas.exec.Executor.init(a, &pdv, diags, &ev, lib);
     ex.io = io;
+    // A directory a DATA step opened with DOPEN closes when the step ends
+    // (FEAT-filenamezip; a %SYSFUNC one stays open).
+    defer sas.extfiles.closeStepHandles();
     if (g) |gl| { // GAP-printlayout: FILE PRINT pages open with the titles
         var tb: std.ArrayList(u8) = .empty;
         try gl.emitTitles(a, &tb);
@@ -3752,7 +4318,7 @@ fn runProc(a: std.mem.Allocator, listing_out: *std.ArrayList(u8), lib: *sas.exec
     const visible = if (routed) ods_listing.open else !unrouted_named and ods_listing.accepts(proc);
     const out = if (visible) listing_out else &discard;
     const graph_sink = if (native_graphics_session) |graphics| graphics.sink() else null;
-    const pcx: sas.proc.ProcCtx = .{ .resolve_fileref = &findFileref, .arena = a, .lib = lib, .diags = diags, .capture = &ods_capture, .listing = &ods_listing, .listing_titles = if (eqi(proc, "freq") or eqi(proc, "contents")) g else null, .univariate_plot_sink = graph_sink, .graphics = if (graph_sink != null) native_graphics_session else null, .graph_title = g.titles[0], .page_titles = g };
+    const pcx: sas.proc.ProcCtx = .{ .resolve_fileref = &findFilerefUnconverted, .arena = a, .lib = lib, .diags = diags, .capture = &ods_capture, .listing = &ods_listing, .listing_titles = if (eqi(proc, "freq") or eqi(proc, "contents")) g else null, .univariate_plot_sink = graph_sink, .graphics = if (graph_sink != null) native_graphics_session else null, .graph_title = g.titles[0], .page_titles = g };
     if (native_graphics_session) |graphics| graphics.begin();
     // TITLE/FOOTNOTE print with the report procs (a listing), not with SORT or
     // TRANSPOSE (which produce a dataset, no page). Titles atop, footnotes below.
@@ -6764,6 +7330,7 @@ fn resetRcSignals() void {
     g_test_last_err = "";
     sas.format.g_fmt_error = false;
     sas.exec.g_abort_rc = null; // D-009 ABORT override; interpret clears it too
+    sas.exec.g_abort_cancel = null;
     sas.pdv.setValidVarName(.v7);
     sas.diag.resetGap(); // (interpret resets this too; explicit so testRc is honest before a run)
 }
@@ -6787,6 +7354,59 @@ fn rcOf(a: std.mem.Allocator, out: *std.ArrayList(u8), src: []const u8, log: *[]
     };
     log.* = try d.render();
     return testRc(&d);
+}
+
+test "FEAT-abortcancel: an executed ABORT CANCEL ends the program with rc 1; an unexecuted one changes nothing (D-009)" {
+    // GH#145. Statements Ref, ABORT Statement (printed pp.16-18): CANCEL in
+    // batch mode "terminates the entire SAS program"; n goes to &SYSINFO. The
+    // exit code 1 is the D-009 user ruling. Captured diagnostics, nothing
+    // spawned (D-003).
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var out: std.ArrayList(u8) = .empty;
+    var log: []const u8 = "";
+    const has = std.mem.indexOf;
+
+    // Executed: the ERROR names line and column, the variables are listed,
+    // and neither the later DATA step nor the PROC PRINT runs. KEEP1 is not
+    // replaced. `abort cancel 7` exits 1, not 7.
+    const run_src =
+        "data keep1; x=99; run;\n" ++
+        "data keep1;\n" ++
+        "  do i=1 to 5; output;\n" ++
+        "    if i=3 then abort cancel 7;\n" ++
+        "  end;\n" ++
+        "run;\n" ++
+        "data _null_; put 'LATER STEP'; run;\n" ++
+        "proc print data=keep1; run;\n";
+    try std.testing.expectEqual(@as(u8, 1), try rcOf(a, &out, run_src, &log));
+    try std.testing.expect(has(u8, log, "Execution terminated by an ABORT CANCEL statement at line 4 column 17.") != null);
+    try std.testing.expect(has(u8, log, "i=3 _ERROR_=1 _N_=1") != null);
+    try std.testing.expect(has(u8, log, "WORK.KEEP1 was not replaced") != null);
+    try std.testing.expect(has(u8, log, "stopped processing due to receiving a CANCEL request") != null);
+    try std.testing.expect(has(u8, log, "LATER STEP") == null);
+    try std.testing.expectEqual(@as(usize, 0), out.items.len);
+    try std.testing.expect(sas.exec.g_abort_cancel == null); // taken by the step driver
+
+    // OPTIONS NOSYNTAXCHECK keeps later steps running past a step ERROR
+    // (D-024); it does not keep a cancelled program going.
+    try std.testing.expectEqual(@as(u8, 1), try rcOf(a, &out, "options nosyntaxcheck;\ndata _null_; abort cancel nolist; run;\ndata _null_; put 'LATER STEP'; run;\n", &log));
+    try std.testing.expect(has(u8, log, "ABORT NOLIST suppressed output of variable listing.") != null);
+    try std.testing.expect(has(u8, log, "_ERROR_=1") == null);
+    try std.testing.expect(has(u8, log, "LATER STEP") == null);
+
+    // Not executed (the guard passes): no diagnostic, the program runs on, rc 0.
+    try std.testing.expectEqual(@as(u8, 0), try rcOf(a, &out, "data a; x=1; if x=2 then abort cancel; run;\ndata _null_; put 'LATER STEP'; run;\nproc print data=a; run;\n", &log));
+    try std.testing.expect(has(u8, log, "LATER STEP") != null);
+    try std.testing.expect(out.items.len > 0);
+
+    // A global statement after the cancelled step is not run either: this
+    // OPTIONS statement is a named gap (rc 2, rc_opt_noreplace.sas) and is
+    // reached after an ABORT RETURN (qa_rc_abort_outranks_gap.sas); after an
+    // ABORT CANCEL it is never read, so the run exits 1.
+    try std.testing.expectEqual(@as(u8, 1), try rcOf(a, &out, "data _null_; abort cancel; run;\noptions noreplace;\n", &log));
+    try std.testing.expect(has(u8, log, "NOREPLACE") == null);
 }
 
 test "GAP-mprint-loglines: macro trace options emit plain lines through NONOTES and honor NO toggles" {
@@ -7433,10 +8053,29 @@ test "GAP-gapsexitingone §5d: main.zig's gaps exit 2 — and every split's typo
     try std.testing.expectEqual(@as(u8, 2), try rcOf(a, &out, "filename cmd pipe \"echo hi\";\n", &log));
     try std.testing.expect(std.mem.indexOf(u8, log, "FILENAME device pipe is not supported") != null); // unchanged
     try std.testing.expectEqual(@as(u8, 2), try rcOf(a, &out, "filename f ftp \"x\";\n", &log));
-    for ([_][]const u8{ "hadoop", "sftp", "zip", "clipboard", "dataurl", "s3", "azure", "filesrvc", "dummy", "plotter", "activemq", "jms" }) |d| {
+    for ([_][]const u8{ "hadoop", "sftp", "clipboard", "dataurl", "s3", "azure", "filesrvc", "dummy", "plotter", "activemq", "jms" }) |d| {
         const src = try std.fmt.allocPrint(a, "filename f {s} \"x\";\n", .{d});
         try std.testing.expectEqual(@as(u8, 2), try rcOf(a, &out, src, &log));
     }
+    // ZIP left this list with FEAT-filenamezip (GH#139): the read side is
+    // implemented, and the statement binds even when the archive is absent
+    // (real SAS 9.4M9: the first USE reports that). Its own gaps and typo
+    // arms: an accepted-by-SAS option opensas lacks is 2, an option SAS
+    // rejects is 1, writing through the fileref is 2.
+    try std.testing.expectEqual(@as(u8, 0), try rcOf(a, &out, "filename f zip \"x\";\n", &log));
+    try std.testing.expectEqual(@as(u8, 0), try rcOf(a, &out, "filename f zip \"x\" member=\"a.csv\" lrecl=100 recfm=v;\nfilename f clear;\n", &log));
+    for ([_][]const u8{ "gzip", "debug", "fileext", "recfm=n", "termstr=crlf", "encoding=wlatin1", "compression=9" }) |o| {
+        const src = try std.fmt.allocPrint(a, "filename f zip \"x\" {s};\n", .{o});
+        try std.testing.expectEqual(@as(u8, 2), try rcOf(a, &out, src, &log));
+        try std.testing.expect(std.mem.indexOf(u8, log, "FILENAME ZIP option") != null);
+    }
+    for ([_][]const u8{ "compress=9", "blocksize=4096", "bogus", "lrecl=0" }) |o| {
+        const src = try std.fmt.allocPrint(a, "filename f zip \"x\" {s};\n", .{o});
+        try std.testing.expectEqual(@as(u8, 1), try rcOf(a, &out, src, &log));
+    }
+    try std.testing.expectEqual(@as(u8, 1), try rcOf(a, &out, "filename f zip;\n", &log));
+    try std.testing.expectEqual(@as(u8, 2), try rcOf(a, &out, "filename f zip \"x\";\ndata _null_; file f; put 'a'; run;\n", &log));
+    try std.testing.expect(std.mem.indexOf(u8, log, "writing a ZIP file is not supported") != null);
     try std.testing.expectEqual(@as(u8, 1), try rcOf(a, &out, "filename f bogusdev \"x\";\n", &log));
     try std.testing.expect(std.mem.indexOf(u8, log, "FILENAME device bogusdev is not recognized") != null);
 
@@ -9386,10 +10025,12 @@ test "BUG-libnamexmkdir: an inert X statement stands the missing-directory check
     // GH#118b made a missing directory refuse every write. Right for a typo —
     // but it also broke the one pattern that DID work before: `X "mkdir d"` to
     // stage the directory. D-022 makes X inert, so the directory never
-    // appears, and dcreate() is unsupported, leaving a program no way at all
-    // to create one. Once we have declined an OS command we cannot tell "typo"
-    // from "we refused to make this", so the check stands down for the rest of
-    // the run and the write path creates it, as it did before GH#118.
+    // appears. Once we have declined an OS command we cannot tell "typo" from
+    // "we refused to make this", and erroring would make a legal X statement
+    // kill the later steps (D-022(b), D-014) — so the check stands down for
+    // the rest of the run and the write path creates it, as it did before
+    // GH#118. (DCREATE and DLCREATEDIR are the portable ways to make one; the
+    // stand-down is for programs that were written with X instead.)
     {
         var dir = std.testing.tmpDir(.{});
         defer dir.cleanup();
@@ -9700,6 +10341,80 @@ test "GAP-libnameopt + GAP-filenameopt: LIBNAME/FILENAME option lists end in a r
         try interpret(a, &out, &d, "filename zzzf \"nowhere.txt\" lrecl=32767 termstr=crlf recfm=v;\nfilename zzzf clear;\nfilename zzzg;\ndata _null_; put \"OK2\"; run;\n", null);
         try std.testing.expect(!d.hasErrors());
         try std.testing.expect(std.mem.indexOf(u8, (try d.render()), "OK2") != null);
+    }
+}
+
+test "FEAT-encodingopt (GH#142): ENCODING= on INFILE, FILE and FILENAME: a name SAS accepts and opensas does not convert is a gap (rc 2), a name SAS rejects is rc 1" {
+    // Real SAS 9.4 M9 (UTF-8 session): encoding="latin9" / "utf-16le" /
+    // "shift-jis" / "open_ed-1047" run; encoding="bogus", encoding=utf-8
+    // (no quotes: the value ends at the `-`), encoding="" and encoding= are
+    // "ERROR 24-2: Invalid value for the ENCODING option."; on INFILE
+    // DATALINES and FILE LOG/PRINT the option is "Invalid context (INFILE
+    // CARDS | FILE LOG | FILE PRINT) for option name ENCODING.".
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const Case = struct { src: []const u8, rc: u8, msg: []const u8 };
+    const cases = [_]Case{
+        .{ .src = "data _null_; infile \"nowhere.txt\" encoding=\"latin9\"; input; run;\n", .rc = 2, .msg = "INFILE ENCODING=\"latin9\" is not supported" },
+        .{ .src = "data _null_; file \"nowhere.txt\" encoding=\"utf-16le\"; put \"x\"; run;\n", .rc = 2, .msg = "FILE ENCODING=\"utf-16le\" is not supported" },
+        .{ .src = "filename zzze \"nowhere.txt\" encoding=\"shift-jis\";\n", .rc = 2, .msg = "FILENAME ENCODING=\"shift-jis\" is not supported" },
+        .{ .src = "filename zzze temp encoding=\"open_ed-1047\";\n", .rc = 2, .msg = "FILENAME ENCODING=\"open_ed-1047\" is not supported" },
+        .{ .src = "data _null_; infile \"nowhere.txt\" encoding=\"bogus\"; input; run;\n", .rc = 1, .msg = "Invalid value for the ENCODING option." },
+        .{ .src = "data _null_; infile \"nowhere.txt\" encoding=utf-8; input; run;\n", .rc = 1, .msg = "Invalid value for the ENCODING option." },
+        .{ .src = "data _null_; infile \"nowhere.txt\" encoding=\"\"; input; run;\n", .rc = 1, .msg = "Invalid value for the ENCODING option." },
+        .{ .src = "data _null_; infile \"nowhere.txt\" encoding= truncover; input; run;\n", .rc = 1, .msg = "Invalid value for the ENCODING option." },
+        .{ .src = "data _null_; file \"nowhere.txt\" encoding=\"bogus\"; put \"x\"; run;\n", .rc = 1, .msg = "Invalid value for the ENCODING option." },
+        .{ .src = "filename zzze \"nowhere.txt\" encoding=\"bogus\";\n", .rc = 1, .msg = "Invalid value for the encoding option." },
+        .{ .src = "data _null_; infile datalines encoding=\"wlatin1\"; input s $; datalines;\nabc\n;\nrun;\n", .rc = 1, .msg = "Invalid context (INFILE CARDS) for option name ENCODING." },
+        .{ .src = "data _null_; file log encoding=\"wlatin1\"; put \"x\"; run;\n", .rc = 1, .msg = "Invalid context (FILE LOG) for option name ENCODING." },
+        .{ .src = "data _null_; file print encoding=\"utf-8\"; put \"x\"; run;\n", .rc = 1, .msg = "Invalid context (FILE PRINT) for option name ENCODING." },
+    };
+    for (cases) |c| {
+        resetRcSignals();
+        var out: std.ArrayList(u8) = .empty;
+        var d = sas.diag.Diagnostics.init(a);
+        try interpret(a, &out, &d, c.src, null);
+        try std.testing.expect(d.hasErrors());
+        try std.testing.expect(std.mem.indexOf(u8, try d.render(), c.msg) != null);
+        try std.testing.expectEqual(c.rc, testRc(&d));
+    }
+    // SAS does not assign a fileref whose ENCODING= it rejects ("ERROR: No
+    // logical assign for filename F5." at the INFILE that names it).
+    try std.testing.expect(findFileref("zzze") == null);
+    // %INCLUDE (and the procedures) do not convert: through a fileref whose
+    // ENCODING= would need it they are a loud gap, also when the %INCLUDE is
+    // read before the FILENAME statement has executed. UTF-8 needs nothing.
+    {
+        resetRcSignals();
+        var out: std.ArrayList(u8) = .empty;
+        var d = sas.diag.Diagnostics.init(a);
+        try interpret(a, &out, &d, "filename zzze \"nowhere.sas\" encoding=\"wlatin1\";\n%include zzze;\n", null);
+        try std.testing.expect(g_failed);
+        try std.testing.expect(std.mem.indexOf(u8, g_test_last_err, "only the INFILE and FILE statements convert") != null);
+        resetRcSignals();
+        var d2 = sas.diag.Diagnostics.init(a);
+        try interpret(a, &out, &d2, "filename zzze \"nowhere.sas\" encoding=\"utf-8\";\n%include zzze;\n", null);
+        try std.testing.expect(!g_failed);
+    }
+    // PROC HTTP OUT= writes the body unconverted: the same gap, before any
+    // request is sent.
+    {
+        resetRcSignals();
+        var out: std.ArrayList(u8) = .empty;
+        var d = sas.diag.Diagnostics.init(a);
+        try interpret(a, &out, &d, "filename zzzh \"nowhere.txt\" encoding=\"wlatin1\";\nproc http url=\"http://127.0.0.1:9/x\" out=zzzh; run;\n", null);
+        try std.testing.expect(std.mem.indexOf(u8, try d.render(), "OUT= through a fileref declared with ENCODING=\"wlatin1\" is not supported") != null);
+        try std.testing.expectEqual(@as(u8, 2), testRc(&d));
+    }
+    // The accepted names register the fileref and say nothing.
+    for ([_][]const u8{ "encoding=\"utf-8\"", "encoding=wlatin1", "encoding='LATIN1' lrecl=200", "lrecl=200 encoding=utf8" }) |opt| {
+        resetRcSignals();
+        var out: std.ArrayList(u8) = .empty;
+        var d = sas.diag.Diagnostics.init(a);
+        try interpret(a, &out, &d, try std.fmt.allocPrint(a, "filename zzze \"nowhere.txt\" {s};\n", .{opt}), null);
+        try std.testing.expect(!d.hasErrors());
+        try std.testing.expectEqualStrings("nowhere.txt", findFileref("zzze").?);
     }
 }
 
@@ -11785,4 +12500,378 @@ test "BUG-sqldisklibwriteback: an in-place PROC SORT of a disk-loaded member per
     _ = try diskRun(a, prefix, "proc sort data=o.t; by v; run;", 0);
     try std.testing.expectEqualStrings("i,v\n3,1\n2,2\n1,3\n", try dir.dir.readFileAlloc(io_, "t.csv", a, max_file));
     try std.testing.expectEqualStrings("i   v\n\n3   1\n2   2\n1   3\n", try diskRun(a, prefix, "proc print data=o.t noobs; run;", 0));
+}
+
+// ── PROC HTTP (FEAT-prochttp, GH#138, D-039) ────────────────────────────────
+// No test here uses the internet: `http.TestServer` answers on 127.0.0.1 from
+// a fixed script. The expected log lines and variable values are SAS 9.4 M9's
+// (GH#138 and the 2026-12-31 runs quoted in http.zig and runProcHttp).
+
+test {
+    _ = http; // run http.zig's own transport tests with this binary
+}
+
+const HttpRun = struct { log: []const u8, rc: u8 };
+
+/// Run `src` with real Io (sockets, files) and hand back the rendered log and
+/// the exit code the CLI would give.
+fn httpRun(a: std.mem.Allocator, src: []const u8) !HttpRun {
+    var out: std.ArrayList(u8) = .empty;
+    var d = sas.diag.Diagnostics.init(a);
+    interpret(a, &out, &d, src, std.testing.io) catch {};
+    return .{ .log = try d.render(), .rc = processExitCode(&d) };
+}
+
+fn logHas(run: HttpRun, needle: []const u8) bool {
+    return std.mem.indexOf(u8, run.log, needle) != null;
+}
+
+test "FEAT-prochttp: 200 — NOTE, status variables, &SYSERR 0, the body in OUT= (TEMP and DISK filerefs)" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var srv: http.TestServer = undefined;
+    try srv.start(std.testing.io);
+    defer srv.deinit();
+    const url = try srv.url(a, "/ok");
+
+    // GH#138 repro shape: FILENAME TEMP, then a DATA step reads the records.
+    const temp = try httpRun(a, try std.fmt.allocPrint(a,
+        \\filename f temp;
+        \\proc http url="{s}" method="get" out=f;
+        \\run;
+        \\%put status=&SYS_PROCHTTP_STATUS_CODE phrase=&SYS_PROCHTTP_STATUS_PHRASE syserr=&syserr;
+        \\data _null_;
+        \\  infile f end=eof;
+        \\  input;
+        \\  put 'REC ' _infile_;
+        \\  if eof then put 'RECORDS ' _n_;
+        \\run;
+    , .{url}));
+    try std.testing.expectEqual(@as(u8, 0), temp.rc);
+    try std.testing.expect(logHas(temp, "NOTE: 200 OK\n")); // SAS 9.4: `NOTE: 200 OK`
+    try std.testing.expect(logHas(temp, try std.fmt.allocPrint(a, "NOTE: PROC HTTP GET {s}: status 200, {d} bytes received.\n", .{ url, http.TestServer.body_ok.len })));
+    try std.testing.expect(logHas(temp, "status=200 phrase=OK syserr=0\n"));
+    try std.testing.expect(logHas(temp, "REC date,rate\n"));
+    try std.testing.expect(logHas(temp, "REC 2026-01-02,1.26\n"));
+    try std.testing.expect(logHas(temp, "RECORDS 3\n"));
+
+    // A DISK fileref, METHOD= unquoted and in another case, no METHOD= at all.
+    var dir = std.testing.tmpDir(.{});
+    defer dir.cleanup();
+    const io_ = std.testing.io;
+    const root = try dir.dir.realPathFileAlloc(io_, ".", a);
+    inline for (.{ "method=GeT", "method='GET'", "" }) |method| {
+        const disk = try httpRun(a, try std.fmt.allocPrint(a,
+            \\filename raw_dl "{s}/file.csv";
+            \\proc http url='{s}' {s} out=raw_dl;
+            \\run;
+        , .{ root, url, method }));
+        try std.testing.expectEqual(@as(u8, 0), disk.rc);
+        try std.testing.expectEqualStrings(http.TestServer.body_ok, try dir.dir.readFileAlloc(io_, "file.csv", a, max_file));
+        try dir.dir.deleteFile(io_, "file.csv");
+    }
+
+    // No OUT=: the request still runs and reports (SAS 9.4 M9: `NOTE: 200 OK`).
+    const no_out = try httpRun(a, try std.fmt.allocPrint(a, "proc http url='{s}'; run; %put code=&SYS_PROCHTTP_STATUS_CODE;", .{url}));
+    try std.testing.expectEqual(@as(u8, 0), no_out.rc);
+    try std.testing.expect(logHas(no_out, "code=200\n"));
+}
+
+test "FEAT-prochttp: 404 is a NOTE, not an ERROR; its body replaces OUT=; a redirect is followed by GET only" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var srv: http.TestServer = undefined;
+    try srv.start(std.testing.io);
+    defer srv.deinit();
+    var dir = std.testing.tmpDir(.{});
+    defer dir.cleanup();
+    const io_ = std.testing.io;
+    const root = try dir.dir.realPathFileAlloc(io_, ".", a);
+
+    // SAS 9.4 M9: `NOTE: 404 Not Found`, no ERROR, &SYSERR 0, code 404, phrase
+    // `Not Found`, and the fileref's old two records replaced by the 404 text.
+    try dir.dir.writeFile(io_, .{ .sub_path = "f.txt", .data = "OLD CONTENT LINE 1\nOLD CONTENT LINE 2\n" });
+    const missing = try httpRun(a, try std.fmt.allocPrint(a,
+        \\filename f "{s}/f.txt";
+        \\proc http url="{s}" method="get" out=f;
+        \\run;
+        \\%put status=&SYS_PROCHTTP_STATUS_CODE phrase=&SYS_PROCHTTP_STATUS_PHRASE syserr=&syserr;
+    , .{ root, try srv.url(a, "/missing") }));
+    try std.testing.expectEqual(@as(u8, 0), missing.rc);
+    try std.testing.expect(logHas(missing, "NOTE: 404 Not Found\n"));
+    try std.testing.expect(!logHas(missing, "ERROR"));
+    try std.testing.expect(logHas(missing, "status=404 phrase=Not Found syserr=0\n"));
+    try std.testing.expectEqualStrings(http.TestServer.body_missing, try dir.dir.readFileAlloc(io_, "f.txt", a, max_file));
+
+    // GET follows the 302 to the 200 (SAS 9.4 M9 redirect run)…
+    const followed = try httpRun(a, try std.fmt.allocPrint(a,
+        \\filename f "{s}/f.txt";
+        \\proc http url="{s}" out=f; run;
+        \\%put status=&SYS_PROCHTTP_STATUS_CODE phrase=&SYS_PROCHTTP_STATUS_PHRASE;
+    , .{ root, try srv.url(a, "/redir") }));
+    try std.testing.expect(logHas(followed, "status=200 phrase=OK\n"));
+    try std.testing.expectEqualStrings(http.TestServer.body_ok, try dir.dir.readFileAlloc(io_, "f.txt", a, max_file));
+
+    // …a POST does not: `NOTE: 302 Moved Temporarily` (SAS's phrase; the server
+    // said `Found`), &SYSERR 0, and OUT= is left EMPTY ("0 records were read").
+    const not_followed = try httpRun(a, try std.fmt.allocPrint(a,
+        \\filename f "{s}/f.txt";
+        \\proc http url="{s}" method="post" in='x=1' out=f; run;
+        \\%put status=&SYS_PROCHTTP_STATUS_CODE phrase=&SYS_PROCHTTP_STATUS_PHRASE syserr=&syserr;
+    , .{ root, try srv.url(a, "/redir") }));
+    try std.testing.expectEqual(@as(u8, 0), not_followed.rc);
+    try std.testing.expect(logHas(not_followed, "NOTE: 302 Moved Temporarily\n"));
+    try std.testing.expect(logHas(not_followed, "status=302 phrase=Moved Temporarily syserr=0\n"));
+    try std.testing.expectEqualStrings("", try dir.dir.readFileAlloc(io_, "f.txt", a, max_file));
+
+    // A status SAS has no phrase for: the variable exists and is empty.
+    const teapot = try httpRun(a, try std.fmt.allocPrint(a, "proc http url=\"{s}\"; run; %put status=&SYS_PROCHTTP_STATUS_CODE phrase=[&SYS_PROCHTTP_STATUS_PHRASE];", .{try srv.url(a, "/teapot")}));
+    try std.testing.expect(logHas(teapot, "NOTE: 418 \n"));
+    try std.testing.expect(logHas(teapot, "status=418 phrase=[]\n"));
+}
+
+test "FEAT-prochttp: a request with no response is an ERROR, deletes the status variables and leaves OUT= as it was" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var srv: http.TestServer = undefined;
+    try srv.start(std.testing.io);
+    defer srv.deinit();
+    var dir = std.testing.tmpDir(.{});
+    defer dir.cleanup();
+    const io_ = std.testing.io;
+    const root = try dir.dir.realPathFileAlloc(io_, ".", a);
+
+    // A download cut off mid-body (Content-Length 100, ten bytes sent), after
+    // an earlier request had set the variables. NOSYNTAXCHECK lets the DATA
+    // step after the ERROR run, so the run-time view (SYMEXIST) is checked too.
+    inline for (.{ "/cut", "/chunkcut" }) |path| {
+        try dir.dir.writeFile(io_, .{ .sub_path = "f.txt", .data = "OLD CONTENT\n" });
+        const cut = try httpRun(a, try std.fmt.allocPrint(a,
+            \\options nosyntaxcheck;
+            \\filename f "{s}/f.txt";
+            \\proc http url="{s}"; run;
+            \\%put before=%symexist(SYS_PROCHTTP_STATUS_CODE);
+            \\proc http url="{s}" out=f; run;
+            \\%put after=%symexist(SYS_PROCHTTP_STATUS_CODE)%symexist(SYS_PROCHTTP_STATUS_PHRASE) syserr=&syserr;
+            \\%put code=&SYS_PROCHTTP_STATUS_CODE;
+            \\data _null_; e = symexist('sys_prochttp_status_code'); put 'DATASTEP ' e=; run;
+        , .{ root, try srv.url(a, "/ok"), try srv.url(a, path) }));
+        try std.testing.expectEqual(@as(u8, 1), cut.rc);
+        try std.testing.expect(logHas(cut, "before=1\n"));
+        try std.testing.expect(logHas(cut, "ERROR: PROC HTTP: the response was cut off before it was complete"));
+        // SAS 9.4 M9 after a failed request: the variable no longer exists,
+        // &SYSERR is 3000 and `%put` gives "Apparent symbolic reference".
+        try std.testing.expect(logHas(cut, "after=00 syserr=3000\n"));
+        try std.testing.expect(logHas(cut, "WARNING: Apparent symbolic reference SYS_PROCHTTP_STATUS_CODE not resolved."));
+        try std.testing.expect(logHas(cut, "DATASTEP e=0\n"));
+        // No partial file: not the ten bytes that did arrive. (SAS left a
+        // fileref untouched after a refused connection and an unresolved host.)
+        try std.testing.expectEqualStrings("OLD CONTENT\n", try dir.dir.readFileAlloc(io_, "f.txt", a, max_file));
+    }
+
+    // Connection refused: SAS 9.4 M9's three ERROR lines, &SYSERR 3000.
+    const address = try std.Io.net.IpAddress.parseIp4("127.0.0.1", 0);
+    var closed = try address.listen(io_, .{});
+    const port = closed.socket.address.getPort();
+    closed.deinit(io_);
+    const refused = try httpRun(a, try std.fmt.allocPrint(a,
+        \\filename f "{s}/f.txt";
+        \\proc http url="http://127.0.0.1:{d}/x" out=f; run;
+        \\%put after=%symexist(SYS_PROCHTTP_STATUS_CODE) syserr=&syserr;
+    , .{ root, port }));
+    try std.testing.expectEqual(@as(u8, 1), refused.rc);
+    try std.testing.expect(logHas(refused, try std.fmt.allocPrint(a, "ERROR: Error connecting to 127.0.0.1:{d}. (The connection was refused.)\nERROR: Unable to establish connection to 127.0.0.1.\nERROR: Unable to connect to Web server.\n", .{port})));
+    try std.testing.expect(logHas(refused, "after=0 syserr=3000\n"));
+    try std.testing.expectEqualStrings("OLD CONTENT\n", try dir.dir.readFileAlloc(io_, "f.txt", a, max_file));
+
+    // More redirects than SAS follows.
+    const loop = try httpRun(a, try std.fmt.allocPrint(a, "proc http url=\"{s}\"; run;", .{try srv.url(a, "/loop")}));
+    try std.testing.expectEqual(@as(u8, 1), loop.rc);
+    try std.testing.expect(logHas(loop, "ERROR: PROC HTTP: the request was redirected more than 5 times\n"));
+}
+
+test "FEAT-prochttp: POST with IN= and HEADERS; the log never shows a header value or the body" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var srv: http.TestServer = undefined;
+    try srv.start(std.testing.io);
+    defer srv.deinit();
+    var dir = std.testing.tmpDir(.{});
+    defer dir.cleanup();
+    const io_ = std.testing.io;
+    const root = try dir.dir.realPathFileAlloc(io_, ".", a);
+    const url = try srv.url(a, "/echo");
+
+    // The consumer's POST form. Two HEADERS statements add up (SAS 9.4 M9).
+    const post = try httpRun(a, try std.fmt.allocPrint(a,
+        \\filename raw_dl "{s}/echo.txt";
+        \\proc http url='{s}' method="post" in='{{"a":1}}' out=raw_dl;
+        \\    headers 'Content-Type'='application/json' 'Authorization'='Bearer s3cret-value';
+        \\    headers "X-Probe"="pr0be-value";
+        \\run;
+        \\%put status=&SYS_PROCHTTP_STATUS_CODE;
+    , .{ root, url }));
+    try std.testing.expectEqual(@as(u8, 0), post.rc);
+    try std.testing.expectEqualStrings("POST|application/json|pr0be-value|{\"a\":1}", try dir.dir.readFileAlloc(io_, "echo.txt", a, max_file));
+    try std.testing.expect(std.mem.indexOf(u8, srv.seen(), "Authorization: Bearer s3cret-value\r\n") != null);
+    try std.testing.expect(logHas(post, "status=200\n"));
+    try std.testing.expect(logHas(post, try std.fmt.allocPrint(a, "NOTE: PROC HTTP POST {s}: status 200, {d} bytes received.\n", .{ url, "POST|application/json|pr0be-value|{\"a\":1}".len })));
+    try std.testing.expect(!logHas(post, "s3cret-value"));
+    try std.testing.expect(!logHas(post, "pr0be-value"));
+    try std.testing.expect(!logHas(post, "{\"a\":1}"));
+
+    // IN= with no METHOD= is a POST with SAS's default content type
+    // (Procedures Guide METHOD= Default and Table 35.1; SAS 9.4 M9 echo run).
+    const implied = try httpRun(a, try std.fmt.allocPrint(a,
+        \\filename raw_dl "{s}/echo.txt";
+        \\proc http url='{s}' in='a=1' out=raw_dl; run;
+    , .{ root, url }));
+    try std.testing.expectEqual(@as(u8, 0), implied.rc);
+    try std.testing.expectEqualStrings("POST|application/x-www-form-urlencoded|-|a=1", try dir.dir.readFileAlloc(io_, "echo.txt", a, max_file));
+}
+
+test "FEAT-prochttp: the consumer's download step runs unchanged, on 200 and on 404" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var srv: http.TestServer = undefined;
+    try srv.start(std.testing.io);
+    defer srv.deinit();
+    var dir = std.testing.tmpDir(.{});
+    defer dir.cleanup();
+    const io_ = std.testing.io;
+    const root = try dir.dir.realPathFileAlloc(io_, ".", a);
+    // Verbatim, `abort cancel;` included (FEAT-abortcancel, GH#145).
+    const step =
+        \\filename raw_dl "{s}/file.csv";
+        \\proc http url='{s}' method="get" out=raw_dl;
+        \\    headers 'Accept'='text/csv';
+        \\run;
+        \\filename raw_dl clear;
+        \\data _null_;
+        \\    length __status $16;
+        \\    if symexist('sys_prochttp_status_code') then
+        \\        __status = strip(symget('sys_prochttp_status_code'));
+        \\    if __status ne '200' then do;
+        \\        put 'ERROR: the download answered HTTP ' __status;
+        \\        abort cancel;
+        \\    end;
+        \\    put 'DOWNLOAD OK';
+        \\run;
+    ;
+    const good = try httpRun(a, try std.fmt.allocPrint(a, step, .{ root, try srv.url(a, "/ok") }));
+    try std.testing.expectEqual(@as(u8, 0), good.rc);
+    try std.testing.expect(logHas(good, "DOWNLOAD OK\n"));
+    try std.testing.expect(std.mem.indexOf(u8, srv.seen(), "Accept: text/csv\r\n") != null);
+    try std.testing.expect(std.mem.indexOf(u8, srv.seen(), "*/*") == null); // HEADERS replaces the default Accept
+    try std.testing.expectEqualStrings(http.TestServer.body_ok, try dir.dir.readFileAlloc(io_, "file.csv", a, max_file));
+
+    const bad = try httpRun(a, try std.fmt.allocPrint(a, step, .{ root, try srv.url(a, "/missing") }));
+    try std.testing.expect(logHas(bad, "ERROR: the download answered HTTP 404\n"));
+    try std.testing.expectEqual(@as(u8, 1), bad.rc); // the consumer's own ABORT CANCEL, not PROC HTTP
+    try std.testing.expect(!logHas(bad, "DOWNLOAD OK"));
+}
+
+test "FEAT-prochttp D-039: --no-network — an ERROR that names the option, rc 1, and nothing is sent" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var srv: http.TestServer = undefined;
+    try srv.start(std.testing.io);
+    defer srv.deinit();
+    const url = try srv.url(a, "/ok");
+
+    const on = try httpRun(a, try std.fmt.allocPrint(a, "proc http url='{s}'; run;", .{url}));
+    try std.testing.expectEqual(@as(u8, 0), on.rc); // ruling 1: on by default
+    try std.testing.expectEqual(@as(u32, 1), srv.hits.load(.monotonic));
+
+    g_no_network = true;
+    defer g_no_network = false;
+    // The variables an earlier request set are deleted, as for any request
+    // that got no response; nothing the program says turns the network back on.
+    const off = try httpRun(a, try std.fmt.allocPrint(a,
+        \\options nosyntaxcheck;
+        \\%let SYS_PROCHTTP_STATUS_CODE=200;
+        \\filename f temp;
+        \\proc http url='{s}' method="post" in='x=1' out=f; run;
+        \\%put after=%symexist(SYS_PROCHTTP_STATUS_CODE) syserr=&syserr;
+        \\proc http url='{s}'; run;
+    , .{ url, url }));
+    try std.testing.expectEqual(@as(u8, 1), off.rc); // ruling 3: switched off, not a gap
+    try std.testing.expectEqual(@as(usize, 2), std.mem.count(u8, off.log, "): PROC HTTP did not run: network access is turned off for this run (--no-network).\n"));
+    try std.testing.expect(logHas(off, "after=0 syserr=3000\n"));
+    try std.testing.expectEqual(@as(u32, 1), srv.hits.load(.monotonic)); // still only the first request
+
+    // A gap is still a gap with the network off: rc 2 outranks rc 1 (D-009).
+    const gap = try httpRun(a, try std.fmt.allocPrint(a, "proc http url='{s}' timeout=5; run;", .{url}));
+    try std.testing.expectEqual(@as(u8, 2), gap.rc);
+}
+
+test "FEAT-prochttp D-039: every other documented option or statement is a NAMED gap (rc 2); a typo is the user's (rc 1)" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    // Nothing here may reach the network: port 9 on loopback would refuse, and
+    // every case must stop before it gets that far.
+    const url = "http://127.0.0.1:9/never";
+    for (http_gap_options) |opt| {
+        const upper = try std.ascii.allocUpperString(a, opt);
+        inline for (.{ "{s}", "{s}=5", "{s}=\"v\"", "{s}=fref" }) |shape| {
+            const run = try httpRun(a, try std.fmt.allocPrint(a, "proc http url='{s}' " ++ shape ++ "; run;", .{ url, opt }));
+            try std.testing.expectEqual(@as(u8, 2), run.rc);
+            try std.testing.expect(logHas(run, try std.fmt.allocPrint(a, "PROC HTTP option {s} is not supported\n", .{upper})));
+            try std.testing.expect(!logHas(run, "connect"));
+        }
+    }
+    const Case = struct { src: []const u8, msg: []const u8, rc: u8 };
+    const cases = [_]Case{
+        // valid SAS 9.4 this version does not do → rc 2
+        .{ .src = "proc http url='" ++ url ++ "' query=(\"a\"=\"1\" \"b\"=\"2\"); run;", .msg = "PROC HTTP option QUERY is not supported", .rc = 2 },
+        .{ .src = "proc http url='" ++ url ++ "' method=\"put\" in='x'; run;", .msg = "PROC HTTP METHOD=PUT is not supported (GET and POST only)", .rc = 2 },
+        .{ .src = "proc http url='" ++ url ++ "' method=HEAD; run;", .msg = "PROC HTTP METHOD=HEAD is not supported (GET and POST only)", .rc = 2 },
+        .{ .src = "filename b temp; proc http url='" ++ url ++ "' in=b; run;", .msg = "PROC HTTP IN= as a fileref is not supported", .rc = 2 },
+        .{ .src = "proc http url='" ++ url ++ "' in=form(\"a\"=\"1\"); run;", .msg = "PROC HTTP IN=FORM is not supported", .rc = 2 },
+        .{ .src = "proc http url='" ++ url ++ "' in=multi form (\"a\"=\"1\"); run;", .msg = "PROC HTTP IN=MULTI is not supported", .rc = 2 },
+        .{ .src = "proc http url='" ++ url ++ "'; debug level=3; run;", .msg = "PROC HTTP statement DEBUG is not supported", .rc = 2 },
+        .{ .src = "proc http url='" ++ url ++ "'; sslparms \"sslcalistloc\"=\"x.pem\"; run;", .msg = "PROC HTTP statement SSLPARMS is not supported", .rc = 2 },
+        .{ .src = "proc http url='" ++ url ++ "' in='x'; headers \"Transfer-Encoding\"=\"chunked\"; run;", .msg = "PROC HTTP HEADERS \"Transfer-Encoding\" is not supported", .rc = 2 },
+        .{ .src = "proc http url='http://someone:pw0rd@127.0.0.1:9/x'; run;", .msg = "a user name or password in the URL (authentication) is not supported", .rc = 2 },
+        .{ .src = "%let PROCHTTP_PROXY=127.0.0.1:9; proc http url='" ++ url ++ "'; run;", .msg = "the PROCHTTP_PROXY macro variable (a proxy server) is not supported", .rc = 2 },
+        // FEAT-filenamezip: OUT= through a ZIP fileref is the read-only gap, not "No logical assign"
+        .{ .src = "filename zo zip \"never_written.zip\" member=\"body.txt\"; proc http url='" ++ url ++ "' out=zo; run;", .msg = "PROC HTTP: OUT= through a ZIP fileref is not supported (the ZIP access method is read-only)", .rc = 2 },
+        // the user's own mistakes → rc 1
+        .{ .src = "proc http url='" ++ url ++ "' methdo=\"get\"; run;", .msg = "PROC HTTP option METHDO is not recognized", .rc = 1 },
+        .{ .src = "proc http url='" ++ url ++ "' foo; run;", .msg = "PROC HTTP option FOO is not recognized", .rc = 1 },
+        // SAS 9.4 M9: `ERROR: Must specify a URL.` then `ERROR: URL is empty.`
+        .{ .src = "filename o temp; proc http method=\"get\" out=o; run;", .msg = "ERROR(L1): Must specify a URL.\nERROR: URL is empty.\n", .rc = 1 },
+        .{ .src = "proc http url=''; run;", .msg = "ERROR(L1): Must specify a URL.\nERROR: URL is empty.\n", .rc = 1 },
+        .{ .src = "proc http url=nope; run;", .msg = "PROC HTTP URL= takes a quoted string", .rc = 1 },
+        .{ .src = "proc http url; run;", .msg = "PROC HTTP option URL= requires a value", .rc = 1 },
+        // SAS 9.4 M9: `ERROR: No logical assign for filename NEVERSET.`
+        .{ .src = "proc http url='" ++ url ++ "' out=neverset; run;", .msg = "No logical assign for filename NEVERSET.", .rc = 1 },
+        // SAS 9.4 M9: ERROR 22-322 "Expecting a name." — a syntax error there too.
+        .{ .src = "proc http url='" ++ url ++ "' out='file.csv'; run;", .msg = "PROC HTTP OUT= takes a fileref", .rc = 1 },
+        .{ .src = "proc http url='" ++ url ++ "'; headers \"Bad Name\"=\"v\"; run;", .msg = "\"Bad Name\" is not a valid header name", .rc = 1 },
+        .{ .src = "proc http url='" ++ url ++ "'; headers \"Accept:\"=\"v\"; run;", .msg = "\"Accept:\" is not a valid header name", .rc = 1 },
+        .{ .src = "proc http url='" ++ url ++ "'; headers Accept=\"v\"; run;", .msg = "PROC HTTP HEADERS takes \"name\"=\"value\" pairs", .rc = 1 },
+        .{ .src = "proc http url='" ++ url ++ "'; output out=x; run;", .msg = "Statement is not valid or it is used out of proper order: output (PROC HTTP)", .rc = 1 },
+        .{ .src = "proc http url='http://127.0.0.1:9/a b'; run;", .msg = "the URL contains a blank or control character", .rc = 1 },
+        // SAS 9.4 M9: `ERROR: The specified URI scheme is not supported.` then `ERROR: URL is empty.`
+        .{ .src = "proc http url='ftp://127.0.0.1/x'; run;", .msg = "ERROR: The specified URI scheme is not supported.\nERROR: URL is empty.\n", .rc = 1 },
+    };
+    for (cases) |c| {
+        const run = try httpRun(a, c.src);
+        if (run.rc != c.rc or !logHas(run, c.msg)) {
+            std.debug.print("case: {s}\nrc {d}, log:\n{s}\n", .{ c.src, run.rc, run.log });
+            return error.TestUnexpectedResult;
+        }
+        // No failed request leaves a status variable behind, and none got as far as a socket.
+        try std.testing.expect(!logHas(run, "The connection was refused"));
+    }
+    // The password in a refused URL is not echoed.
+    try std.testing.expect(!logHas(try httpRun(a, "proc http url='http://someone:pw0rd@127.0.0.1:9/x'; run;"), "pw0rd"));
 }

@@ -507,6 +507,27 @@ pub var card_image: bool = false;
 /// past the text sees blanks exactly as on an instream card. 0 = not padding.
 pub var pad_len: usize = 0;
 
+/// The SAS input pointer's 1-based column, as INFILE COLUMN= reports it
+/// (FEAT-infilecolumn). The executor seeds it before each INPUT (1 on a new
+/// record, the held column otherwise); readList/readDelim leave the column
+/// the INPUT ended on. It is NOT the byte cursor + 1: the cursor is clamped
+/// to the record text, the SAS pointer is not (`@20` on a 10-byte record is
+/// column 20; a list value ending a card image leaves it 2 past the value).
+/// Every rule below is from one batched real SAS 9.4 M9 run (fixture
+/// infile_column).
+pub var ptr_col: usize = 1;
+/// Set by the executor while the current INFILE has a COLUMN= variable. Three
+/// reads are known to leave the pointer somewhere real SAS does not (each a
+/// separate, older divergence in the VALUE read); under COLUMN= they fail as
+/// named gaps instead of reporting a wrong column — see colGap's callers.
+pub var col_watch: bool = false;
+
+fn colGap(pdv: *Pdv, comptime what: []const u8) diag.Error {
+    diag.markGap();
+    if (pdv.diags) |d| d.report(.err, 0, "INFILE COLUMN= is not supported with " ++ what, .{}) catch {};
+    return error.ExecError;
+}
+
 pub fn effLen(li: usize, line: []const u8) usize {
     if (!card_image) return line.len;
     if (pad_len != 0) return @max(pad_len, line.len);
@@ -534,6 +555,42 @@ pub fn setCardBlock(a: std.mem.Allocator, lines: []const []const u8) !void {
     }
     card_widths = w;
     card_widths_src = lines.ptr;
+}
+
+/// Forget the cached DATALINES block. `card_widths` is allocated in the arena
+/// of the step that built it and is found again by the ADDRESS of that step's
+/// `lines`; once the step is over neither is valid, and a later step whose
+/// `lines` happens to land at the same address with the same length would read
+/// the freed widths. Executor.run calls this on entry and on exit.
+/// BUG-cardwidthsdangling: latent since the cache was added; FEAT-infilecolumn
+/// (GH#143) made every list read consult `effLen`, and on Linux three
+/// exec.zig unit tests then segfaulted in `effLen` (`card_widths[li]`), because
+/// each test frees its arena and the next one reuses the address. macOS kept
+/// the freed pages mapped, so the local gate stayed green while PR CI was red.
+pub fn resetCardBlock() void {
+    card_widths = &.{};
+    card_widths_src = null;
+}
+
+test "BUG-cardwidthsdangling: resetCardBlock drops the cached block, so a freed arena is never read through it" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    const lines = [_][]const u8{ "1 2 3", "4 5" };
+    try setCardBlock(arena.allocator(), &lines);
+    try std.testing.expectEqual(@as(usize, 2), card_widths.len);
+    resetCardBlock();
+    arena.deinit(); // the widths are gone; nothing may point at them any more
+    try std.testing.expectEqual(@as(usize, 0), card_widths.len);
+    const was = card_image;
+    card_image = true;
+    defer card_image = was;
+    // With no block cached a record is judged on its own: one 80-column card.
+    try std.testing.expectEqual(@as(usize, 80), effLen(1, "4 5"));
+    // The same `lines` address is rebuilt, not taken for the old block.
+    var arena2 = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena2.deinit();
+    try setCardBlock(arena2.allocator(), &lines);
+    try std.testing.expectEqual(@as(usize, 2), card_widths.len);
+    resetCardBlock();
 }
 
 /// BZ sees field blanks as zeros, so on a card image the blanks past the
@@ -715,6 +772,28 @@ fn noteInvalidNum(pdv: *Pdv, field: []const u8, suppress: u2, line: usize, colno
 /// end-of-RECORD (MISSOVER/TRUNCOVER, handed a one-record window on purpose).
 pub const ListRead = struct { hi: usize, eof: bool = false };
 
+/// First column of a column-input range `s-e` (`spec`, as colSlice takes it).
+fn colRangeStart(spec: []const u8) usize {
+    const dash = std.mem.indexOfScalar(u8, spec, '-');
+    return std.fmt.parseInt(usize, if (dash) |d| spec[0..d] else spec, 10) catch 0;
+}
+
+/// COLUMN= after column input `s-e`: one past the range, never past the
+/// record end + 1.
+fn colRangeEnd(spec: []const u8, eff: usize) usize {
+    const dash = std.mem.indexOfScalar(u8, spec, '-');
+    const rstart = colRangeStart(spec);
+    const rend = if (dash) |d| std.fmt.parseInt(usize, spec[d + 1 ..], 10) catch 0 else 0;
+    return @min(@max(rstart, rend) + 1, eff + 1);
+}
+
+/// COLUMN= after a formatted (`w.`) read of `w` columns: one past the field,
+/// never past the record end + 1. `s` is the 0-based byte cursor the read
+/// started at; the SAS pointer `rcol` may sit to its right (see ptr_col).
+fn fmtCol(rcol: usize, s: usize, w: usize, eff: usize) usize {
+    return @min(@max(rcol, s + 1) + w, eff + 1);
+}
+
 pub fn readList(pdv: *Pdv, items: []const ast.InputItem, lines: []const []const u8, start: usize, dlm: ?[]const u8, dsd: bool, missover: bool, pos: ?*usize) diag.Error!ListRead {
     try checkInputInformats(pdv, items);
     if (dlm) |d| return readDelim(pdv, items, lines, start, d, dsd, missover, pos);
@@ -727,6 +806,8 @@ pub fn readList(pdv: *Pdv, items: []const ast.InputItem, lines: []const []const 
     var hi = start;
     var col: usize = 1; // 1-based column cursor (formatted / column input)
     var colmode = false; // a @/+/# pointer switches width informats to column reads
+    var rcol = ptr_col; // SAS pointer column (COLUMN=) — see ptr_col
+    defer ptr_col = rcol;
     var fields = std.mem.tokenizeAny(u8, if (li < lines.len) lines[li] else "", " \t");
     if (pos) |p| fields.index = p.*; // `@@` hold: resume where the last read stopped
     var idx: usize = 0;
@@ -744,6 +825,7 @@ pub fn readList(pdv: *Pdv, items: []const ast.InputItem, lines: []const []const 
             // as `@n`/`@var`; col >= 1 by construction, no underflow possible.
             if (item.col_expr) |e| {
                 col = try evalColExpr(pdv, e);
+                rcol = col;
                 colmode = true;
                 const line = if (li < lines.len) lines[li] else "";
                 fields.index = @min(col - 1, line.len);
@@ -764,6 +846,7 @@ pub fn readList(pdv: *Pdv, items: []const ast.InputItem, lines: []const []const 
                 li += 1;
                 hi = @max(hi, li);
                 col = 1;
+                rcol = 1;
                 fields = std.mem.tokenizeAny(u8, lines[li], " \t");
             } else if (inf.len >= 1 and inf[0] == '@') { // @col — move to a column
                 if (inf.len > 2 and inf[1] == '\'') {
@@ -776,12 +859,14 @@ pub fn readList(pdv: *Pdv, items: []const ast.InputItem, lines: []const []const 
                     const hit = std.mem.indexOfPos(u8, line, @min(fields.index, line.len), needle);
                     fields.index = if (hit) |h| h + needle.len else line.len;
                     col = fields.index + 1;
+                    rcol = col;
                     colmode = true;
                 } else {
                     // SAS clamps a column pointer < 1 to column 1 (@0 must not crash).
                     // BUG-inputatvarptr: `@var` takes the column from the variable's
                     // PDV value (the parser emits `@name`); bad pointer → column 1.
                     col = @max(std.fmt.parseInt(usize, inf[1..], 10) catch ptrCol(pdv, inf[1..]), 1);
+                    rcol = col;
                     colmode = true;
                     // BUG-inputrelcol: byte cursor tracks col (col-1, 0-based).
                     // BUG-colonatoob: clamp to line.len so an `@n` past end-of-line
@@ -794,6 +879,7 @@ pub fn readList(pdv: *Pdv, items: []const ast.InputItem, lines: []const []const 
                 // prior token/fixed read advanced via the byte cursor (not `col`).
                 // Re-sync from `fields.index` before the relative skip, then move both.
                 col = fields.index + 1 + (std.fmt.parseInt(usize, inf[1..], 10) catch 0);
+                rcol += std.fmt.parseInt(usize, inf[1..], 10) catch 0;
                 colmode = true;
                 // BUG-inputplusncol: clamp to line.len so a `+n` skip PAST end-of-line
                 // (followed by a list/colon read → fields.next()) doesn't index OOB —
@@ -816,6 +902,7 @@ pub fn readList(pdv: *Pdv, items: []const ast.InputItem, lines: []const []const 
                 li = target;
                 hi = @max(hi, li);
                 col = 1;
+                rcol = 1;
                 colmode = true;
                 fields = std.mem.tokenizeAny(u8, lines[li], " \t");
             }
@@ -839,8 +926,10 @@ pub fn readList(pdv: *Pdv, items: []const ast.InputItem, lines: []const []const 
             // read is end-of-file (LOST CARD) — `eof`, which only FLOWOVER acts on.
             const rlast = if (rend >= rstart) rend else rstart;
             var raw: []const u8 = undefined;
+            var flowed = false;
             if (rlast > effLen(li, line) and rstart >= 1) {
                 if (li + 1 < lines.len) {
+                    flowed = true;
                     li += 1;
                     hi = @max(hi, li);
                     flowNote(pdv, lines, li);
@@ -853,6 +942,9 @@ pub fn readList(pdv: *Pdv, items: []const ast.InputItem, lines: []const []const 
                     raw = colSlice(line, inf[1..]);
                 }
             } else raw = colSlice(line, inf[1..]);
+            // COLUMN=: one past the range, never past the record end + 1; a
+            // flowed range is its width from column 1 of the new record.
+            rcol = @min((if (flowed) rlast - rstart else rlast -| 1) + 2, effLen(li, line) + 1);
             const val = std.mem.trim(u8, raw, " \t");
             // BUG-missovertruncover-partial: MISSOVER rejects a range the record
             // ends inside of (raw non-empty but the range end is past the line);
@@ -865,6 +957,14 @@ pub fn readList(pdv: *Pdv, items: []const ast.InputItem, lines: []const []const 
             if (raw.len > 0) {
                 col = (@intFromPtr(raw.ptr) - @intFromPtr(line.ptr)) + raw.len + 1;
                 fields.index = col - 1;
+                colmode = true;
+            } else if (rstart > line.len) {
+                // A range wholly past the record text still moves the pointer
+                // there (SAS 9.4 M9: `input a $ 1-3 e $ 20-22 @; input x $;` on
+                // a 10-byte record leaves x blank, COLUMN= 11) — the cursor used
+                // to stay put and a following list read re-read old columns.
+                fields.index = line.len;
+                col = line.len + 1;
                 colmode = true;
             }
             if (item.type == .char) {
@@ -901,6 +1001,7 @@ pub fn readList(pdv: *Pdv, items: []const ast.InputItem, lines: []const []const 
             const seg = line[s..@min(s + n, line.len)];
             fields.index = @min(s + n, line.len);
             col = fields.index + 1; // BUG-inputrelcol: col follows the byte cursor
+            rcol = col;
             _ = try pdv.define(item.name, .char);
             try pdv.set(item.name, .{ .str = seg }); // $VARYING reads verbatim, no trim
             if (idx + 1 < items.len) idx += 1; // consume the length-variable operand
@@ -933,10 +1034,12 @@ pub fn readList(pdv: *Pdv, items: []const ast.InputItem, lines: []const []const 
                     fields = std.mem.tokenizeAny(u8, line, " \t");
                     col = 1;
                     s = 0;
+                    rcol = 1;
                 }
                 if (lost) eof = true; // STAT-INPUT-001: FLOWOVER LOST CARD
                 const seg = if (s < line.len) line[s..@min(s + w, line.len)] else "";
                 col += w;
+                rcol = fmtCol(rcol, s, w, effLen(li, line));
                 fields.index = @min(col - 1, line.len); // BUG-inputrelcol: keep cursor == col
                 // BUG-missovertruncover-partial: the record ends MID-FIELD (seg
                 // starts inside the line but is shorter than w) — MISSOVER reads
@@ -956,7 +1059,7 @@ pub fn readList(pdv: *Pdv, items: []const ast.InputItem, lines: []const []const 
                     // see the untrimmed field (`12  ` bz4. → 1200, all-blank → 0).
                     // readNumeric trims plain w.d itself, so only BZ needs the raw seg.
                     const numf = if (eqi(informatName(item.informat orelse ""), "bz")) try cardPad(pdv.arena, seg, effLen(li, line), s, w) else std.mem.trim(u8, seg, " ");
-                    const cval = if (partial) Value.missing else readNum(item.informat, numf);
+                    const cval = if (partial) Value.missing else readNumQ(item.informat, numf, item.suppress);
                     if (!partial and cval.isMissing()) try noteInvalidNum(pdv, numf, item.suppress, li + 1, s + 1);
                     try pdv.set(item.name, cval);
                 }
@@ -987,11 +1090,13 @@ pub fn readList(pdv: *Pdv, items: []const ast.InputItem, lines: []const []const 
                     line = lines[li];
                     fields = std.mem.tokenizeAny(u8, line, " \t");
                     s = 0;
+                    rcol = 1;
                 }
                 if (lost) eof = true; // STAT-INPUT-001: FLOWOVER LOST CARD
                 const seg = line[s..@min(s + w, line.len)];
                 fields.index = @min(s + w, line.len);
                 col = fields.index + 1; // BUG-inputrelcol: col follows the byte cursor
+                rcol = fmtCol(rcol, s, w, effLen(li, line));
                 _ = try pdv.define(item.name, .char);
                 // BUG-missovertruncover-partial: record ends mid-field — MISSOVER
                 // reads missing, TRUNCOVER keeps the truncated partial.
@@ -1056,6 +1161,7 @@ pub fn readList(pdv: *Pdv, items: []const ast.InputItem, lines: []const []const 
                     line = lines[li];
                     fields = std.mem.tokenizeAny(u8, line, " \t");
                     s = 0;
+                    rcol = 1;
                 }
                 if (lost) eof = true; // STAT-INPUT-001: FLOWOVER LOST CARD
                 // After a list token the cursor rests ON the delimiter — skip
@@ -1064,11 +1170,15 @@ pub fn readList(pdv: *Pdv, items: []const ast.InputItem, lines: []const []const 
                 // missing date eats the next field's lead-in, same failure
                 // class as the old token read.
                 if (datecol) {
+                    // SAS reads the w columns AT the pointer (SAS 9.4 M9: `A  01JAN2020`
+                    // with `id $ dt date9.` → dt=., COLUMN= 12); this skip reads on.
+                    if (col_watch and s < line.len and line[s] == ' ') return colGap(pdv, "a date informat read that starts on a blank");
                     while (s < line.len and line[s] == ' ') s += 1;
                 }
                 const seg = line[s..@min(s + w, line.len)];
                 fields.index = @min(s + w, line.len);
                 col = fields.index + 1; // BUG-inputrelcol: col follows the byte cursor
+                rcol = fmtCol(rcol, s, w, effLen(li, line));
                 _ = try pdv.define(item.name, .num);
                 // BUG-missovertruncover-partial: record ends mid-field — MISSOVER
                 // reads missing, TRUNCOVER keeps the truncated partial.
@@ -1076,7 +1186,7 @@ pub fn readList(pdv: *Pdv, items: []const ast.InputItem, lines: []const []const 
                 // BZ gets the raw field (blanks→zeros, see branch comment);
                 // everything else trims leading/trailing blanks.
                 const numf = if (eqi(numnm, "bz")) try cardPad(pdv.arena, seg, effLen(li, line), s, w) else std.mem.trim(u8, seg, " ");
-                const nval = if (partial) Value.missing else readNum(item.informat, numf);
+                const nval = if (partial) Value.missing else readNumQ(item.informat, numf, item.suppress);
                 // NOTE-inputinvalidnote: the informat-nonconformance case too
                 // (`notadate!!` under mmddyy10.) — p.518's second definition.
                 if (!partial and nval.isMissing()) try noteInvalidNum(pdv, numf, item.suppress, li + 1, s + 1);
@@ -1085,8 +1195,13 @@ pub fn readList(pdv: *Pdv, items: []const ast.InputItem, lines: []const []const 
             }
         }
         // ── list mode: next whitespace token, spilling onto later lines ───────
+        // A tab is data to SAS list input (SAS 9.4 M9: `ab<TAB>cd` is ONE value,
+        // COLUMN= 6); the tokenizer splits on it.
+        if (col_watch and li < lines.len and std.mem.indexOfScalar(u8, lines[li], '\t') != null)
+            return colGap(pdv, "list input of a record that holds a tab");
         var tok = fields.next();
         while (tok == null and flowToNextRecord(pdv, lines, &li, &hi)) {
+            rcol = 1;
             fields = std.mem.tokenizeAny(u8, lines[li], " \t");
             tok = fields.next();
         }
@@ -1099,13 +1214,22 @@ pub fn readList(pdv: *Pdv, items: []const ast.InputItem, lines: []const []const 
         // their missing-value behaviour.
         if (tok == null) eof = true;
         col = fields.index + 1; // BUG-inputrelcol: a following +n/@n reads from just past this token
+        // COLUMN=: one past the delimiter that ended the value, at most the
+        // record end + 1 (an instream card's blanks run to column 80); a read
+        // that found no value scanned to the record end, and a pointer
+        // already past it (`@20` on a 10-byte record) stays where it is.
+        {
+            const cur = if (li < lines.len) lines[li] else "";
+            const eff = effLen(li, cur);
+            rcol = if (tok != null) @min(fields.index + 2, eff + 1) else @max(rcol, eff + 1);
+        }
         if (listReadsChar(pdv, item)) {
             const slot = try pdv.define(item.name, .char);
             const val = listCharValue(pdv, slot, item.informat, tok orelse ""); // BUG-inputlistlen / BUG-coloninformatwidth
             try pdv.setAt(slot, .{ .str = val });
         } else {
             _ = try pdv.define(item.name, .num);
-            const v: Value = if (tok) |t| readNum(item.informat, t) else Value.missing;
+            const v: Value = if (tok) |t| readNumQ(item.informat, t, item.suppress) else Value.missing;
             // NOTE-inputinvalidnote (p.518): invalid numeric token → NOTE + _ERROR_
             if (tok) |t| if (v.isMissing())
                 try noteInvalidNum(pdv, t, item.suppress, li + 1, fields.index - t.len + 1);
@@ -1184,6 +1308,8 @@ fn readDelim(pdv: *Pdv, items: []const ast.InputItem, lines: []const []const u8,
     var hi = start; // high-water mark — a backward #n leaves li < hi (BUG-inputlinehighwater)
     var line = if (li < lines.len) lines[li] else "";
     var fpos: usize = if (pos) |p| p.* else 0; // `@`/`@@` hold: resume mid-record
+    var rcol = ptr_col; // SAS pointer column (COLUMN=) — see ptr_col
+    defer ptr_col = rcol;
     for (items) |item_| {
         var item = item_;
         // array-element target (GAP-inputarrayelem) — same resolution as readList
@@ -1193,6 +1319,7 @@ fn readDelim(pdv: *Pdv, items: []const ast.InputItem, lines: []const []const u8,
             if (item.col_expr) |e| { // GAP-atexpression — same arm as readList
                 const c = try evalColExpr(pdv, e);
                 fpos = @min(c - 1, line.len);
+                rcol = c;
                 continue;
             }
             const inf = item.informat orelse "";
@@ -1210,6 +1337,7 @@ fn readDelim(pdv: *Pdv, items: []const ast.InputItem, lines: []const []const u8,
                 hi = @max(hi, li);
                 line = if (li < lines.len) lines[li] else "";
                 fpos = 0;
+                rcol = 1;
             } else if (inf.len >= 1 and inf[0] == '#') { // #n — line n of the record group
                 const n = std.fmt.parseInt(usize, inf[1..], 10) catch 1;
                 const target = start + (if (n > 0) n - 1 else 0);
@@ -1222,18 +1350,23 @@ fn readDelim(pdv: *Pdv, items: []const ast.InputItem, lines: []const []const u8,
                 hi = @max(hi, li);
                 line = lines[li];
                 fpos = 0;
+                rcol = 1;
             } else if (inf.len >= 1 and inf[0] == '@') { // @col — move the byte cursor
                 if (inf.len > 2 and inf[1] == '\'') {
                     // @'string' — search from the cursor; miss → end of record.
                     const needle = inf[2 .. inf.len - 1];
                     fpos = if (std.mem.indexOfPos(u8, line, @min(fpos, line.len), needle)) |h| h + needle.len else line.len;
+                    rcol = fpos + 1;
                 } else {
                     // SAS clamps a column pointer < 1 to column 1; `@var` takes the
                     // column from the PDV value (BUG-inputatvarptr), bad → column 1.
-                    fpos = @min((std.fmt.parseInt(usize, inf[1..], 10) catch ptrCol(pdv, inf[1..])) -| 1, line.len);
+                    const c = @max(std.fmt.parseInt(usize, inf[1..], 10) catch ptrCol(pdv, inf[1..]), 1);
+                    fpos = @min(c - 1, line.len);
+                    rcol = c;
                 }
             } else if (inf.len >= 1 and inf[0] == '+') { // +n — skip n columns
                 fpos = @min(fpos + (std.fmt.parseInt(usize, inf[1..], 10) catch 0), line.len);
+                rcol += std.fmt.parseInt(usize, inf[1..], 10) catch 0;
             }
             continue;
         }
@@ -1263,7 +1396,10 @@ fn readDelim(pdv: *Pdv, items: []const ast.InputItem, lines: []const []const u8,
         // the pointer sits ON the comma, so z is an empty field → z=.).
         if (item.informat) |inf| if (!item.list_mod and inf.len > 1 and inf[0] == '@') {
             const raw = colSlice(line, inf[1..]);
-            if (raw.len > 0) fpos = (@intFromPtr(raw.ptr) - @intFromPtr(line.ptr)) + raw.len;
+            // A range wholly past the record text still moves the pointer there
+            // (SAS 9.4 M9: DSD `ab,cde,f`, `j $ 15-16` then `j $` → blank, COLUMN= 10).
+            if (raw.len > 0) fpos = (@intFromPtr(raw.ptr) - @intFromPtr(line.ptr)) + raw.len else if (colRangeStart(inf[1..]) > line.len) fpos = line.len;
+            rcol = colRangeEnd(inf[1..], effLen(li, line));
             const val = std.mem.trim(u8, raw, " \t");
             if (item.type == .char) {
                 _ = try pdv.define(item.name, .char);
@@ -1291,6 +1427,7 @@ fn readDelim(pdv: *Pdv, items: []const ast.InputItem, lines: []const []const u8,
                     flowNote(pdv, lines, li);
                     line = lines[li];
                     fpos = 0;
+                    rcol = 1;
                 } else if (fpos < line.len and fpos + w > line.len and !card_image) {
                     // ... and at the last record that is LOST CARD (`1,2,AB` alone →
                     // 0 observations); only FLOWOVER acts on eof.
@@ -1302,9 +1439,11 @@ fn readDelim(pdv: *Pdv, items: []const ast.InputItem, lines: []const []const u8,
                     flowNote(pdv, lines, li);
                     line = lines[li];
                     fpos = 0;
+                    rcol = 1;
                 }
                 if (fpos >= line.len) {
                     eof = true; // FLOWOVER: no record left (p.178 stop); short-record modes ignore it
+                    rcol = fmtCol(rcol, fpos, w, effLen(li, line));
                     if (item.type == .char) {
                         _ = try pdv.define(item.name, .char);
                         try pdv.set(item.name, .{ .str = "" });
@@ -1317,6 +1456,7 @@ fn readDelim(pdv: *Pdv, items: []const ast.InputItem, lines: []const []const u8,
                 const s = fpos;
                 const seg = line[s..@min(s + w, line.len)];
                 fpos = @min(s + w, line.len);
+                rcol = fmtCol(rcol, s, w, effLen(li, line));
                 // record ends mid-field: MISSOVER reads missing, TRUNCOVER keeps
                 // the partial (the readList rule, BUG-missovertruncover-partial).
                 if (missover and seg.len < w) {
@@ -1332,7 +1472,7 @@ fn readDelim(pdv: *Pdv, items: []const ast.InputItem, lines: []const []const u8,
                 } else {
                     _ = try pdv.define(item.name, .num);
                     const numf = if (eqi(informatName(inf), "bz")) seg else std.mem.trim(u8, seg, " ");
-                    const nv = readNum(item.informat, numf);
+                    const nv = readNumQ(item.informat, numf, item.suppress);
                     if (nv.isMissing()) try noteInvalidNum(pdv, numf, item.suppress, li + 1, s + 1);
                     try pdv.set(item.name, nv);
                 }
@@ -1342,17 +1482,25 @@ fn readDelim(pdv: *Pdv, items: []const ast.InputItem, lines: []const []const u8,
         while (fpos > line.len and flowToNextRecord(pdv, lines, &li, &hi)) {
             line = lines[li];
             fpos = 0;
+            rcol = 1;
         }
         if (fpos > line.len) eof = true; // no record left — caller ends the step (p.178)
         const fstart = fpos;
+        dsd_ragged = false;
         const field = try nextDelimField(pdv.arena, line, &fpos, d, dsd);
+        if (col_watch and dsd_ragged) return colGap(pdv, "a DSD field that has text after its closing quote");
+        // COLUMN=: one past the delimiter that ended the field. A field the
+        // record end ended leaves the pointer one past the end — two under DSD
+        // (SAS 9.4 M9: `ab,cde,f` → 10 with DSD; `ab|cde|f` DLM='|' → 9), and
+        // a pointer already past that (`@30`) stays where it is.
+        rcol = if (fpos > line.len) @max(rcol, effLen(li, line) + @as(usize, if (dsd) 2 else 1)) else fpos + 1;
         if (listReadsChar(pdv, item)) {
             const slot = try pdv.define(item.name, .char);
             const val = listCharValue(pdv, slot, item.informat, field); // BUG-inputlistlen / BUG-coloninformatwidth
             try pdv.setAt(slot, .{ .str = val });
         } else {
             _ = try pdv.define(item.name, .num);
-            const dv = if (field.len > 0) readNum(item.informat, field) else Value.missing;
+            const dv = if (field.len > 0) readNumQ(item.informat, field, item.suppress) else Value.missing;
             if (field.len > 0 and dv.isMissing()) try noteInvalidNum(pdv, field, item.suppress, li + 1, fstart + 1);
             try pdv.set(item.name, dv);
         }
@@ -1368,6 +1516,8 @@ fn readDelim(pdv: *Pdv, items: []const ast.InputItem, lines: []const []const u8,
 /// writer and the PROC IMPORT reader both already use this rule — the file
 /// opensas writes, opensas must read back). `d` is a delimiter SET —
 /// a byte splits iff it is a MEMBER of `d` (BUG-dlmmultichar).
+var dsd_ragged: bool = false; // nextDelimField: text followed a closing quote
+
 fn nextDelimField(a: std.mem.Allocator, line: []const u8, pos: *usize, d: []const u8, dsd: bool) ![]const u8 {
     if (pos.* > line.len) return ""; // no fields left
     var start = pos.*;
@@ -1409,7 +1559,12 @@ fn nextDelimField(a: std.mem.Allocator, line: []const u8, pos: *usize, d: []cons
             pos.* = after + 1; // past the delimiter
         } else if (after >= line.len) {
             pos.* = line.len + 1; // the record is spent, as after an unquoted last field
-        } else pos.* = i;
+        } else {
+            // SAS 9.4 M9 reads `"ab"x,c` as the one value `"ab"x`; this stops
+            // at the quote (readDelim fails it loud under COLUMN=).
+            dsd_ragged = true;
+            pos.* = i;
+        }
         return field;
     }
     // Non-DSD list input (BUG-dlmcollapse): a RUN of consecutive delimiters counts
@@ -1428,6 +1583,17 @@ fn nextDelimField(a: std.mem.Allocator, line: []const u8, pos: *usize, d: []cons
 /// Convert one numeric field, honouring a `:informat.` if present. DATE reads
 /// `ddMMMyyyy`; everything else parses plainly. A `.` or unparseable text
 /// lands as missing.
+/// readNum for one INPUT item: its `?`/`??` modifier (item.suppress) also
+/// silences the invalid-data NOTE format.readNumeric prints by itself for an
+/// embedded blank (BUG-inputqqleak, GH#137). Real SAS 9.4M9, record `1 2 3`:
+/// `input x 5.;` notes, `input x ? 5.;` and `input x ?? 5.;` do not.
+/// noteInvalidNum below gates the other NOTE and _ERROR_ on the same level.
+fn readNumQ(informat: ?[]const u8, field: []const u8, suppress: u2) Value {
+    format.quiet_invalid = suppress >= 1;
+    defer format.quiet_invalid = false;
+    return readNum(informat, field);
+}
+
 fn readNum(informat: ?[]const u8, field: []const u8) Value {
     format.read_noted = false; // per-field: NOTE-inputinvalidnote dedupe (format.zig)
     const name = informatName(informat orelse "");
@@ -1702,6 +1868,28 @@ pub fn writeFileRaw(path: []const u8, data: []const u8) bool {
     return true;
 }
 
+/// The UTF-8 byte order mark. SAS 9.4 drops it when it opens an external TEXT
+/// file for reading, with or without ENCODING= (BUG-bomkept, GH#146).
+pub const utf8_bom = "\xEF\xBB\xBF";
+
+/// `text` without a leading UTF-8 byte order mark. `text` is the START of an
+/// external text file (the whole file, or its first record): the mark is file
+/// metadata only there. Real SAS 9.4M9 (UTF-8 session), a file whose 1st and
+/// 3rd lines both start with EF BB BF: INFILE gives `6B...` for record 1 and
+/// `EFBBBF7A` for record 3, so a later mark is DATA and stays. Every text
+/// reader calls this ONE helper (INFILE in exec.zig, readDelimited below for
+/// PROC IMPORT, %INCLUDE/autocall in macro.zig); readFileRaw must not strip,
+/// it also carries binary members (sas7bdat/xpt/xlsx).
+/// INFILE ENCODING= looks at the mark BEFORE this drops it: SAS refuses a
+/// file whose mark contradicts the requested encoding ("A byte-order mark
+/// indicates that the data is encoded in "utf-8". This conflicts with the
+/// "wlatin1" encoding ..."), exec.zig decodeInfileRecord (FEAT-encodingopt).
+/// ponytail: UTF-8 mark only. UTF-16 marks (FF FE / FE FF) are not
+/// recognised here.
+pub fn stripUtf8Bom(text: []const u8) []const u8 {
+    return if (std.mem.startsWith(u8, text, utf8_bom)) text[utf8_bom.len..] else text;
+}
+
 /// Read the whole file at `path`. Null on any open/read error.
 pub fn readFileRaw(a: std.mem.Allocator, path: []const u8) ?[]const u8 {
     return std.Io.Dir.cwd().readFileAlloc(rawIo(), path, a, .limited(1 << 31)) catch null;
@@ -1720,6 +1908,111 @@ pub fn hasIndex(a: std.mem.Allocator, dir: []const u8, member: []const u8) !bool
 pub fn fileExistsRaw(path: []const u8) bool {
     std.Io.Dir.cwd().access(rawIo(), path, .{}) catch return false;
     return true;
+}
+
+/// What is at `path`: nothing reachable, a directory, or anything else (a
+/// file). For the no-`Io` leaf paths (DOPEN, FCOPY).
+pub const PathKind = enum { missing, file, directory };
+pub fn pathKindRaw(path: []const u8) PathKind {
+    const st = std.Io.Dir.cwd().statFile(rawIo(), path, .{}) catch return .missing;
+    return if (st.kind == .directory) .directory else .file;
+}
+
+/// The member names of the directory at `path` for DOPEN/DREAD on a DISK
+/// fileref (FEAT-filenamezip), or null when it cannot be opened as one.
+/// Real SAS 9.4M9 (Linux), a directory holding zz.txt, aa.txt, Mm.txt, .hid
+/// and a subdirectory sub: DNUM is 4 — names that start with a period are not
+/// members, a subdirectory is. SAS returns them in the order the file system
+/// enumerates them (zz.txt, aa.txt, Mm.txt, sub on that host), which no
+/// program can rely on.
+/// ponytail: sorted by byte value instead, so a run is reproducible across
+/// hosts; SAS's own order is whatever readdir yields there.
+pub fn listDirRaw(a: std.mem.Allocator, path: []const u8) error{OutOfMemory}!?[][]const u8 {
+    const io = rawIo();
+    var dir = std.Io.Dir.cwd().openDir(io, path, .{ .iterate = true }) catch return null;
+    defer dir.close(io);
+    var names: std.ArrayList([]const u8) = .empty;
+    var it = dir.iterate();
+    while (it.next(io) catch return null) |e| {
+        if (e.name.len == 0 or e.name[0] == '.') continue;
+        try names.append(a, try a.dupe(u8, e.name));
+    }
+    std.mem.sort([]const u8, names.items, {}, struct {
+        fn lt(_: void, x: []const u8, y: []const u8) bool {
+            return std.mem.lessThan(u8, x, y);
+        }
+    }.lt);
+    return names.items;
+}
+
+/// Outcome of `createDirRaw`: the new directory's full pathname, or the text
+/// SYSMSG() reports for the failure ("" when SAS's wording for that failure
+/// was never observed).
+pub const DirCreate = union(enum) { created: []const u8, failed: []const u8 };
+
+/// Where DCREATE(name, parent) would create its directory: the normalized
+/// absolute parent and the full pathname, touching nothing. Null when a
+/// relative parent cannot be anchored (no current directory on this host).
+/// Split from `createDirRaw` for the macro processor's speculative setup
+/// expansion, which must know the pathname but may not create anything.
+pub fn dirCreateTarget(a: std.mem.Allocator, name_arg: []const u8, parent_arg: []const u8) error{OutOfMemory}!?struct { parent: []const u8, full: []const u8 } {
+    const name = std.mem.trimEnd(u8, name_arg, " ");
+    const parent = std.mem.trimEnd(u8, parent_arg, " ");
+    const base = if (std.fs.path.isAbsolute(parent))
+        try std.fs.path.resolve(a, &.{parent})
+    else blk: {
+        const here = std.process.currentPathAlloc(rawIo(), a) catch |e| switch (e) {
+            error.OutOfMemory => return error.OutOfMemory,
+            else => return null,
+        };
+        break :blk try std.fs.path.resolve(a, &.{ here, parent });
+    };
+    const sep: []const u8 = if (std.fs.path.isSep(base[base.len - 1])) "" else std.fs.path.sep_str;
+    return .{ .parent = base, .full = try std.mem.concat(a, u8, &.{ base, sep, name }) };
+}
+
+/// DCREATE's filesystem leaf (FEAT-dcreate, GH#140/GH#117): make ONE directory
+/// `name` under `parent` and return its full pathname. Every rule below is from
+/// a real SAS 9.4M9 run (Linux), cwd set with DLGCDIR:
+///   - a blank `parent` is the current directory, and a relative one resolves
+///     against it; the result is always absolute;
+///   - `parent` is normalized LEXICALLY (`p/./d/`, `p//`, `p/gone/..` — the
+///     last succeeds although `gone` does not exist), never by realpath;
+///   - `name` is appended verbatim after trailing blanks are dropped: a
+///     leading blank is part of the name, `d/sub` works when `d` exists, and
+///     `d/` returns with its slash;
+///   - only the LAST level is created — a missing parent fails;
+///   - failure writes nothing to the log; SYSMSG() carries the reason.
+/// D-008: portable std.Io.Dir only, so it compiles for every target; where the
+/// host has no directories (the wasm demo) the calls fail and this returns
+/// `.failed`, which is DCREATE's documented "cannot be created" result.
+pub fn createDirRaw(a: std.mem.Allocator, name_arg: []const u8, parent_arg: []const u8) error{OutOfMemory}!DirCreate {
+    const io = rawIo();
+    const cwd = std.Io.Dir.cwd();
+    const target = try dirCreateTarget(a, name_arg, parent_arg) orelse return .{ .failed = "" };
+    const base = target.parent;
+    const full = target.full;
+    // SAS probes the parent first: its message names the PARENT, while a
+    // missing level inside `name` (`a/b/c`) names the full path (below).
+    if (cwd.statFile(io, base, .{})) |st| {
+        if (st.kind != .directory)
+            return .{ .failed = try std.fmt.allocPrint(a, "ERROR: A component of {s} is not a directory.", .{base}) };
+    } else |_| return .{ .failed = try std.fmt.allocPrint(a, "ERROR: Physical file does not exist, {s}.", .{base}) };
+    cwd.createDir(io, full, .default_dir) catch |e| return .{ .failed = switch (e) {
+        // An existing DIRECTORY is a WARNING, an existing FILE an ERROR — the
+        // severity word is part of the SYSMSG text.
+        error.PathAlreadyExists => try std.fmt.allocPrint(a, "{s}: {s} already exists in filesystem.", .{
+            if (cwd.statFile(io, full, .{})) |st| (if (st.kind == .directory) "WARNING" else "ERROR") else |_| "ERROR",
+            full,
+        }),
+        error.FileNotFound => try std.fmt.allocPrint(a, "ERROR: Physical file does not exist, {s}.", .{full}),
+        // ponytail: SAS's wording for the remaining failures (permissions,
+        // read-only filesystem, …) was not observable on the oracle host, whose
+        // lockdown message pre-empts them; an invented text would be worse
+        // than none. The function result still says "not created".
+        else => "",
+    } };
+    return .{ .created = full };
 }
 
 /// Unlink a member's on-disk files under a directory libname: any
@@ -2274,9 +2567,13 @@ fn upperDup(a: std.mem.Allocator, s: []const u8) std.mem.Allocator.Error![]const
 /// begins (SAS default 2 with names). `detect_dates` enables PROC IMPORT's EFI
 /// date/time guessing (GAP-importtypes; off for the `.csv` libname engine).
 /// `readCsv` is the `,`/getnames/datarow=2/no-dates case.
-pub fn readDelimited(a: std.mem.Allocator, text: []const u8, name: []const u8, delim: u8, getnames: bool, datarow: usize, detect_dates: bool) diag.Error!*Dataset {
+pub fn readDelimited(a: std.mem.Allocator, file_text: []const u8, name: []const u8, delim: u8, getnames: bool, datarow: usize, detect_dates: bool) diag.Error!*Dataset {
     const ds = try a.create(Dataset);
     ds.* = Dataset.init(a, name);
+    // BUG-bomkept (GH#146): a leading UTF-8 byte order mark is not data. Kept,
+    // it became `___` in the first GETNAMES name (SAS 9.4M9 names it `k`, not
+    // `___k`) or three bytes at the head of the first value (GETNAMES=NO).
+    const text = stripUtf8Bom(file_text);
 
     // Collect records (CR-trimmed) so DATAROW can index them. The split is
     // QUOTE-AWARE (BUG-importdelimread): under DSD a '\n' (or '\r\n') inside an
@@ -2507,9 +2804,8 @@ fn nameTaken(used: []const []const u8, name: []const u8) bool {
 /// base+0,1,2,… truncated to ≤32 bytes; case-insensitive membership), but the
 /// membership test is a lowercase-keyed hash set — the same pattern as
 /// exec.zig's freezeNameList — instead of nameTaken's O(C) rescan per column,
-/// which made a C-column import O(C²). ponytail: the XLSX path still uses
-/// uniqueName (quadratic) because its call site is proc.zig, another dev's
-/// file; switch it to NameSet when that lock clears.
+/// which made a C-column import O(C²). The XLSX path does not share the
+/// policy: SAS's XLSX engine writes name_1, name_2 (proc.zig xlsxUniqueName).
 pub const NameSet = struct {
     taken: std.StringHashMapUnmanaged(void) = .empty, // lowercase folded keys
 
@@ -4704,4 +5000,28 @@ test "output-path ENCRYPT= blocks the dataset; input ENCRYPTKEY= is consumed" {
     try std.testing.expect(!inp.write_blocked);
     try std.testing.expect(!diag.gapHit());
     diag.resetGap();
+}
+
+test "BUG-bomkept: a leading UTF-8 byte order mark is dropped, a later one is data" {
+    // Real SAS 9.4M9 (GH#146): PROC IMPORT DBMS=CSV GETNAMES=YES over
+    // EF BB BF "k,n" / "a,1" / EF BB BF "z,2" names the variables k and n, and
+    // row 2's k is EFBBBF7A.
+    try std.testing.expectEqualStrings("k,n", stripUtf8Bom("\xEF\xBB\xBFk,n"));
+    try std.testing.expectEqualStrings("k,n", stripUtf8Bom("k,n"));
+    try std.testing.expectEqualStrings("", stripUtf8Bom(utf8_bom));
+    try std.testing.expectEqualStrings("\xEF\xBB", stripUtf8Bom("\xEF\xBB")); // a partial mark is data
+    try std.testing.expectEqualStrings("\xEF\xBB\xBFz", stripUtf8Bom("\xEF\xBB\xBF\xEF\xBB\xBFz")); // only ONE mark
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    for ([_][]const u8{ "\xEF\xBB\xBFk,n\na,1\n\xEF\xBB\xBFz,2\n", "k,n\na,1\n\xEF\xBB\xBFz,2\n" }) |text| {
+        const ds = try readDelimited(a, text, "d", ',', true, 2, true);
+        try std.testing.expectEqual(@as(usize, 2), ds.columns.items.len);
+        try std.testing.expectEqualStrings("k", ds.columns.items[0].name);
+        try std.testing.expectEqualStrings("n", ds.columns.items[1].name);
+    }
+    // GETNAMES=NO: the mark is not part of the first value either.
+    const ds = try readDelimited(a, "\xEF\xBB\xBFk,n\na,1\n", "d", ',', false, 1, true);
+    try std.testing.expectEqualStrings("VAR1", ds.columns.items[0].name);
+    try std.testing.expectEqualStrings("k", std.mem.trimEnd(u8, ds.rows.items[0][0].str, " "));
 }

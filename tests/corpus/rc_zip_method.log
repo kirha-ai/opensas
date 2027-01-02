@@ -1,0 +1,1 @@
+ERROR: ZIP archive tests/corpus/includes/zip_bzip2.zip: the member's compression method is not supported (stored and deflate only)
